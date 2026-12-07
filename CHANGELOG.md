@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.5](https://github.com/Vivswan/poplin/compare/v0.1.4...v0.1.5) (2026-12-07)
+
+
+### Features
+
+* **website:** add a dashboard login link to each Demo menu row ([#506](https://github.com/Vivswan/poplin/issues/506)) ([cb9741f](https://github.com/Vivswan/poplin/commit/cb9741f08f61ed42f0757ad018d5a12d0e5c5fc4))
+
+
+### Bug Fixes
+
+* **cloudflare:** stop listing accounts after the reported total is read ([#507](https://github.com/Vivswan/poplin/issues/507)) ([53763a0](https://github.com/Vivswan/poplin/commit/53763a07739a17f301adca933eef50f583e88769))
+* **dashboard:** show the version alone in the Version row ([#509](https://github.com/Vivswan/poplin/issues/509)) ([35d5ffa](https://github.com/Vivswan/poplin/commit/35d5ffa8e57d3dd4b0c970096ac8081c3b79cf73))
+
 ## [0.1.4](https://github.com/Vivswan/poplin/compare/v0.1.3...v0.1.4) (2026-11-28)
 
 
