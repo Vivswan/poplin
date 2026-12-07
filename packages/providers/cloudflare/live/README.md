@@ -394,6 +394,8 @@ For each account:
 | `POPLIN_LIVE_LOGIN`     | a secret of the environment  | the login the install lets in                                             |
 | `DEMO_URL`              | a variable of the repository | the demo's whole https address on the install under a domain, for the website |
 | `DEMO_URL_NO_DOMAIN`    | a variable of the repository | the same on the install without a domain. Both set: Demo is a menu of the two. One set: a plain link. Neither: no link |
+| `DASHBOARD_URL`         | a variable of the repository | the dashboard's whole https address on the install under a domain, for the website: its row of the Demo menu ends in a link that logs in there |
+| `DASHBOARD_URL_NO_DOMAIN` | a variable of the repository | the same on the install without a domain. Set: the row ends in the login link. Unset, or Demo a plain link: no login link |
 
 ## The test install without a domain
 
