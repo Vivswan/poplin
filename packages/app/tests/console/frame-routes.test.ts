@@ -52,7 +52,7 @@ describe("the frame", () => {
 
   // Drift: the way back is offered from what the host keeps of the last update. Offered after an update that changed the database, the button would ask for code that cannot read it.
   test.each([
-    ["the last update, with the database as it was", { from: "0.9.0", to: "1.0.0", schema: OWN_SCHEMA, at: 1_790_000_000_000 }, { to: "0.9.0", since: 1_790_000_000_000 }],
+    ["the last update, with the database as it was", { from: "0.9.0", to: "1.0.0", schema: OWN_SCHEMA, at: 1_790_000_000_000 }, { to: "0.9.0" }],
     ["the last update, which changed the database", { from: "0.9.0", to: "1.0.0", schema: OWN_SCHEMA + 1, at: 1_790_000_000_000 }, null],
     ["no update", undefined, null],
   ])("of an install whose host keeps %s answers the way back %p", async (_what, last, back) => {

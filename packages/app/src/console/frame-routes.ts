@@ -43,7 +43,7 @@ interface Frame extends Marked {
   /** Whether an update can be started from the frame: the host holds the key an update is sent with. */
   readonly starts: boolean;
 
-  /** The version the install can go back to and since when it runs the one it would leave, or `null` where there is no way back. */
+  /** The version the install can go back to, or `null` where there is no way back. */
   readonly back: WayBack | null;
 
   /** What the domain needs, or `null`: nothing is wrong, nothing was ever checked, or the console has no Domain screen to act on it. */

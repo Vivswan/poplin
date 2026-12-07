@@ -12,14 +12,13 @@ import * as v from "valibot";
 
 import { SWEEPER } from "../../auth/scopes";
 import { OWN_SCHEMA } from "../../database/open";
-import { MOMENT } from "../../records/fields";
 import { LAST_UPDATE, type LastUpdate } from "../../records/update";
 import { noteProblem } from "../install/problems";
 import { signedBy } from "../access/reach";
 import type { Install } from "../records";
 
-/** The version an install can go back to, and since when it runs the version it would leave. */
-export const WAY_BACK = v.object({ to: LAST_UPDATE.entries.from, since: MOMENT });
+/** The version an install can go back to. */
+export const WAY_BACK = v.object({ to: LAST_UPDATE.entries.from });
 
 /** The version an install can go back to. */
 export type WayBack = Readonly<v.InferOutput<typeof WAY_BACK>>;
@@ -34,12 +33,12 @@ function tookIt(last: LastUpdate, running: string): boolean {
  *
  * @param last - the update the install last took by itself, or `undefined` where its host keeps none
  * @param running - the version the install runs
- * @returns the version before and when the running one came in, or `undefined` where there is no way back: no update is known, the code was put in place another way since, or the update changed the database
+ * @returns the version before, or `undefined` where there is no way back: no update is known, the code was put in place another way since, or the update changed the database
  */
 export function wayBack(last: LastUpdate | undefined, running: string): WayBack | undefined {
   if (last === undefined || !tookIt(last, running) || last.schema !== OWN_SCHEMA) return undefined;
 
-  return { to: last.from, since: last.at };
+  return { to: last.from };
 }
 
 /**

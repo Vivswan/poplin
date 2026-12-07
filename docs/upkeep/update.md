@@ -186,7 +186,7 @@ the same four steps, for release 0.3.0     fetched, checked, one upload with the
 
 | Where          | Do                                                                                          |
 | -------------- | ------------------------------------------------------------------------------------------- |
-| the dashboard  | on Settings, under Updates: press Go back to 0.3.0 in the Version row, which says `0.3.1, since ...` |
+| the dashboard  | on Settings, under Updates: press Go back to 0.3.0 in the Version row                         |
 | a terminal     | `npx poplin update --to 0.3.0`; `npx poplin update --dry-run` names the version to go back to |
 
 ```text
