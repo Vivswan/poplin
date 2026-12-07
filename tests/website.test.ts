@@ -28,7 +28,16 @@ const WEBSITE = join(ROOT, "website");
 
 const SITE = { PAGES_ORIGIN: "https://site.example.com", PAGES_BASE_PATH: "/poplin/" };
 
-const BUILD_SETTINGS = ["DEMO_URL", "DEMO_URL_NO_DOMAIN", "POPLIN_CHANGELOG", "POPLIN_RELEASE_PINS", "PAGES_ORIGIN", "PAGES_BASE_PATH"];
+const BUILD_SETTINGS = [
+  "DEMO_URL",
+  "DEMO_URL_NO_DOMAIN",
+  "DASHBOARD_URL",
+  "DASHBOARD_URL_NO_DOMAIN",
+  "POPLIN_CHANGELOG",
+  "POPLIN_RELEASE_PINS",
+  "PAGES_ORIGIN",
+  "PAGES_BASE_PATH",
+];
 
 const DEMO = "https://demo-page.example.com/";
 
@@ -36,26 +45,54 @@ const PAGES = ["index.html", "404.html"];
 
 const DEMO_NO_DOMAIN = "https://demo-page.example.workers.dev/demo/";
 
+const DASHBOARD = "https://dashboard.example.com/";
+
+const DASHBOARD_NO_DOMAIN = "https://dashboard.example.workers.dev/";
+
+const ADDRESSES = [DEMO, DEMO_NO_DOMAIN, DASHBOARD, DASHBOARD_NO_DOMAIN];
+
 const WITH = { label: "With a domain", href: DEMO };
 
 const WITHOUT = { label: "Without a domain", href: DEMO_NO_DOMAIN };
 
-const ENTRIES: readonly (readonly [what: string, domain: string | undefined, noDomain: string | undefined, entry: ReturnType<typeof demoEntry>])[] = [
-  ["neither value", undefined, undefined, { kind: "none" }],
-  ["two empty values", "", "", { kind: "none" }],
-  ["the domain's alone", DEMO, undefined, { kind: "one", link: WITH }],
-  ["the other's alone", undefined, DEMO_NO_DOMAIN, { kind: "one", link: WITHOUT }],
-  ["both", DEMO, DEMO_NO_DOMAIN, { kind: "two", links: [WITH, WITHOUT] }],
-  ["both, the domain's not https", "http://demo-page.example.com/", DEMO_NO_DOMAIN, { kind: "one", link: WITHOUT }],
-  ["both, the other's no address", DEMO, "demo-page", { kind: "one", link: WITH }],
-  ["both, neither https", "ftp://demo-page.example.com/", "demo-page", { kind: "none" }],
-  ["an address with no closing slash", "https://demo-page.example.com", undefined, { kind: "one", link: WITH }],
+const WITH_LOGIN = { ...WITH, dashboard: DASHBOARD };
+
+const WITHOUT_LOGIN = { ...WITHOUT, dashboard: DASHBOARD_NO_DOMAIN };
+
+type Given = Parameters<typeof demoEntry>[0]["domain"];
+
+const ENTRIES: readonly (readonly [what: string, domain: Given, noDomain: Given, entry: ReturnType<typeof demoEntry>])[] = [
+  ["neither value", {}, {}, { kind: "none" }],
+  ["two empty values", { demo: "" }, { demo: "" }, { kind: "none" }],
+  ["the domain's alone", { demo: DEMO }, {}, { kind: "one", link: WITH }],
+  ["the other's alone", {}, { demo: DEMO_NO_DOMAIN }, { kind: "one", link: WITHOUT }],
+  ["both", { demo: DEMO }, { demo: DEMO_NO_DOMAIN }, { kind: "two", links: [WITH, WITHOUT] }],
+  ["both, the domain's not https", { demo: "http://demo-page.example.com/" }, { demo: DEMO_NO_DOMAIN }, { kind: "one", link: WITHOUT }],
+  ["both, the other's no address", { demo: DEMO }, { demo: "demo-page" }, { kind: "one", link: WITH }],
+  ["both, neither https", { demo: "ftp://demo-page.example.com/" }, { demo: "demo-page" }, { kind: "none" }],
+  ["an address with no closing slash", { demo: "https://demo-page.example.com" }, {}, { kind: "one", link: WITH }],
+  [
+    "both, with both dashboards",
+    { demo: DEMO, dashboard: DASHBOARD },
+    { demo: DEMO_NO_DOMAIN, dashboard: DASHBOARD_NO_DOMAIN },
+    { kind: "two", links: [WITH_LOGIN, WITHOUT_LOGIN] },
+  ],
+  ["both, with one dashboard", { demo: DEMO }, { demo: DEMO_NO_DOMAIN, dashboard: DASHBOARD_NO_DOMAIN }, { kind: "two", links: [WITH, WITHOUT_LOGIN] }],
+  [
+    "both, with a dashboard that is not https",
+    { demo: DEMO, dashboard: "http://dashboard.example.com/" },
+    { demo: DEMO_NO_DOMAIN },
+    { kind: "two", links: [WITH, WITHOUT] },
+  ],
+  ["a dashboard with no demo", { dashboard: DASHBOARD }, { demo: DEMO_NO_DOMAIN }, { kind: "one", link: WITHOUT }],
 ];
 
 const BUILDS: readonly {
   readonly what: string;
   readonly domain?: string;
   readonly noDomain?: string;
+  readonly dashboard?: string;
+  readonly dashboardNoDomain?: string;
   readonly bar: readonly string[];
   readonly menu: readonly string[];
   readonly scriptless: readonly string[];
@@ -67,6 +104,18 @@ const BUILDS: readonly {
   { what: "a value that is no address", domain: "demo-page", bar: [], menu: [], scriptless: [], home: [] },
   { what: "the address without a domain alone", noDomain: DEMO_NO_DOMAIN, bar: [DEMO_NO_DOMAIN], menu: [], scriptless: [], home: [] },
   { what: "both addresses", domain: DEMO, noDomain: DEMO_NO_DOMAIN, bar: [], menu: [DEMO, DEMO_NO_DOMAIN], scriptless: [DEMO], home: [DEMO] },
+  { what: "an https address, with its dashboard", domain: DEMO, dashboard: DASHBOARD, bar: [DEMO], menu: [], scriptless: [], home: [DEMO] },
+  {
+    what: "both addresses, with both dashboards",
+    domain: DEMO,
+    noDomain: DEMO_NO_DOMAIN,
+    dashboard: DASHBOARD,
+    dashboardNoDomain: DASHBOARD_NO_DOMAIN,
+    bar: [],
+    menu: [DEMO, DASHBOARD, DEMO_NO_DOMAIN, DASHBOARD_NO_DOMAIN],
+    scriptless: [DEMO],
+    home: [DEMO],
+  },
 ];
 
 const FIRST_RELEASE = `## 0.1.0 (2026-11-20)
@@ -149,18 +198,20 @@ function build(outDir: string, settings: Record<string, string | undefined>): vo
   }
 }
 
-/** The addresses that name the demo among the links one part of a page holds, in the order of the page. */
-function demoLinks(html: string, part: "header nav" | "main"): string[] {
+/** The links of one part of a page that name an address of the fixture or a value the build was given, in the order of the page. */
+function givenLinks(html: string, part: "header nav" | "main", given: readonly string[]): string[] {
   const links: string[] = [];
   const anchors = new HTMLRewriter().on(`${part} a[href]`, { element: (anchor) => void links.push(anchor.getAttribute("href") ?? "") });
   anchors.transform(html);
 
-  return links.filter((link) => link.includes("demo-page"));
+  return links.filter((link) => [...ADDRESSES, ...given].some((value) => link.includes(value)));
 }
 
-/** The demo's addresses a piece of a page names, in the order it names them. */
+/** The addresses a build may be given that a piece of a page holds whole, as a quoted value, in the order it holds them. */
 function named(piece: string): string[] {
-  return [DEMO, DEMO_NO_DOMAIN].filter((address) => piece.includes(address)).sort((one, other) => piece.indexOf(one) - piece.indexOf(other));
+  const quoted = piece.replaceAll("&quot;", '"');
+
+  return ADDRESSES.filter((address) => quoted.includes(`"${address}"`)).sort((one, other) => quoted.indexOf(one) - quoted.indexOf(other));
 }
 
 /** The addresses the top bar's menu is built holding, in its order: the menu's own links exist only once a browser opens it. */
@@ -219,18 +270,19 @@ function heldBy(html: string, selector: string): string[] {
 
 describe("the built website", () => {
   test.each(BUILDS)(
-    "holds no copy of the demo, and links to the running one first in the top bar and from the home page, only at an https address it was given, with a menu when given both ($what): without this a page gets a dead link, or one kind's demo is not offered",
-    ({ what, domain, noDomain, bar, menu, scriptless, home }) => {
+    "holds no copy of the demo, and links to the running one first in the top bar and from the home page, at https addresses only, as a menu when given both, each row with its dashboard ($what): without this a page has a dead link, or no demo or login",
+    ({ what, domain, noDomain, dashboard, dashboardNoDomain, bar, menu, scriptless, home }) => {
       using site = mkdtempDisposableSync(join(tmpdir(), "poplin-website-"));
-      build(site.path, { DEMO_URL: domain, DEMO_URL_NO_DOMAIN: noDomain });
+      build(site.path, { DEMO_URL: domain, DEMO_URL_NO_DOMAIN: noDomain, DASHBOARD_URL: dashboard, DASHBOARD_URL_NO_DOMAIN: dashboardNoDomain });
+      const given = [domain, noDomain, dashboard, dashboardNoDomain].filter((value) => value !== undefined);
       const pages = PAGES.map((page) => readFileSync(join(site.path, page), "utf8"));
 
       expect(existsSync(join(site.path, "demo")), what).toBe(false);
-      expect(pages.map((page) => demoLinks(page, "header nav"))).toEqual(PAGES.map(() => [...bar]));
+      expect(pages.map((page) => givenLinks(page, "header nav", given))).toEqual(PAGES.map(() => [...bar]));
       expect(pages.map((page) => menuLinks(page))).toEqual(PAGES.map(() => [...menu]));
       expect(pages.map((page) => scriptlessLinks(page))).toEqual(PAGES.map(() => [...scriptless]));
       if (bar[0] !== undefined) expect(pages.map((page) => firstLink(page))).toEqual(PAGES.map(() => bar[0]));
-      expect(demoLinks(pages[0] ?? "", "main")).toEqual([...home]);
+      expect(givenLinks(pages[0] ?? "", "main", given)).toEqual([...home]);
     },
     120_000,
   );
@@ -286,9 +338,12 @@ describe("the home page's install lines", () => {
 });
 
 describe("the top bar's demo entry", () => {
-  test.each(ENTRIES)("is nothing, one link, or a menu of two, from the https addresses among the build's two values (%s): without this the bar offers a dead link, or a menu with one item", (what, domain, noDomain, entry) => {
-    expect(demoEntry({ domain, noDomain }), what).toEqual(entry);
-  });
+  test.each(ENTRIES)(
+    "is nothing, one link, or a menu of two, from the https addresses among the build's values, each with its install's dashboard when that is one too (%s): without this the bar offers a dead link, a menu with one item, or a login that goes nowhere",
+    (what, domain, noDomain, entry) => {
+      expect(demoEntry({ domain, noDomain }), what).toStrictEqual(entry);
+    },
+  );
 });
 
 describe("the changelog", () => {

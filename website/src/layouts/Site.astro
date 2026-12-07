@@ -20,7 +20,10 @@ interface Props {
 const { title, description, path } = Astro.props;
 const pageUrl = new URL(sitePath(path), Astro.site).href;
 const newest = released();
-const demo = demoEntry({ domain: process.env.DEMO_URL, noDomain: process.env.DEMO_URL_NO_DOMAIN });
+const demo = demoEntry({
+  domain: { demo: process.env.DEMO_URL, dashboard: process.env.DASHBOARD_URL },
+  noDomain: { demo: process.env.DEMO_URL_NO_DOMAIN, dashboard: process.env.DASHBOARD_URL_NO_DOMAIN },
+});
 const links = [
   { href: sitePath("docs/"), label: "Docs" },
   { href: REPOSITORY_URL, label: "GitHub" },
