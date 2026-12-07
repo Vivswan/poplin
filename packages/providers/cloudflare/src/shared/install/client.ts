@@ -2,6 +2,7 @@
 
 import { BaseCloudflare } from "cloudflare/client";
 import { APIConnectionError, APIError } from "cloudflare/error";
+import type { V4PagePaginationArray } from "cloudflare/core/pagination";
 import { BaseZones } from "cloudflare/resources/zones/zones";
 import * as v from "valibot";
 
@@ -19,6 +20,9 @@ const ZONE_PLANS: ReadonlySet<string> = new Set(["free", "pro", "business", "ent
 
 // One entry of the `errors` list in a reply, as far as a refusal is read.
 const REFUSAL = v.object({ code: v.number(), message: v.string() });
+
+/** What a page says of its whole list, which the SDK's types leave out: how many items the list holds. */
+const PAGE_INFO = v.object({ total_count: v.optional(v.number()) });
 
 /**
  * Where to send a call and the key that authorises it. `baseUrl` and `fetch` are absent outside tests.
@@ -185,4 +189,26 @@ export async function findZones(connection: Connection, domain: string): Promise
   });
 
   return { ok: true, value: found };
+}
+
+/**
+ * Every item of a paged list, read page by page until as many items as the list holds were read.
+ *
+ * The SDK asks for pages until one comes back empty. To a token an account owns, `GET /accounts` answers that one account on every page asked, whatever its number, so that walk never ends.
+ * A list that does not say how many items it holds is walked as the SDK walks it.
+ *
+ * @param first - the first page, as the SDK answered the list call
+ * @returns the items of every page, in order
+ */
+export async function everyItem<Item>(first: V4PagePaginationArray<Item>): Promise<Item[]> {
+  const items: Item[] = [];
+
+  for await (const page of first.iterPages()) {
+    items.push(...page.result);
+
+    const { total_count: held } = v.parse(PAGE_INFO, page.result_info);
+    if (held !== undefined && items.length >= held) break;
+  }
+
+  return items;
 }

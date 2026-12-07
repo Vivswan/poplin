@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import type { Found, Token } from "@poplin/core/src/install/installer";
 import { findInstall, type Place, type Where } from "../../../../src/shared/install/first/find";
 import { lacksRight, rightFor } from "../../../../src/with-domain/zone-plug";
-import { ACCOUNT, type Account, emptyAccount, OTHER_TOKEN, TOKEN } from "../support/fake-install";
+import { ACCOUNT, ACCOUNT_TOKEN, type Account, emptyAccount, OTHER_TOKEN, TOKEN } from "../support/fake-install";
 import { LAYOUT, layoutOf } from "../support/layouts";
 import { RELEASE, worldOf } from "../support/fake-reach";
 
@@ -161,7 +161,7 @@ describe("the states of an account", () => {
     const whole = await found(account, NONE);
 
     expect(whole.shown).toEqual({ state: "whole", version: "0.2.0", address: "https://poplin.example.workers.dev", newest: RELEASE });
-    expect(whole.calls).toEqual(["GET /accounts", "GET /accounts", `GET /accounts/${ACCOUNT}/workers/scripts/poplin/settings`]);
+    expect(whole.calls).toEqual(["GET /accounts", `GET /accounts/${ACCOUNT}/workers/scripts/poplin/settings`]);
     expect((await found({ ...account, bindings: [...MARKS, UNDER_DOMAIN, IN_ACCOUNT, STATED] }, DOMAIN)).found).toMatchObject({ state: "whole", version: "0.2.0", address: "https://poplin.example.com" });
   });
 
@@ -201,7 +201,7 @@ describe("the states of an account", () => {
     const other = await worldOf(fresh({ noWorker: false, bindings: [] }));
     const whole = await found(fresh({ noWorker: false, bindings: [...MARKS, ...SET] }), NONE);
 
-    expect([theirs.shown.state, theirs.slept, theirs.calls]).toEqual(["held", [1500, 1500, 1500], ["GET /accounts", "GET /accounts", READ_WORKER, READ_WORKER, READ_WORKER, READ_WORKER]]);
+    expect([theirs.shown.state, theirs.slept, theirs.calls]).toEqual(["held", [1500, 1500, 1500], ["GET /accounts", READ_WORKER, READ_WORKER, READ_WORKER, READ_WORKER]]);
     expect(left.state).toBe("none");
     await expect(findInstall(TOKEN as Token, NONE, { ...other.reach, sleep: () => Promise.reject(new Error("stopped")) }, rights)).rejects.toThrow("stopped");
     expect([whole.slept, whole.calls.filter((call) => call === READ_WORKER).length]).toEqual([[], 1]);
@@ -215,11 +215,11 @@ describe("the states of an account", () => {
   });
 
   // Drift: the number of calls before anything is made is what a person waits for, and what a rate limit counts.
-  test("an account with nothing in it is read in six calls, with a domain and without, none of which changes anything", async () => {
-    const reads = [`GET /accounts/${ACCOUNT}/workers/scripts/poplin/settings`, `GET /accounts/${ACCOUNT}/d1/database`, `GET /accounts/${ACCOUNT}/r2/buckets`, `GET /accounts/${ACCOUNT}/access/apps`];
+  test("an account with nothing in it is read in five calls without a domain and six with one, none of which changes anything", async () => {
+    const reads = [READ_WORKER, `GET /accounts/${ACCOUNT}/d1/database`, `GET /accounts/${ACCOUNT}/r2/buckets`, `GET /accounts/${ACCOUNT}/access/apps`];
 
     expect([(await found(fresh(), NONE)).calls, (await found(fresh(), DOMAIN)).calls]).toEqual([
-      ["GET /accounts", "GET /accounts", ...reads],
+      ["GET /accounts", ...reads],
       ["GET /zones", "GET /zones", ...reads],
     ]);
   });
@@ -232,8 +232,8 @@ describe("a repair's look, with a token that has no storage permission", () => {
   // Drift: a repair's token is asked for no storage permission. A look that still listed the buckets answers such a token "add a permission" for an install that only `poplin install` finishes, and a repair never says so.
   test.each([
     ["under a domain", DOMAIN, STARTED_FOR.domain, ["GET /zones", "GET /zones"]],
-    ["without a domain", NONE, STARTED_FOR.none, ["GET /accounts", "GET /accounts"]],
-  ] as const)("finds an install that was started %s in five calls, none of them to the buckets, where an install's look with that token is blocked", async (_, where, started, first) => {
+    ["without a domain", NONE, STARTED_FOR.none, ["GET /accounts"]],
+  ] as const)("finds an install that was started %s with no call to the buckets, where an install's look with that token is blocked", async (_, where, started, first) => {
     const account = (): Account => fresh({ noWorker: false, bindings: [...MARKS, started], ...storage });
     const [repair, install] = [await found(account(), where, TOKEN, false), await found(account(), where)];
 
@@ -272,7 +272,7 @@ describe("what stops an install before it is begun", () => {
     ["a token Cloudflare does not know, without a domain", NONE, "token-nobody-knows-0123456789", { state: "refused", why: "token" }, ["GET /accounts"]],
     ["a token Cloudflare does not know, with a domain", DOMAIN, "token-nobody-knows-0123456789", { state: "refused", why: "token" }, ["GET /zones"]],
     ["a token that shows no zone of the domain", { ...DOMAIN, layout: layoutOf({ domain: "example.org" }) }, TOKEN, { state: "refused", why: "no_domain" }, ["GET /zones", "GET /zones"]],
-    ["a token that does not show the account that was named", { ...NONE, account: "f".repeat(32) }, TOKEN, { state: "refused", why: "token" }, ["GET /accounts", "GET /accounts"]],
+    ["a token that does not show the account that was named", { ...NONE, account: "f".repeat(32) }, TOKEN, { state: "refused", why: "token" }, ["GET /accounts"]],
   ] as const)("%s is refused, and nothing of an install is read", async (_, where, token, state, calls) => {
     const sought = await found(fresh(), where, token);
 
@@ -283,6 +283,13 @@ describe("what stops an install before it is begun", () => {
     expect((await found(fresh(), NONE, OTHER_TOKEN)).found).toMatchObject({ state: "blocked", blocked: [{ what: "right_lacking", right: "Workers Scripts: Edit" }] });
   });
 
+  // Drift: Cloudflare answers a token an account owns its one account on every page of GET /accounts, whatever page is asked. A walk that stops only at an empty page never ends, as a live install's did.
+  test("a token the account owns finds the account from the first page of the list, and asks for no second", async () => {
+    const { found: state, calls } = await found(fresh(), NONE, ACCOUNT_TOKEN);
+
+    expect([state.state, calls.filter((call) => call === "GET /accounts")]).toEqual(["none", ["GET /accounts"]]);
+  });
+
   // Drift: an account is never picked for the person. A token that shows several gets a question, whose answer is a place to find with again.
   test("a token that shows two accounts is asked which, by number or by id; the place it answers is found in that account, and text that names neither is refused", async () => {
     const other = "f".repeat(32);
@@ -290,7 +297,7 @@ describe("what stops an install before it is begun", () => {
     const { found: state, calls } = await found(account, NONE);
     const question = state.state === "choice" ? state.question : undefined;
 
-    expect([calls, question?.key, question?.give]).toEqual([["GET /accounts", "GET /accounts"], "account", "pass --account <id> or set POPLIN_ACCOUNT"]);
+    expect([calls, question?.key, question?.give]).toEqual([["GET /accounts"], "account", "pass --account <id> or set POPLIN_ACCOUNT"]);
     expect(question?.ask).toBe(`The account token can access several accounts:\n  1) An account (${ACCOUNT})\n  2) Another account (${other})\nAccount:`);
     expect([question?.answer("1"), question?.answer(` ${other} `), question?.answer("3"), question?.answer("mine")]).toEqual([
       { ok: true, where: { ...NONE, account: ACCOUNT } },

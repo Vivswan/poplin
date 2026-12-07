@@ -23,7 +23,7 @@ import { projectReleases } from "../../release/publish/release-source";
 import { readRelease } from "../../release/update/release-mark";
 import { isAccessOff, readLoginFacts } from "../pieces/access/access";
 import { listBuckets, planBucket } from "../pieces/bucket/bucket";
-import { type CloudflareFailure, type CloudflareResult, type Connection, callCloudflare, findZones } from "../client";
+import { type CloudflareFailure, type CloudflareResult, type Connection, callCloudflare, everyItem, findZones } from "../client";
 import { planDatabase } from "../pieces/database/database";
 import { INSTALL_OBJECTS } from "../install-objects";
 import { workflowNameOf } from "../../jobs/workflow-name";
@@ -176,7 +176,7 @@ async function accountsOf(connection: Connection, where: Where): Promise<Cloudfl
     return zones.ok ? { ok: true, value: zones.value.map((zone) => ({ id: zone.accountId, name: zone.name })) } : zones;
   }
 
-  const listed = await callCloudflare(connection, (api) => Array.fromAsync(new BaseAccounts(api).list()));
+  const listed = await callCloudflare(connection, async (api) => everyItem(await new BaseAccounts(api).list()));
 
   return listed.ok ? { ok: true, value: listed.value.map((account) => ({ id: account.id, name: account.name })) } : listed;
 }

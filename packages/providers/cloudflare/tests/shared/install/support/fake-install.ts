@@ -2,7 +2,7 @@
 
 import type { SqlValue } from "@poplin/core/src/database/driver";
 import { EXAMPLE_ACCOUNT } from "../../worker/support/example-bindings";
-import { type Asked, page, refusal, reply } from "./replies";
+import { type Asked, page, refusal, reply, repeatedPage } from "./replies";
 
 /** The account the install's Worker runs in. */
 export const ACCOUNT = EXAMPLE_ACCOUNT;
@@ -12,6 +12,9 @@ export const TOKEN = "token-of-account-a-0123456789";
 
 /** A valid token of another account, which has a zone of the same name. */
 export const OTHER_TOKEN = "token-of-account-b-0123456789";
+
+/** A token the account owns. Cloudflare shows it its one account on every page of `GET /accounts`, whatever page is asked. */
+export const ACCOUNT_TOKEN = "token-the-account-owns-0123456789";
 
 /** The key an install of that account keeps. As the kept key's rights have it, it reads the account and its zone, and is refused every change, the account's databases, and the account's tokens. */
 export const KEPT = "kept-key-of-account-a-0123456789";
@@ -42,7 +45,7 @@ const GROUP_NAMES = {
 } as const;
 
 /** Which account each token acts on. */
-const ACCOUNT_OF: Readonly<Record<string, string>> = { [`Bearer ${TOKEN}`]: ACCOUNT, [`Bearer ${KEPT}`]: ACCOUNT, [`Bearer ${OTHER_TOKEN}`]: "account-b" };
+const ACCOUNT_OF: Readonly<Record<string, string>> = { [`Bearer ${TOKEN}`]: ACCOUNT, [`Bearer ${KEPT}`]: ACCOUNT, [`Bearer ${ACCOUNT_TOKEN}`]: ACCOUNT, [`Bearer ${OTHER_TOKEN}`]: "account-b" };
 
 /** What the kept key is refused beside every change: the paths of the account's databases and of its tokens. */
 const KEPT_FROM = /\/(d1|tokens)(\/|$)/;
@@ -651,7 +654,11 @@ export function answer(account: Account, asked: Asked): Response {
       ZONES.filter((zone) => zone.account.id === owner),
     );
 
-  if (path === "/accounts") return page(asked, [{ id: owner, name: "An account" }, ...(owner === ACCOUNT ? (account.alsoShown ?? []) : [])]);
+  if (path === "/accounts") {
+    const own = { id: owner, name: "An account" };
+
+    return asked.key === `Bearer ${ACCOUNT_TOKEN}` ? repeatedPage(asked, [own]) : page(asked, [own, ...(owner === ACCOUNT ? (account.alsoShown ?? []) : [])]);
+  }
 
   // A token of another account reads its own free address, and reaches nothing of this account.
   if (owner !== ACCOUNT && asked.method === "GET" && path === `/accounts/${owner}/workers/subdomain`) return reply({ subdomain: FREE_ADDRESSES[owner] });
