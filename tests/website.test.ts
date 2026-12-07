@@ -271,7 +271,7 @@ function heldBy(html: string, selector: string): string[] {
 
 describe("the built website", () => {
   test.each(BUILDS)(
-    "holds no copy of the demo, and links to the running one first in the top bar and from the home page, only at an https address it was given, with a menu when given both, whose rows hold the dashboards it was given ($what): without this a page gets a dead link, or one kind's demo or login is not offered",
+    "holds no copy of the demo, and links to the running one first in the top bar and from the home page, at https addresses only, as a menu when given both, each row with its dashboard ($what): without this a page has a dead link, or no demo or login",
     ({ what, domain, noDomain, dashboard, dashboardNoDomain, bar, menu, scriptless, home }) => {
       using site = mkdtempDisposableSync(join(tmpdir(), "poplin-website-"));
       build(site.path, { DEMO_URL: domain, DEMO_URL_NO_DOMAIN: noDomain, DASHBOARD_URL: dashboard, DASHBOARD_URL_NO_DOMAIN: dashboardNoDomain });
