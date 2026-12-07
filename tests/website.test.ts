@@ -49,7 +49,6 @@ const DASHBOARD = "https://dashboard.example.com/";
 
 const DASHBOARD_NO_DOMAIN = "https://dashboard.example.workers.dev/";
 
-/** Every address a build may be given, which the pages are read for. */
 const ADDRESSES = [DEMO, DEMO_NO_DOMAIN, DASHBOARD, DASHBOARD_NO_DOMAIN];
 
 const WITH = { label: "With a domain", href: DEMO };
