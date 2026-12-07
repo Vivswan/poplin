@@ -1,4 +1,4 @@
-// The first row of Updates on the Settings screen, which is no setting. Beside its name stands the version the install runs, and since when where it came in by an update.
+// The first row of Updates on the Settings screen, which is no setting. Beside its name stands the version the install runs.
 // At its right, on one line: a newer version that is out, with its notes and the start of the update, or Check now where none is known, and the way back to the version before. One grey line under that says what else there is to say.
 // The two buttons that start something are the triggers of one question, joined to it by the dialog library's handle: the library opens the question and gives the focus back to the button. What the button asks is kept from its press.
 // Check now asks no question: a press has the install ask the project's website at once, and the row says what came of it.
@@ -27,7 +27,7 @@ import { BOOT } from "@/lib/boot";
 import { thenHome, useFocusHome } from "@/lib/focus";
 import { type Checked, FRAME_KEY, type Frame, GET_KEY, outWords, useChecked, useFrame, useStarted } from "@/lib/frame";
 import { sayDone, send } from "@/lib/notify";
-import { dateIn, useAgoWords } from "@/lib/timezone";
+import { useAgoWords } from "@/lib/timezone";
 import { SettingFrame } from "@/settings/row/setting-frame";
 import { controlId } from "@/settings/row/setting-row";
 import { settingAnchor, VERSION } from "@/settings/setting-address";
@@ -333,7 +333,7 @@ export function VersionRow({ marked }: { readonly marked: boolean }): ReactNode 
     <>
       <SettingFrame
         name="Version"
-        afterName={`${BOOT.version}${back === null ? "" : `, since ${dateIn(back.since)}`}`}
+        afterName={BOOT.version}
         controlId={controlId(VERSION)}
         anchor={settingAnchor(VERSION)}
         marked={marked}

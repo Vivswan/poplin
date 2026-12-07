@@ -57,7 +57,7 @@ export interface Boot {
   /** Whether an update can be started from the frame. */
   readonly starts: boolean;
 
-  /** The version the install can go back to and since when it runs the one it would leave, or `null`. */
+  /** The version the install can go back to, or `null`. */
   readonly back: WayBack | null;
 
   /** Set when the data is a sample that a POST to `reset` starts over. */

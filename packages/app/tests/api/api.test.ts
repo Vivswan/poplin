@@ -429,7 +429,7 @@ describe("createApi", () => {
 
     expect([before, (await answered(install.routes.update.$get({ query: {} }))).body.back, install.host.put]).toEqual([
       { version: INSTALL_VERSION, update: { current: INSTALL_VERSION, newest: "7.9.0", released: "2026-12-01", notes: "https://example.com/changelog/#v7-9-0", database: false }, key: false, back: null },
-      { to: "7.7.0", since: NOW },
+      { to: "7.7.0" },
       [],
     ]);
   });

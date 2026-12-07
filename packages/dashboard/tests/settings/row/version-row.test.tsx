@@ -20,8 +20,8 @@ const FRAME = { ok: true, version: BOOT.version, update: null, starts: false, ba
 /** A newer release the install knows of. */
 const NEWER = { current: BOOT.version, newest: "1.1.0", released: "2026-11-02", notes: "https://example.com/notes", database: false } as const;
 
-/** The way back of an install that came to its version by an update, on the first of December 2026. */
-const BACK = { to: "0.9.0", since: Date.UTC(2026, 11, 1, 12) } as const;
+/** The way back of an install that came to its version by an update. */
+const BACK = { to: "0.9.0" } as const;
 
 /** What stands where the start of an update would, on an install that holds no key. */
 const NO_KEY = "The install holds no key, so it cannot update itself. Open Domain and press Repair.";
@@ -31,9 +31,6 @@ const DATABASE = "This release changes the database, so it never starts by itsel
 
 /** What the row says once an update has started. */
 const RELOAD = "Updated. Reload the page.";
-
-/** The version the install runs, as it stands beside the row's name after an update of the install's own. */
-const SINCE = `${BOOT.version}, since 2026-12-01`;
 
 /** The states of an install, each with what the row then holds: what stands beside its name, the line at its right with its buttons, and the note under that line. `null` is a part that is not drawn. */
 const STATES = [
@@ -64,18 +61,18 @@ const STATES = [
     buttons: [],
   },
   {
-    name: "since when the version runs, and Check now before the way back, after an update",
+    name: "Check now before the way back, after an update",
     frame: { back: BACK, starts: true },
-    named: SINCE,
+    named: BOOT.version,
     line: "Check nowGo back to 0.9.0",
     note: null,
     buttons: ["Check now", "Go back to 0.9.0"],
   },
-  { name: "since when the version runs, and no way back, on an install that holds no key", frame: { back: BACK }, named: SINCE, line: "Check now", note: null, buttons: ["Check now"] },
+  { name: "Check now and no way back, on an install that holds no key", frame: { back: BACK }, named: BOOT.version, line: "Check now", note: null, buttons: ["Check now"] },
   {
     name: "the newer release and its start before the way back, where the install has both",
     frame: { back: BACK, update: NEWER, starts: true },
-    named: SINCE,
+    named: BOOT.version,
     line: "1.1.0 is out. What changedUpdate nowGo back to 0.9.0",
     note: null,
     buttons: ["Update now", "Go back to 0.9.0"],

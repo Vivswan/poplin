@@ -13,7 +13,7 @@ describe("going back after an update", () => {
   // Drift: the button goes below the running version, which no other start does. Offered after an update that changed the database, it would start code that cannot read it.
   // Offered over code a deploy put in place since, it would send the install to a version it never ran before that code.
   test.each([
-    { name: "the running code is the code the last update put in place", last: LAST, running: "0.3.0", back: { to: "0.2.0", since: LAST.at } },
+    { name: "the running code is the code the last update put in place", last: LAST, running: "0.3.0", back: { to: "0.2.0" } },
     { name: "the host keeps no update", last: undefined, running: "0.3.0", back: undefined },
     { name: "the code was put in place another way since", last: LAST, running: "0.4.0", back: undefined },
     { name: "the update changed the database", last: { ...LAST, schema: OWN_SCHEMA + 1 }, running: "0.3.0", back: undefined },

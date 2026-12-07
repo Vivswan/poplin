@@ -89,7 +89,6 @@ What else the row holds is one line at its right, with one grey line under it at
 
 | In the row                                | Means                                                                                   |
 | ----------------------------------------- | --------------------------------------------------------------------------------------- |
-| `, since 2026-12-01`, after the version   | the install came to this version by an update of its own, on that day                   |
 | `0.3.2 is out`, What changed              | a newer version, and its notes: [A newer version](../upkeep/update.md#a-newer-version)  |
 | Update now, after them                    | the start of the update to it, on an install that holds its key: [With the kept key](../upkeep/update.md#with-the-kept-key) |
 | Check now, while no newer version is known | one press has the install ask at once which version is the newest: [A newer version](../upkeep/update.md#a-newer-version) |
