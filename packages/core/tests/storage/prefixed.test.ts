@@ -51,7 +51,7 @@ describe("withPrefix", () => {
   // The manifest lets a path through up to `keyBytes`, so a wrapper that declared a byte more than the folder leaves, counted in characters or over one folder of two, would let a file fail there.
   test.each([
     ["installs/one/", (inner: ObjectStore): ObjectStore => withPrefix(inner, "installs/one/")],
-    ["caf\u00e9/, five characters of six bytes", (inner: ObjectStore): ObjectStore => withPrefix(inner, "caf\u00e9/")],
+    ["\u00e9t\u00e9/, four characters of six bytes", (inner: ObjectStore): ObjectStore => withPrefix(inner, "\u00e9t\u00e9/")],
     ["one/ under installs/", (inner: ObjectStore): ObjectStore => withPrefix(withPrefix(inner, "installs/"), "one/")],
   ])("under %s a key of keyBytes bytes is taken and fills the inner store's longest key exactly, and one of a byte more is refused as too long", async (_folder, wrap) => {
     const inner = new MemoryStore();

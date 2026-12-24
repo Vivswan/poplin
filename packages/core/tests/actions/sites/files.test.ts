@@ -57,7 +57,7 @@ describe("checkFilePath", () => {
   // Drift: the folder of a shared bucket takes its share of the longest key; a check that measured a path against the whole 1024 bytes would pass one the bucket refuses after the upload began.
   test.each([
     ["installs/one/", 976],
-    ["caf\u00e9/", 983],
+    ["\u00e9t\u00e9/", 983],
   ])("under the folder %j a path of %i bytes is taken and one of a byte more is refused, by the check and by a publish alike", async (prefix, room) => {
     const world = await makeWorld();
     const install = { ...world.install, store: withPrefix(world.install.store, prefix) };
