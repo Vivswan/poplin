@@ -25,14 +25,19 @@ const KNOWN: readonly Known[] = [
     most: 21,
   },
 
-  // A job that is stopped is terminated in the middle of a step, which the Workflow's local simulation logs as its engine aborting: up to twice for the one test of tests/shared/jobs/workflow.test.ts that cancels a copy.
-  { line: /^uncaught exception; exception = workerd\/api\/actor-state\.c\+\+:\d+: failed: broken\.outputGateBroken; jsg\.Error: Aborting engine: User called terminate/, most: 2 },
+  // A job that is stopped is terminated in the middle of a step, which the Workflow's local simulation logs as its engine aborting: up to twice for each of the two instances the one test of tests/shared/jobs/workflow.test.ts that cancels a copy ends,
+  // and once more for each, since the test's handle on an instance holds a call open inside its engine, which the abort breaks too.
+  { line: /^uncaught exception; exception = workerd\/api\/actor-state\.c\+\+:\d+: failed: broken\.outputGateBroken; jsg\.Error: Aborting engine: User called terminate/, most: 6 },
+
+  // A stop walks the chain to the first id that holds no instance, which the simulation logs as an engine never started, twice, and as not found, once: in that same test.
+  { line: /^uncaught exception; source = Uncaught \(in promise\); stack = Error: Engine was never started\n/, most: 2 },
+  { line: /^uncaught exception; source = Uncaught \(in promise\); stack = Error: instance\.not_found\n/, most: 1 },
 
   // A job whose round fails for good ends by throwing, so Cloudflare shows the instance as errored: once from the simulation's stand-in for the step, once from the job's own `run`, in the one test of tests/shared/jobs/workflow.test.ts that fails a round.
   { line: /^uncaught exception; source = Uncaught \(in promise\); stack = Error: the bucket is away\n/, most: 2 },
 
   // A job at its last round that still has more to do ends by throwing a NonRetryableError, logged as the throw itself once, and as the engine aborting twice: the abort breaks the call the test holds open to wait for the instance's end.
-  // Both in the one test of tests/shared/jobs/workflow.test.ts that runs a job's last round.
+  // Both in the one test of tests/shared/jobs/workflow-rounds.test.ts, which runs a job's last round.
   { line: /^uncaught exception; exception = workerd\/api\/actor-state\.c\+\+:\d+: failed: broken\.outputGateBroken; jsg\.Error: Aborting engine: A step threw a NonRetryableError/, most: 2 },
   { line: /^uncaught exception; source = Uncaught \(in promise\); stack = NonRetryableError: poplin: the job did not end in its rounds\n/, most: 1 },
 ];

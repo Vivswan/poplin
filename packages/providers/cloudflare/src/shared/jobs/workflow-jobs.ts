@@ -27,21 +27,21 @@ export async function startRound(binding: Workflow<Job>, job: Job, round: number
 }
 
 /**
- * Walk a job's chain from the first round, past the instances that ended, and end the first that has not.
+ * Walk a job's chain from the first round to the id Cloudflare holds no instance under, and end every instance that has not ended.
  *
- * @throws {Error} the walk reached an id Cloudflare holds no instance under: every instance of the job ended, or none was started here
+ * During a handoff two instances may run, the one starting the next and the next itself, so the walk ends at the chain's end and not at the first that runs. An instance that ends between the reading and the ending refuses `terminate`, and the walk goes on past it.
+ *
+ * @throws {Error} Cloudflare refused a reading
  */
 async function endRunning(binding: Workflow<Job>, job: Job): Promise<void> {
   const most = mostRounds();
 
   for (let round = 1; round <= most; round += 1) {
-    const instance = await binding.get(instanceIdOf(job, round));
+    const instance = await binding.get(instanceIdOf(job, round)).catch(() => undefined);
+    if (instance === undefined) return;
+
     const { status } = await instance.status();
-    if (ENDED.has(status)) continue;
-
-    await instance.terminate();
-
-    return;
+    if (!ENDED.has(status)) await instance.terminate().catch(() => undefined);
   }
 }
 
@@ -54,6 +54,6 @@ async function endRunning(binding: Workflow<Job>, job: Job): Promise<void> {
 export function workflowJobs(binding: Workflow<Job> | undefined): Jobs {
   if (binding === undefined) return inlineJobs;
 
-  // A job with no instance left to end, and one that ends between the reading and the ending, are left to their records: the next round reads the record first.
+  // A reading Cloudflare refuses ends the walk; what still runs is left to its record, which the next round reads first.
   return { background: true, start: (job) => startRound(binding, job, 1), stop: (job) => endRunning(binding, job).catch(() => undefined) };
 }

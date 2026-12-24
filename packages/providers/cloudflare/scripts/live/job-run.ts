@@ -17,7 +17,7 @@ import { SCRIPT } from "./util";
 const FAILED: ReadonlySet<string> = new Set(["errored", "terminated"]);
 
 // Too many readings of instances Cloudflare holds none under are answered 429, so a reading of a job makes one: the first id past its chain.
-// https://developers.cloudflare.com/api/resources/workflows/subresources/instances/methods/get/
+// https://developers.cloudflare.com/api/workflows/instances/methods/get/
 /** The status Cloudflare answers a reading of an instance it holds none under. */
 const NO_INSTANCE = 404;
 
