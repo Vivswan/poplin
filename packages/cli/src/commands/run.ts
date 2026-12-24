@@ -32,7 +32,7 @@ import type { Request, TypedRequest } from "./line/requests";
 import { runSiteCommand } from "./sites/site-commands";
 import { showLine } from "./text";
 import { runUpdate } from "./install/update";
-import { guardedScreen, hide, written } from "./line/util";
+import { guardedScreen, written } from "./line/util";
 import { readByInstall } from "./sites/wire";
 
 /** How long each call may take that a stopped command gives its upload up with, in milliseconds: 4 seconds. */
@@ -288,7 +288,7 @@ function print(outcome: Outcome, json: boolean, { out, screen }: Io, tokens: Rea
 
 /** A copy of a value with every token taken out of its texts. Its keys stay as they are: the keys of a protocol message are the protocol's. */
 function textsHidden<Value>(value: Value, tokens: ReadonlySet<string>): Value {
-  return JSON.parse(JSON.stringify(value, (_key, item: unknown) => (typeof item === "string" ? hide(item, tokens) : item)));
+  return JSON.parse(written(value, tokens));
 }
 
 /** What the MCP server works through: no terminal, no line on stdout, and the login read anew for every tool call. */

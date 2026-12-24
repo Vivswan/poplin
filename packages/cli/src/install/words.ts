@@ -129,18 +129,24 @@ function quiet(command: Command): Command {
     .showSuggestionAfterError(false);
 }
 
-/** Say why an option is none of this line's: it belongs to another command, to another provider, or to nothing. */
-function unknownOption(typed: string, command: CommandWords, provider: Provider | undefined, providers: readonly Provider[]): Refused {
+/**
+ * Say why an option is none of this line's: it belongs to another command, to the provider's variables, to another provider, or to nothing.
+ *
+ * @param provider - the provider the line names, which its help is of
+ * @param lone - the provider whose options are the line's own where it names none
+ */
+function unknownOption(typed: string, command: CommandWords, provider: Provider | undefined, providers: readonly Provider[], lone: Provider | undefined): Refused {
   const [flag = typed] = typed.split("=");
-  const elsewhere = Object.hasOwn(command.elsewhere, flag) ? command.elsewhere[flag] : undefined;
+  const own = provider ?? lone;
+  const elsewhere = Object.hasOwn(command.elsewhere, flag) ? command.elsewhere[flag] : own?.variableOnly.find((row) => row.flag === flag && row.work === command.work)?.fix;
   if (elsewhere !== undefined) return new Refused(`Unknown option ${flag}`, elsewhere);
 
-  const owner = providers.find((other) => other !== provider && optionsOf(other, command.work).some((row) => row.flag === flag));
+  const owner = providers.find((other) => other !== own && optionsOf(other, command.work).some((row) => row.flag === flag));
   if (owner !== undefined && provider !== undefined) return new Refused(`${flag} is an option of ${owner.id}, not of ${provider.id}`);
 
   if (owner !== undefined) return new Refused(`${flag} is an option of ${owner.id}`, `Usage: poplin ${command.name} ${owner.id} ${flag}`);
 
-  const known = [...command.options, ...(provider === undefined ? [] : optionsOf(provider, command.work))].map((row) => row.flag);
+  const known = [...command.options, ...(own === undefined ? [] : optionsOf(own, command.work))].map((row) => row.flag);
   const meant = nearest(flag, known);
   const helpOf = provider === undefined ? `poplin ${command.name} --help` : `poplin ${command.name} ${provider.id} --help`;
 
@@ -148,10 +154,10 @@ function unknownOption(typed: string, command: CommandWords, provider: Provider 
 }
 
 /** A refusal of commander in the product's words. */
-function refusalOf(refused: CommanderError, root: Command, command: CommandWords, provider: Provider | undefined, providers: readonly Provider[]): Refused | undefined {
+function refusalOf(refused: CommanderError, root: Command, command: CommandWords, provider: Provider | undefined, providers: readonly Provider[], lone: Provider | undefined): Refused | undefined {
   const quoted = QUOTED.exec(refused.message)?.[1];
 
-  if (refused.code === REFUSALS.unknownOption) return unknownOption(quoted ?? "", command, provider, providers);
+  if (refused.code === REFUSALS.unknownOption) return unknownOption(quoted ?? "", command, provider, providers, lone);
 
   if (refused.code === REFUSALS.missingValue) return new Refused(`${(quoted ?? "").split(" ")[0]} requires a value`, `Usage: ${quoted}`);
 
@@ -194,7 +200,7 @@ function readWords(words: readonly string[], command: CommandWords, providers: r
   try {
     root.parse([...words], { from: "user" });
   } catch (error) {
-    const refused = error instanceof CommanderError ? refusalOf(error, root, command, provider, providers) : error;
+    const refused = error instanceof CommanderError ? refusalOf(error, root, command, provider, providers, lone) : error;
     if (refused instanceof Refused) return { refused: usage(...refused.lines), provider };
 
     throw error;

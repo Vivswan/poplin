@@ -76,7 +76,7 @@ const FREE_WRITES_A_DAY = Math.floor((CLOUDFLARE_FREE.writesAMonth.most - DAYS_A
 const FREE_FILES_PER_PUBLISH = 5000;
 
 /** The limits the dashboard of an install on Cloudflare warns against. */
-export const FREE_LIMITS: FreeLimits = {
+export const FREE_LIMITS = {
   totalBytes: { most: CLOUDFLARE_FREE.storedBytes.most, warning: "Cloudflare bills storage past 10 GB." },
   siteBytes: { most: CLOUDFLARE_FREE.storedBytes.most, warning: "Cloudflare bills storage past 10 GB." },
   filesPerPublish: { most: FREE_FILES_PER_PUBLISH, warning: "A publish over 5,000 files may not start on the free plan." },
@@ -94,7 +94,7 @@ export const FREE_LIMITS: FreeLimits = {
   },
   requestsPerDay: { most: CLOUDFLARE_FREE.requestsADay.most, warning: "Past 100,000 requests a day you need Cloudflare's paid plan." },
   users: { most: 50, warning: "Past 50 users, Cloudflare bills each login." },
-};
+} satisfies FreeLimits;
 
 /** One number a free plan of Cloudflare's allows. */
 export interface PlanLimit {

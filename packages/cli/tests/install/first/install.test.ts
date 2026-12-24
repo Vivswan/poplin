@@ -1,11 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import fc from "fast-check";
 
 import type { Login } from "../../../../core/src/auth/logins";
-import type { Blocked, Found, Installer, Row, Token } from "../../../../core/src/install/installer";
+import type { Blocked, Found, Installer, Read, Row, Token } from "../../../../core/src/install/installer";
 import { TOKEN_VARIABLE } from "../../../src/install/ask";
 import { pasted } from "../../../src/local/invoked";
 import { jsonOf } from "../../commands/support/harness";
 import { ADDRESS, type Account, accountQuestion, aliasQuestion, emptyAccount, FORM, FRESH, installedOf, type Place, type Ran, repairedOf, runLine, standIn, TOKEN, type Where } from "../support/stand-in";
+
+/** What marks a secret of the property below as one no line holds by chance. */
+const MARK = "zq7";
+
+/** The secret the stand-in's variable holds in that property, with blanks around it. */
+const ENV_SECRET = `  ${MARK}env  `;
 
 /** The environment of a run whose token is in its variable. */
 const HELD = { [TOKEN_VARIABLE]: TOKEN };
@@ -370,6 +377,53 @@ describe("an answer the provider asks for once it has read the account", () => {
     const ran = await runLine("install stand-in --no-place --user you@example.com", account, { env: HELD, asks: true, typed: [undefined] });
 
     expect([ran.code, ran.err, account.changes]).toEqual([1, ["Cancelled. Nothing changed."], 0]);
+  });
+
+  // A secret may be padded, hold a quote or a backslash, be nothing, or be a word a line holds anyway: `ok` is a key of the JSON value, which a secret hidden by its text alone would eat.
+  // A provider may quote a refused reply as typed or trimmed, as text or as JSON quotes it, at the question or later, from `install()`; the install also reads the secret from the variable the provider declares.
+  // The second reply may start with the first, as a retry that adds to its end does: the first, hidden on its own, would leave the rest of the second in view.
+  test("a secret is in no printed line in any form, however the question or the install quotes it in a refusal, the typing is hidden, and the JSON value keeps its keys", async () => {
+    const secrets = fc.tuple(fc.constantFrom("", " ", "  "), fc.constantFrom("", "ok", `${MARK}key`, `${MARK}"quoted`, `${MARK}\\slashed`, `${MARK} spaced`), fc.constantFrom("", " ", "  ")).map((parts) => parts.join(""));
+    const quotes = fc.constantFrom<(text: string) => string>((text) => text, (text) => text.trim(), (text) => JSON.stringify(text), (text) => JSON.stringify(text.trim()));
+    const refusals = fc.constantFrom("answer", "install");
+    const retries = fc.constantFrom<(first: string) => string>(() => `${MARK}fine`, (first) => `${first}${MARK}fine`);
+
+    await fc.assert(
+      fc.asyncProperty(secrets, quotes, refusals, retries, async (secret, quote, refusal, retry) => {
+        const taken: string[] = [];
+        const question = {
+          ...aliasQuestion({ kind: "none" }),
+          ask: "Key (hidden):",
+          secret: true,
+          answer: (text: string): Read<Where> => {
+            if (refusal === "answer" && taken.length === 0 && text === secret) {
+              taken.push(text);
+
+              return { ok: false, why: "refused", refused: `The key ${quote(text)} is refused` };
+            }
+
+            taken.push(text);
+
+            return { ok: true, where: { kind: "none", alias: text.trim() } };
+          },
+        } as const;
+        const asked = { ...open, question };
+        const later = { ...asked, refused: `The key ${quote(secret)} was refused later` };
+        // The question is put twice either way: refused then taken, or taken then asked anew once the install refused it. The row names every reply the run took, which the set hides, and the variable's secret, never a refused reply, which nothing keeps.
+        const second = retry(secret.trim());
+        const accepted = refusal === "answer" ? [second] : [secret.trim(), second];
+        const echoed: Row = { object: "Key", state: "make", detail: `the keys ${accepted.join(", ")} and ${ENV_SECRET.trim()}` };
+        const account = { ...emptyAccount(), unanswered: refusal === "answer" ? [asked] : [asked, later], installed: installedOf([...FRESH, echoed]) };
+        const env = { ...HELD, POPLIN_STAND_IN_SECRET: ENV_SECRET };
+        const ran = await runLine("install stand-in --no-place --user you@example.com --no-wait --no-log-in --json", account, { env, asks: true, typed: [secret, second] });
+        const printed = [...ran.out, ...ran.err, ...ran.shown, JSON.stringify(jsonOf(ran))];
+
+        // The mark is in every secret but a blank one and `ok`, and in nothing else the run prints: a line that holds it holds some of a secret, in whatever form. The value's keys stand for the rest.
+        expect([printed.filter((line) => line.includes(MARK)), ran.asked, ran.code]).toEqual([[], ["Key (hidden): [secret]", "Key (hidden): [secret]"], 0]);
+        expect(jsonOf(ran)).toMatchObject({ ok: true, run: "apply", ready: true });
+      }),
+      { numRuns: 60 },
+    );
   });
 });
 

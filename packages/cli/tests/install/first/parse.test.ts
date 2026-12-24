@@ -120,6 +120,12 @@ describe("a line that is refused", () => {
     ["an update", `install stand-in ${ANSWERS} --update`, ["Unknown option --update", "Fix: poplin update"]],
     ["a force", `install stand-in ${ANSWERS} --force`, ["Unknown option --force", "Fix: remove the existing install first with poplin uninstall <provider>"]],
     ["the token as an argument", `install stand-in ${ANSWERS} --token=abc`, ["Unknown option --token", `Fix: pass --token-stdin or set ${TOKEN_VARIABLE}`]],
+    ["a bucket key's id as an argument", `install stand-in ${ANSWERS} --storage-key-id=AKIAEXAMPLE`, ["Unknown option --storage-key-id", "Fix: set POPLIN_STAND_IN_KEY_ID and POPLIN_STAND_IN_SECRET, or answer the questions"]],
+    [
+      "a bucket key's secret as an argument",
+      `install stand-in ${ANSWERS} --storage-key-secret=hush`,
+      ["Unknown option --storage-key-secret", "Fix: set POPLIN_STAND_IN_KEY_ID and POPLIN_STAND_IN_SECRET, or answer the questions: a secret on the line lands in the shell's history"],
+    ],
     ["an option of another provider", `install stand-in ${ANSWERS} --region west`, ["--region is an option of other-host, not of stand-in"]],
     ["a provider's option given to the other", "install other-host --place example.com", ["--place is an option of stand-in, not of other-host"]],
     ["a provider's option before any provider", "install --no-place", ["--no-place is an option of stand-in", "Usage: poplin install stand-in --no-place"]],

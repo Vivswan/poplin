@@ -13,6 +13,7 @@
 //   users                       users                 how many emails may log in
 //
 // The numbers and the sentences are the host's: this file names no plan and no price.
+// A host that keeps the files in a bucket of the person's own knows no plan of that bucket: it leaves out the five limits that are the storage's, and their settings earn no mark.
 
 import { COPY_CALLS } from "@poplin/core/src/actions/sites/duplicate";
 import type { SettingValues } from "@poplin/core/src/records/settings";
@@ -40,14 +41,14 @@ export interface FreeMark {
   readonly warning: string;
 }
 
-/** The free plan's limits of whoever hosts the install, one per thing a setting can raise. */
+/** The free plan's limits of whoever hosts the install, one per thing a setting can raise. A host leaves out the five that are the storage's where the files are in a bucket of the person's own, whose plan it does not know. */
 export interface FreeLimits {
-  readonly totalBytes: FreeLimit;
-  readonly siteBytes: FreeLimit;
+  readonly totalBytes?: FreeLimit;
+  readonly siteBytes?: FreeLimit;
   readonly filesPerPublish: FreeLimit;
-  readonly filesPerDay: FreeLimit;
-  readonly storageWritesPerDay: FreeLimit;
-  readonly storageReadsPerMonth: FreeLimit;
+  readonly filesPerDay?: FreeLimit;
+  readonly storageWritesPerDay?: FreeLimit;
+  readonly storageReadsPerMonth?: FreeLimit;
   readonly requestsPerDay: FreeLimit;
   readonly users: FreeLimit;
 }
@@ -65,18 +66,20 @@ function requestsWithin(readsAMonth: number, values: SettingValues): number {
  * Write the free plan's limits as marks on the settings they bound.
  *
  * @param values - the stored settings: the mark of the month's reads on the day's requests depends on the day's writes
- * @returns the marks of each bounded setting, by its key, one for each limit: a size's in bytes, the users' as how many there are, any other as the setting's count
+ * @returns the marks of each bounded setting, by its key, one for each limit the host has: a size's in bytes, the users' as how many there are, any other as the setting's count
  */
 export function freeLimitMarks(values: SettingValues, limits: FreeLimits): Readonly<Partial<Record<keyof SettingValues, readonly FreeMark[]>>> {
-  const mark = (limit: FreeLimit, over = limit.most): FreeMark => ({ over, warning: limit.warning });
+  const mark = (limit: FreeLimit | undefined, over?: number): FreeMark[] => (limit === undefined ? [] : [{ over: over ?? limit.most, warning: limit.warning }]);
+  const reads = limits.storageReadsPerMonth;
+  const readsMark = reads === undefined ? [] : mark(reads, requestsWithin(reads.most, values));
 
   return {
-    max_total_size: [mark(limits.totalBytes)],
-    max_site_size: [mark(limits.siteBytes)],
-    max_files_per_publish: [mark(limits.filesPerPublish)],
-    max_files_per_day: [mark(limits.filesPerDay)],
-    max_storage_writes_per_day: [mark(limits.storageWritesPerDay)],
-    requests_per_day: [mark(limits.storageReadsPerMonth, requestsWithin(limits.storageReadsPerMonth.most, values)), mark(limits.requestsPerDay)],
-    users: [mark(limits.users)],
+    max_total_size: mark(limits.totalBytes),
+    max_site_size: mark(limits.siteBytes),
+    max_files_per_publish: mark(limits.filesPerPublish),
+    max_files_per_day: mark(limits.filesPerDay),
+    max_storage_writes_per_day: mark(limits.storageWritesPerDay),
+    requests_per_day: [...readsMark, ...mark(limits.requestsPerDay)],
+    users: mark(limits.users),
   };
 }

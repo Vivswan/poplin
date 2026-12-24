@@ -25,7 +25,7 @@ export const SHARED_OPTIONS: readonly OptionRow[] = [
   { flag: "--json", value: null, about: "", variable: null },
 ];
 
-/** The options a person may reach for that belong to another command, each with the line that says which. */
+/** The options a person may reach for that belong to another command, or that no command takes, each with the line that says which or what to do instead. */
 const ELSEWHERE: Readonly<Record<string, string>> = {
   "--repair": "Fix: poplin doctor --repair",
   "--update": "Fix: poplin update",

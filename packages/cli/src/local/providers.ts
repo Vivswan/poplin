@@ -24,6 +24,8 @@ const SHAPE = v.object({
   usage: v.string(),
   options: v.array(v.unknown()),
   tokenHelp: v.object({ install: v.array(v.string()), repair: v.array(v.string()), remove: v.array(v.string()) }),
+  secretVariables: v.array(v.string()),
+  variableOnly: v.array(v.object({ flag: v.string(), work: v.string(), fix: v.string() })),
   token: v.function(),
   read: v.function(),
   placeWords: v.function(),

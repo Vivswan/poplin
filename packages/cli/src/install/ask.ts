@@ -4,8 +4,9 @@
 //   a run on a terminal        each answer no option gave is asked for, and asked again when what was typed is refused
 
 import { type Login, parseLogin } from "../../../core/src/auth/logins";
-import type { Found, OptionRow, Question, Token } from "../../../core/src/install/installer";
+import type { Found, OptionRow, Question, Read, Token } from "../../../core/src/install/installer";
 import { FLAG_WORDS } from "../commands/command-table";
+import { formsOf, hide, keepSecret } from "../commands/line/util";
 import type { HelpPart } from "../commands/line/help-page";
 import type { Io } from "../commands/records";
 import { TOKEN_VARIABLES } from "../local/current-login";
@@ -50,23 +51,53 @@ export interface TokenAsk {
 }
 
 /**
+ * A refusal of a secret reply, said without the reply: the one line that could repeat it, by any provider, whatever its own rule.
+ *
+ * @param secrets - what every line is shown without, hidden in the same pass: a reply that starts one of them then splits nothing of it
+ * @returns the refusal with the reply taken out in every form a refusal can carry it, as typed or trimmed, as text or as JSON quotes it; nothing of the reply is kept past this line
+ */
+function withoutReply(refused: string, typed: string, secrets: ReadonlySet<string>): string {
+  return hide(refused, new Set([...secrets, ...formsOf(typed)]));
+}
+
+/**
+ * Ask one question. A question that asks for a secret hides what is typed; a reply it takes is hidden from every later line, as the token is, and one it refuses is said without the reply.
+ *
+ * @param secrets - what every line is shown without: a secret reply that was taken is added, a refused one never
+ * @returns what the provider made of the reply, or `undefined` once the person ended the question
+ */
+async function askOne(question: Question<unknown>, screen: Screen, secrets: Set<string>): Promise<Read<unknown> | undefined> {
+  const typed = await screen.ask(question.ask, question.secret === true ? "secret" : undefined);
+  if (typed === undefined) return undefined;
+
+  const read = question.answer(typed);
+  if (question.secret !== true) return read;
+
+  if (!read.ok && read.why === "refused") return { ...read, refused: withoutReply(read.refused, typed, secrets) };
+
+  keepSecret(secrets, typed);
+
+  return read;
+}
+
+/**
  * Ask a provider's questions until it has its answer of where the install goes.
  *
  * A reply the provider refuses is said, and the question is put again; a reply that opens other questions goes on with those.
  *
+ * @param secrets - what every line is shown without, which a secret reply that was taken is added to
  * @returns the provider's answer, or `undefined` once the person ended a question
  */
-export async function askWhere(questions: readonly Question<unknown>[], screen: Screen): Promise<{ readonly where: unknown } | undefined> {
+export async function askWhere(questions: readonly Question<unknown>[], screen: Screen, secrets: Set<string>): Promise<{ readonly where: unknown } | undefined> {
   let open = questions;
 
   for (;;) {
     const [question] = open;
     if (question === undefined) throw new Error("the provider has no answer of where the install goes, and no question to ask for it");
 
-    const typed = await screen.ask(question.ask);
-    if (typed === undefined) return undefined;
+    const read = await askOne(question, screen, secrets);
+    if (read === undefined) return undefined;
 
-    const read = question.answer(typed);
     if (read.ok) return { where: read.where };
 
     if (read.why === "refused") screen.aside("warning", read.refused);
@@ -166,10 +197,10 @@ export async function givenToken(given: GivenToken, provider: Provider, input: I
 }
 
 /** Ask which of the places a token shows is meant. A run that asks nothing is told which option answers it. */
-async function chosen(question: Question<unknown>, asking: "terminal" | "never", screen: Screen): Promise<{ readonly where: unknown } | Stop> {
+async function chosen(question: Question<unknown>, asking: "terminal" | "never", screen: Screen, secrets: Set<string>): Promise<{ readonly where: unknown } | Stop> {
   if (asking === "never") return { problem: "missing_answer", exit: 2, missing: [{ key: question.key, name: question.name, give: question.give }] };
 
-  return (await askWhere([question], screen)) ?? STOPPED;
+  return (await askWhere([question], screen, secrets)) ?? STOPPED;
 }
 
 /**
@@ -177,12 +208,14 @@ async function chosen(question: Question<unknown>, asking: "terminal" | "never",
  *
  * @param request - the provider, the token, the place the person named, whether a person can be asked, and the work the token is made for
  * @param tell - `looking` before each look, and `found` with what it found
+ * @param secrets - what every line is shown without, which a secret reply to the question is added to
  * @returns what was found, with the place the provider was last asked about; or the stop of a choice nobody could make
  */
 export async function lookFor(
   request: Pick<InstallRequest, "provider" | "token" | "where" | "asking"> & { readonly work: "install" | "repair" | "remove" },
   ends: Pick<InstallEnds, "reach" | "screen">,
   tell: { readonly looking: () => void; readonly found: (found: Found<unknown, unknown>) => void },
+  secrets: Set<string>,
 ): Promise<{ readonly found: Exclude<Found<unknown, unknown>, { readonly state: "choice" }>; readonly where: unknown } | Stop> {
   let { where } = request;
 
@@ -193,7 +226,7 @@ export async function lookFor(
 
     if (found.state !== "choice") return { found, where };
 
-    const next = await chosen(found.question, request.asking, ends.screen);
+    const next = await chosen(found.question, request.asking, ends.screen, secrets);
     if ("problem" in next) return next;
 
     ({ where } = next);
@@ -205,9 +238,10 @@ export async function lookFor(
  *
  * @param ends - where the questions are put, and standard input
  * @param browser - what hands the token form's address to the person's browser, and what says the person stopped the command
+ * @param secrets - what every line is shown without, which a secret reply is added to
  * @returns the request; or the refusal of a piped token that is none, or the stop of a person who ended a question, with the place the run knew by then
  */
-export async function settle(plan: Plan, ends: Pick<InstallEnds, "screen" | "input">, browser: Browser): Promise<InstallRequest | Unsettled> {
+export async function settle(plan: Plan, ends: Pick<InstallEnds, "screen" | "input">, browser: Browser, secrets: Set<string>): Promise<InstallRequest | Unsettled> {
   const { provider, json } = plan;
 
   if (plan.asking === "never") {
@@ -217,7 +251,7 @@ export async function settle(plan: Plan, ends: Pick<InstallEnds, "screen" | "inp
     return { provider, json, asking: "never", mode: plan.mode, where: plan.where, login: plan.login, token };
   }
 
-  const where = plan.where.known ? plan.where : await askWhere(plan.where.open, ends.screen);
+  const where = plan.where.known ? plan.where : await askWhere(plan.where.open, ends.screen, secrets);
   if (where === undefined) return { stop: STOPPED, place: [] };
 
   const stopped = { stop: STOPPED, place: placeOf(provider, where.where) };

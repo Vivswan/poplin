@@ -297,6 +297,12 @@ export function standIn(account: Account, id = "stand-in"): Installer<Where, Pla
     ],
     usage: "(--place <name> | --no-place)",
     tokenHelp: { install: ["Programs: Edit", "Places: Read (--place)"], repair: ["Programs: Edit", "Places: Read (--place)"], remove: ["Programs: Edit", "Places: Read (--place)"] },
+    secretVariables: ["POPLIN_STAND_IN_SECRET"],
+    variableOnly: [
+      { flag: "--storage-key-id", work: "install", fix: "Fix: set POPLIN_STAND_IN_KEY_ID and POPLIN_STAND_IN_SECRET, or answer the questions" },
+      { flag: "--storage-key-secret", work: "install", fix: "Fix: set POPLIN_STAND_IN_KEY_ID and POPLIN_STAND_IN_SECRET, or answer the questions: a secret on the line lands in the shell's history" },
+      { flag: "--storage-key-secret", work: "repair", fix: "Fix: set POPLIN_STAND_IN_KEY_ID and POPLIN_STAND_IN_SECRET together, for a new key: a secret on the line lands in the shell's history" },
+    ],
     token: (text) => (/^tok_[a-z0-9]{8}$/.test(text) ? (text as Token) : undefined),
     read: readGiven,
     placeWords: (where) => (where.kind === "place" ? ["--place", where.name] : ["--no-place"]),

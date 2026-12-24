@@ -49,8 +49,8 @@ function choicesOf(mode: RemovalMode<unknown>): readonly Careful[] {
   return [...(mode.data === "keep" ? (["--keep-data"] as const) : []), ...carefulOf(mode.mode)];
 }
 
-/** Bring a plan to a request: read the token that is piped, or ask for each answer the plan lacks. The proof is asked for later, once the list was shown. A stop holds the place the run knew by then. */
-async function settled(plan: UninstallPlan, ends: InstallEnds, browser: Browser): Promise<UninstallRequest | Unsettled> {
+/** Bring a plan to a request: read the token that is piped, or ask for each answer the plan lacks. The proof is asked for later, once the list was shown. A stop holds the place the run knew by then. `secrets` takes a secret reply, so no later line shows it. */
+async function settled(plan: UninstallPlan, ends: InstallEnds, browser: Browser, secrets: Set<string>): Promise<UninstallRequest | Unsettled> {
   const { provider, json } = plan;
 
   if (plan.asking === "never") {
@@ -59,7 +59,7 @@ async function settled(plan: UninstallPlan, ends: InstallEnds, browser: Browser)
     return typeof token === "object" ? { stop: token, place: placeOf(provider, plan.where) } : { provider, json, asking: "never", mode: plan.mode, where: plan.where, token };
   }
 
-  const where = plan.where.known ? plan.where : await askWhere(plan.where.open, ends.screen);
+  const where = plan.where.known ? plan.where : await askWhere(plan.where.open, ends.screen, secrets);
   if (where === undefined) return { stop: ENDED, place: [] };
 
   const token = plan.token ?? (await askToken({ provider, where: where.where, work: "remove", rights: plan.rights }, ends.screen, browser));
@@ -88,14 +88,19 @@ function stopOf(found: Extract<Found<unknown, unknown>, { readonly state: "held"
 }
 
 /** Look for an install with the token, and take what a removal can start from. */
-async function look(request: UninstallRequest, ends: InstallEnds, show: Show): Promise<Ground | Stop> {
-  const looked = await lookFor({ ...request, work: "remove" }, ends, {
-    looking: () => show.working(LOOKING),
-    found: (found) => {
-      const words = foundWords(found);
-      if (words !== undefined) show.line(found.state === "whole" ? "note" : "warning", words);
+async function look(request: UninstallRequest, ends: InstallEnds, show: Show, secrets: Set<string>): Promise<Ground | Stop> {
+  const looked = await lookFor(
+    { ...request, work: "remove" },
+    ends,
+    {
+      looking: () => show.working(LOOKING),
+      found: (found) => {
+        const words = foundWords(found);
+        if (words !== undefined) show.line(found.state === "whole" ? "note" : "warning", words);
+      },
     },
-  });
+    secrets,
+  );
   if ("problem" in looked) return looked;
 
   const { found, where } = looked;
@@ -151,10 +156,10 @@ function ended(removed: Listed, run: Run, ground: Ground, request: UninstallRequ
   return exitCode({ kind: removed.ready ? "done" : "failed" });
 }
 
-async function work(request: UninstallRequest, ends: InstallEnds, show: Show): Promise<number> {
+async function work(request: UninstallRequest, ends: InstallEnds, show: Show, secrets: Set<string>): Promise<number> {
   const { provider, mode } = request;
   const at = { command: COMMAND, careful: choicesOf(mode), provider, place: placeOf(provider, request.where), run: mode.mode };
-  const ground = await look(request, ends, show);
+  const ground = await look(request, ends, show, secrets);
   if ("problem" in ground) return stopped(ground, show, at);
 
   const remove = async (confirmed: string, data: "remove" | "keep"): Promise<number> => {
@@ -178,12 +183,12 @@ async function work(request: UninstallRequest, ends: InstallEnds, show: Show): P
 
 /** Settle a plan's open answers, then run it. The token is hidden from the moment it is read. */
 async function planned(plan: UninstallPlan, io: Io, ends: InstallEnds, show: Show, secrets: Set<string>): Promise<number> {
-  const request = await settled(plan, ends, io);
+  const request = await settled(plan, ends, io, secrets);
   if ("stop" in request) return stopped(request.stop, show, { command: COMMAND, careful: choicesOf(plan.mode), provider: plan.provider, place: request.place, run: plan.mode.mode });
 
   secrets.add(request.token);
 
-  return work(request, ends, show);
+  return work(request, ends, show, secrets);
 }
 
 /**

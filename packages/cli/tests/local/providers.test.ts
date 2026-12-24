@@ -22,7 +22,7 @@ const BUILD_TIMEOUT_MS = 60_000;
 
 /** A provider's file as it is built: one module that exports `installer` under the given id. */
 function providerFile(id: string): string {
-  const words = `id: ${JSON.stringify(id)}, name: "Host", about: "a host", usage: "", options: [], tokenHelp: { install: [], repair: [], remove: [] }`;
+  const words = `id: ${JSON.stringify(id)}, name: "Host", about: "a host", usage: "", options: [], tokenHelp: { install: [], repair: [], remove: [] }, secretVariables: [], variableOnly: []`;
   const calls = "token: () => undefined, read: () => ({ ok: false, why: 'open', open: [] }), placeWords: () => [], form: () => ({}), find: async () => ({}), install: async () => ({}), remove: async () => ({}), repair: async () => ({})";
 
   return `export const installer = { ${words}, ${calls} };\n`;

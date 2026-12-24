@@ -115,14 +115,19 @@ async function grounded(found: Extract<Found<unknown, unknown>, { readonly state
 }
 
 /** Look for an install with the token, and bring what is found to ground a run can start from. */
-async function look(request: InstallRequest, ends: InstallEnds, show: Show): Promise<Ground | Stop> {
-  const looked = await lookFor({ ...request, work: "install" }, ends, {
-    looking: () => show.working(LOOKING),
-    found: (found) => {
-      const words = FOUND_WORDS[found.state];
-      if (words !== undefined) show.line("note", words);
+async function look(request: InstallRequest, ends: InstallEnds, show: Show, secrets: Set<string>): Promise<Ground | Stop> {
+  const looked = await lookFor(
+    { ...request, work: "install" },
+    ends,
+    {
+      looking: () => show.working(LOOKING),
+      found: (found) => {
+        const words = FOUND_WORDS[found.state];
+        if (words !== undefined) show.line("note", words);
+      },
     },
-  });
+    secrets,
+  );
   if ("problem" in looked) return looked;
 
   const { found, where } = looked;
@@ -265,12 +270,12 @@ async function ended(installed: Extract<Installed, { readonly ok: true }>, groun
  *
  * @returns the place to run at again; or the stop of a run that asks nothing, which names the option that gives the answer, or of a person who ended the question
  */
-async function answered(open: Unanswered<unknown>, request: InstallRequest, ends: InstallEnds, show: Show): Promise<{ readonly where: unknown } | Stop> {
+async function answered(open: Unanswered<unknown>, request: InstallRequest, ends: InstallEnds, show: Show, secrets: Set<string>): Promise<{ readonly where: unknown } | Stop> {
   const { question, refused } = open;
   if (request.asking === "terminal") {
     if (refused !== undefined) show.aside("warning", refused);
 
-    return (await askWhere([question], ends.screen)) ?? STOPPED;
+    return (await askWhere([question], ends.screen, secrets)) ?? STOPPED;
   }
 
   return refused === undefined ? lacking([missingOf(question)]) : { problem: "answer_refused", exit: 1, words: `${followed(refused, `${UNCHANGED}.`)} Fix: ${question.give}` };
@@ -281,7 +286,7 @@ async function answered(open: Unanswered<unknown>, request: InstallRequest, ends
  *
  * @returns what the run came to, with the place it ran at; or the stop of a provider that gave no answer, or of an answer nobody gave
  */
-async function installedAt(ground: Ground, request: InstallRequest, ends: InstallEnds, show: Show): Promise<{ readonly installed: Extract<Installed, { readonly ok: true }>; readonly ground: Ground } | Stop> {
+async function installedAt(ground: Ground, request: InstallRequest, ends: InstallEnds, show: Show, secrets: Set<string>): Promise<{ readonly installed: Extract<Installed, { readonly ok: true }>; readonly ground: Ground } | Stop> {
   const { provider, mode } = request;
   const doing = mode.mode === "dry-run" ? "Planning the install" : "Installing";
   const worded = rowWording(mode.mode);
@@ -298,21 +303,21 @@ async function installedAt(ground: Ground, request: InstallRequest, ends: Instal
 
     if (installed.why === "unreachable") return { problem: "unreachable", exit: 5, words: installed.words };
 
-    const next = await answered(installed, request, ends, show);
+    const next = await answered(installed, request, ends, show, secrets);
     if ("problem" in next) return next;
 
     ({ where } = next);
   }
 }
 
-/** Run a request: look, make or say what would be made, and say what it came to. */
-async function work(request: InstallRequest, io: Io, ends: InstallEnds, show: Show): Promise<number> {
+/** Run a request: look, make or say what would be made, and say what it came to. `secrets` is what every line is shown without, which a secret reply on the way is added to. */
+async function work(request: InstallRequest, io: Io, ends: InstallEnds, show: Show, secrets: Set<string>): Promise<number> {
   const { provider, mode } = request;
-  const looked = await look(request, ends, show);
+  const looked = await look(request, ends, show, secrets);
   const at = { command: COMMAND, careful: carefulOf(mode.mode), provider, place: placeOf(provider, request.where), run: mode.mode };
   if ("problem" in looked) return stopped(looked, show, at);
 
-  const ran = await installedAt(looked, request, ends, show);
+  const ran = await installedAt(looked, request, ends, show, secrets);
   if ("problem" in ran) return stopped(ran, show, at);
 
   const { code, value } = await ended(ran.installed, ran.ground, request, io, ends, show);
@@ -323,12 +328,12 @@ async function work(request: InstallRequest, io: Io, ends: InstallEnds, show: Sh
 
 /** Settle a plan's open answers, then run it. The token is hidden from the moment it is read. */
 async function planned(plan: Plan, io: Io, ends: InstallEnds, show: Show, secrets: Set<string>): Promise<number> {
-  const request = await settle(plan, ends, io);
+  const request = await settle(plan, ends, io, secrets);
   if ("stop" in request) return stopped(request.stop, show, { command: COMMAND, careful: carefulOf(plan.mode.mode), provider: plan.provider, place: request.place, run: plan.mode.mode });
 
   secrets.add(request.token);
 
-  return work(request, io, ends, show);
+  return work(request, io, ends, show, secrets);
 }
 
 /**

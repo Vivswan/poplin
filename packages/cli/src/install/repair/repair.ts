@@ -37,15 +37,15 @@ function commandOf(update: boolean, repair: typeof NEXT.repair): { readonly name
   return { name: REPAIR_COMMAND, again: (_provider, careful, place) => repair("this", careful, [...updateWords(update), ...place]), careful: CAREFUL };
 }
 
-/** Bring a plan to a request: read the token that is piped, or ask for each answer the plan lacks. A stop holds the place the run knew by then. */
-async function settled(plan: RepairPlan, ends: InstallEnds, browser: Browser): Promise<Request | Unsettled> {
+/** Bring a plan to a request: read the token that is piped, or ask for each answer the plan lacks. A stop holds the place the run knew by then. `secrets` takes a secret reply, so no later line shows it. */
+async function settled(plan: RepairPlan, ends: InstallEnds, browser: Browser, secrets: Set<string>): Promise<Request | Unsettled> {
   if (plan.asking === "never") {
     const token = await givenToken(plan.token, plan.provider, ends.input);
 
     return typeof token === "object" ? { stop: token, place: placeOf(plan.provider, plan.where) } : { plan, where: plan.where, token };
   }
 
-  const where = plan.where.known ? plan.where : await askWhere(plan.where.open, ends.screen);
+  const where = plan.where.known ? plan.where : await askWhere(plan.where.open, ends.screen, secrets);
   if (where === undefined) return { stop: STOPPED, place: [] };
 
   const token = plan.token ?? (await askToken({ provider: plan.provider, where: where.where, work: "repair", rights: plan.rights }, ends.screen, browser));
@@ -58,14 +58,19 @@ async function settled(plan: RepairPlan, ends: InstallEnds, browser: Browser): P
  *
  * @returns the whole install and the place it was found at, or why there is none to repair
  */
-async function look(request: Request, ends: InstallEnds, show: Show, repair: typeof NEXT.repair): Promise<{ readonly found: Whole<unknown>; readonly where: unknown } | Stop> {
+async function look(request: Request, ends: InstallEnds, show: Show, repair: typeof NEXT.repair, secrets: Set<string>): Promise<{ readonly found: Whole<unknown>; readonly where: unknown } | Stop> {
   const { plan, token, where } = request;
-  const looked = await lookFor({ provider: plan.provider, token, where, asking: plan.asking, work: "repair" }, ends, {
-    looking: () => show.working(LOOKING),
-    found: (found) => {
-      if (found.state === "whole") show.line("note", foundWords(found));
+  const looked = await lookFor(
+    { provider: plan.provider, token, where, asking: plan.asking, work: "repair" },
+    ends,
+    {
+      looking: () => show.working(LOOKING),
+      found: (found) => {
+        if (found.state === "whole") show.line("note", foundWords(found));
+      },
     },
-  });
+    secrets,
+  );
   if ("problem" in looked) return looked;
 
   return looked.found.state === "whole" ? { found: looked.found, where: looked.where } : stopOf(looked.found, plan.provider, carefulOf(plan.run), placeOf(plan.provider, looked.where), plan.update, repair);
@@ -77,12 +82,12 @@ async function planned(plan: RepairPlan, io: Io, ends: InstallEnds, show: Show, 
   const user = userOption(plan.addUser, io.machine.platform);
   const repair = repairFor(user);
   const line = { command: commandOf(update, repair), careful: carefulOf(run), provider, run };
-  const request = await settled(plan, ends, io);
+  const request = await settled(plan, ends, io, secrets);
   if ("stop" in request) return stopped(request.stop, show, { ...line, place: request.place });
 
   secrets.add(request.token);
   const at = { ...line, place: placeOf(provider, request.where) };
-  const ground = await look(request, ends, show, repair);
+  const ground = await look(request, ends, show, repair, secrets);
   if ("problem" in ground) return stopped(ground, show, at);
 
   const doing = run === "dry-run" ? "Planning the repair" : "Repairing the install";

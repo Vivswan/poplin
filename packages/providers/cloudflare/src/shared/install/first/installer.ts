@@ -630,6 +630,8 @@ export const installer: Installer<Where, Place> = {
   options: OPTIONS,
   usage: "(--domain <name> | --no-domain)",
   tokenHelp: { install: tokenHelp(TOKEN_PIECES.install), repair: tokenHelp(TOKEN_PIECES.repair), remove: tokenHelp(TOKEN_PIECES.remove) },
+  secretVariables: [],
+  variableOnly: [],
   token: (text) => (TOKEN.test(text) ? (text as Token) : undefined),
   read,
   placeWords,

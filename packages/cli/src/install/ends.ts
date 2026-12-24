@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Reach, Run } from "../../../core/src/install/installer";
 import { exitCode } from "../commands/exit-codes";
 import type { Io } from "../commands/records";
-import { guardedScreen, written } from "../commands/line/util";
+import { guardedScreen, keepSecret, written } from "../commands/line/util";
 import { pasted, runnerOf } from "../local/invoked";
 import { loadProviders } from "../local/providers";
 import { foldedText, type Look, PLAIN_LOOK, type Tone } from "../local/screen";
@@ -236,13 +236,15 @@ async function answered<Planned>(line: Line<Planned>, parsed: Parsed<Planned>, p
  * @returns the command's exit code; a failure it has no word for is exit 1, so nothing throws
  */
 export async function runCommand<Planned>(command: CommandRun<Planned>, words: readonly string[], rawIo: Io, rawEnds: InstallEnds): Promise<number> {
-  const held = rawIo.machine.env[TOKEN_VARIABLE] ?? "";
-  const secrets = new Set(held === "" ? [] : [held]);
+  // The account token's variable is hidden from the first line; the secret variables each provider declares, from the moment the providers are loaded, before any line of theirs.
+  const secrets = new Set<string>();
+  keepSecret(secrets, rawIo.machine.env[TOKEN_VARIABLE] ?? "");
   const { io, ends } = guarded(rawIo, rawEnds, secrets);
   const line = { command, careful: command.careful.filter((choice) => words.includes(choice)) };
 
   try {
     const providers = await ends.providers();
+    for (const variable of providers.flatMap((provider) => provider.secretVariables)) keepSecret(secrets, rawIo.machine.env[variable] ?? "");
 
     return await answered(line, command.parse(words, providers, io.machine.env, io.terminal.asks), providers, io, ends, secrets);
   } catch (error) {

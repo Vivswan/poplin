@@ -1,0 +1,25 @@
+// Where the install keeps every site's files, as the Settings screen shows it in one read-only row: a bucket of the person's own, or the one the install made at its host.
+// The host hands the fact in beside its free limits, and this file words it. It names no host.
+
+/** The bucket the files are in. `own-bucket` is one the person brought, at an S3 endpoint, with every key under `prefix`; `provider-bucket` is the one the install made at its host. */
+export type StorageFact =
+  | { readonly kind: "own-bucket"; readonly bucket: string; readonly endpoint: string; readonly prefix: string; readonly direct_uploads: boolean }
+  | { readonly kind: "provider-bucket"; readonly bucket: string };
+
+/** The endpoint's host, with its port where it has one: the one part of the address a person reads it by. */
+function hostOf(endpoint: string): string {
+  return URL.parse(endpoint)?.host ?? endpoint;
+}
+
+/**
+ * Word the fact as the row says it.
+ *
+ * @returns one line: for an own bucket its name, its host, its prefix, and whether an upload's files go to it straight or through the install; for the host's bucket its name
+ */
+export function storageText(fact: StorageFact): string {
+  if (fact.kind === "provider-bucket") return `${fact.bucket}, made by the install`;
+
+  const uploads = fact.direct_uploads ? "uploads straight to it" : "uploads through the install";
+
+  return `${fact.bucket} at ${hostOf(fact.endpoint)}, under ${fact.prefix}, ${uploads}`;
+}

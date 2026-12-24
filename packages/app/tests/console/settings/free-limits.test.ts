@@ -23,6 +23,22 @@ test.each([30_000, 0, 31, 200_001])("the mark of the month's reads is the last c
   expect([reads?.warning, readsAMonth(over, writes) <= most, readsAMonth(over + 1, writes) > most]).toEqual(["above the free 10,000,000 reads a month", true, true]);
 });
 
+// Drift: a host leaves a limit out where it knows no plan for it, as for a bucket of the person's own. A mark made from an absent limit would warn of a plan the host did not state, and the one mark of the requests would go with the reads' beside it.
+test("a host that leaves the five storage limits out marks none of their settings nor the month's reads, and the requests keep their own mark", () => {
+  const { totalBytes: _total, siteBytes: _site, filesPerDay: _files, storageWritesPerDay: _writes, storageReadsPerMonth: _reads, ...own } = FREE_LIMITS;
+  const marks = freeLimitMarks(DEFAULTS, own);
+
+  expect([marks.max_total_size, marks.max_site_size, marks.max_files_per_day, marks.max_storage_writes_per_day, marks.max_files_per_publish, marks.requests_per_day, marks.users]).toEqual([
+    [],
+    [],
+    [],
+    [],
+    [{ over: FREE_LIMITS.filesPerPublish.most, warning: FREE_LIMITS.filesPerPublish.warning }],
+    [{ over: FREE_LIMITS.requestsPerDay.most, warning: FREE_LIMITS.requestsPerDay.warning }],
+    [{ over: FREE_LIMITS.users.most, warning: FREE_LIMITS.users.warning }],
+  ]);
+});
+
 test("the defaults are within every mark, so a new install shows no warning", () => {
   const marks = freeLimitMarks(DEFAULTS, FREE_LIMITS);
   const values: Readonly<Record<string, unknown>> = { ...DEFAULTS, max_total_size: sizeBytes(DEFAULTS.max_total_size), max_site_size: sizeBytes(DEFAULTS.max_site_size), users: DEFAULTS.users.length };

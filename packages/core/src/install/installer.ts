@@ -62,6 +62,18 @@ export interface OptionRow {
   readonly work?: "install" | "repair" | "remove";
 }
 
+/** An option a person may reach for that the provider takes from variables alone, never from the line: the line a command of the work answers it with. */
+export interface VariableOnly {
+  /** The option as it would be typed, such as `--storage-key-secret`. */
+  readonly flag: string;
+
+  /** The work of the command whose line this is. */
+  readonly work: NonNullable<OptionRow["work"]>;
+
+  /** The line that says what to set instead, such as `Fix: set POPLIN_STORAGE_KEY_ID and POPLIN_STORAGE_KEY_SECRET`. */
+  readonly fix: string;
+}
+
 /** What a person gave the provider's own options: each option typed, by its name without the dashes, with its value or `true`, and the environment. */
 export interface Given {
   readonly flags: ReadonlyMap<string, string | true>;
@@ -81,6 +93,9 @@ export interface Question<Where> {
 
   /** How to give the answer with no question, such as `Give --domain <name> or --no-domain (or POPLIN_DOMAIN).` */
   readonly give: string;
+
+  /** Set on a question whose answer is a secret: what is typed is not shown, and no line repeats it. */
+  readonly secret?: true;
 
   /** Take what the person typed: the place, the questions still open, or why the text is refused. */
   answer(text: string): Read<Where>;
@@ -283,6 +298,12 @@ export interface Installer<Where, Place> {
 
   /** What the account token needs for each kind of work, as the help of that work lists it: a permission a line. */
   readonly tokenHelp: Readonly<Record<"install" | "repair" | "remove", readonly string[]>>;
+
+  /** The variables that hold a secret the provider reads, beside the account token's: what each holds is shown in no line of the command. */
+  readonly secretVariables: readonly string[];
+
+  /** The options the provider refuses on the line and takes from variables instead: a secret on the line lands in the shell's history. */
+  readonly variableOnly: readonly VariableOnly[];
 
   /** Check a token's form; `undefined` for text that is none, which then reaches no request. */
   token(text: string): Token | undefined;
