@@ -4,6 +4,7 @@
 //   write            not counted here: an upload's writes are counted when it begins, and one that fails where it fails
 //   head, read       not counted: reads have a bound of their own
 //   delete           not counted: a store takes them for free
+//   budget           the inner store's, as it is: counting changes no bound
 //
 // The first listing takes its place in the day's count before it is made, in one step with the check, so requests that arrive together cannot pass the bound together.
 // The listings after it are counted once, by `settle`: each is a further page of what the first one began, a thousand files a page.
@@ -56,6 +57,7 @@ export function meterStore(inner: ObjectStore, parts: Parts): Metered {
   let first: Promise<boolean> | undefined;
 
   const store: ObjectStore = {
+    budget: inner.budget,
     head: (key) => inner.head(key),
     read: (key, options) => inner.read(key, options),
     write: (key, body, options) => inner.write(key, body, options),

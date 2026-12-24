@@ -52,7 +52,7 @@ a round that fails for good     an attempt can cost a few more queries than a cl
 a Worker that starts            2 database queries more for that round
 a copy of 5,000 files           1 request and 46 instances, 91 steps
 a copy of 10,000 files          1 request and 92 instances, 183 steps
-Cloudflare's free plan          3,000 steps a day, and 100,000 requests a day shared with Worker requests; poplin gives a job 93 instances at the most
+Cloudflare's free plan          3,000 steps a day, and 100,000 requests a day shared with Worker requests; poplin gives a job 911 instances at the most, one shared cap; a copy of ten thousand files takes 910 on a bucket of your own and 92 on R2
 ```
 
 The page or the command that began the copy only asks whether it is a site yet: a poll costs a few queries, the one that returns the finished site a few more, and nothing of the storage. Closing the page leaves the copy running. Cancel ends the job.

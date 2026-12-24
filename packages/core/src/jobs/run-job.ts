@@ -3,6 +3,7 @@
 import { continueCopy, copiesPerCall, failCopy } from "../actions/sites/duplicate";
 import type { Install } from "../actions/records";
 import { MOST_FILES_PER_PUBLISH } from "../records/settings";
+import { OUTSIDE_STORE_BUDGET } from "../storage/storage";
 import type { Job } from "./jobs";
 
 /**
@@ -25,7 +26,10 @@ export async function runJob(install: Install, job: Job): Promise<"more" | "done
   return continueCopy(install, job.upload);
 }
 
-/** The most rounds any job takes: every round that says more copies at least one file, and `copiesPerCall` is smallest at the most files a publish may hold, so that copy's rounds, and the one that makes the site, bound every copy's. */
+/**
+ * The most rounds any job takes: every round that says more copies at least one file, and `copiesPerCall` is smallest at the most files a publish may hold
+ * under the smallest budget any store declares, so that copy's rounds, and the one that makes the site, bound every copy's on every store: 911.
+ */
 export function mostRounds(): number {
-  return Math.ceil(MOST_FILES_PER_PUBLISH / copiesPerCall(MOST_FILES_PER_PUBLISH)) + 1;
+  return Math.ceil(MOST_FILES_PER_PUBLISH / copiesPerCall(MOST_FILES_PER_PUBLISH, OUTSIDE_STORE_BUDGET)) + 1;
 }

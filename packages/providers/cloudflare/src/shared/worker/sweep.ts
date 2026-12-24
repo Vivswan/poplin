@@ -34,6 +34,7 @@ import { SWEEP_SPARE_WRITES, sweepExpired } from "@poplin/core/src/actions/insta
 import { SWEEPER } from "@poplin/core/src/auth/scopes";
 import type { RememberedCheck } from "@poplin/core/src/records/domain-check";
 import { alertAddresses, type SettingValues } from "@poplin/core/src/records/settings";
+import { type CallBudget, REMOVAL_CALLS_PER_PAGE } from "@poplin/core/src/storage/storage";
 import { followUsers, type UsersFollow } from "@poplin/app/src/console/access/users-follow";
 import { followLogs, type LogsFollow } from "@poplin/app/src/console/settings/logs-follow";
 import { carryRulesAnew, followRules, type RulesFollow } from "@poplin/app/src/console/settings/rules-follow";
@@ -46,14 +47,14 @@ import { RULES_PUSH_CALLS } from "../../with-domain/pieces/rules/rules-follow";
 /** How many sites or uploads one step looks at. */
 const STEP_ITEMS = 5;
 
-/** The most calls one step can make, to the database and in all, as the table above adds them up. */
-const STEP_CALLS = { database: 12, all: 162 } as const;
+/** The most calls one step makes to the database, as the table above adds them up. The calls to the bucket beside them are one bounded removal an item, as the store's budget bounds it: 150 under a binding's. */
+const STEP_DATABASE_CALLS = 12;
 
 /** The call to the database a step over the uploads may make beyond those: a copy nobody finished, noted as a problem. */
 const NOTE_CALLS = 1;
 
-/** The most calls one run makes, which leaves an instance that starts first 10 of an invocation's 50 to the database and of its 300 in all. */
-const RUN_CALLS = { database: 40, all: 290 } as const;
+/** The most database calls of one run: an instance that starts first keeps 10 of an invocation's 50. The store's budget for a run bounds the bucket's and the web's calls, with the database's among them where the store draws on the host's pool. */
+const RUN_DATABASE_CALLS = 40;
 
 /** The most sites, uploads, and folders one run changes: three steps' worth. A site removed for good writes about 11 rows, so the 96 runs of a day that each find a full trash write a sixth of the day's 100,000. */
 const RUN_ITEMS = 15;
@@ -129,13 +130,28 @@ function counted<Target extends object>(target: Target, tally: Tally, under: key
   });
 }
 
-/** Whether a whole step at a place and the write of the place still fit the run, by the database's calls and by all of them. */
-function fitsAnotherStep(tally: Tally, place: NonNullable<Place>): boolean {
-  const noting = "uploads" in place ? NOTE_CALLS : 0;
-  const database = tally.database + STEP_CALLS.database + noting + CLOSING_CALLS;
-  const all = tally.database + tally.bucket + tally.web + STEP_CALLS.all + noting + CLOSING_CALLS;
+/** The calls to the bucket one item of a step makes at most: one removal of files, over the pages the store's budget gives a removal. */
+function itemBucketCalls(budget: CallBudget): number {
+  return REMOVAL_CALLS_PER_PAGE * budget.removalPages;
+}
 
-  return database <= RUN_CALLS.database && all <= RUN_CALLS.all;
+/**
+ * How many items the next step at a place takes. The host's pool keeps a step whole or none, as the free plan's budget rows measure it;
+ * a bucket behind `fetch` gets one sized to what its budget still pays, so a run with a repair's calls behind it still steps while one removal fits.
+ */
+function stepItems(tally: Tally, place: Place, budget: CallBudget, changed: number): number {
+  if (place === undefined) return 0;
+
+  const noting = "uploads" in place ? NOTE_CALLS : 0;
+  const database = tally.database + STEP_DATABASE_CALLS + noting + CLOSING_CALLS;
+  if (database > RUN_DATABASE_CALLS) return 0;
+
+  const most = Math.min(STEP_ITEMS, RUN_ITEMS - changed);
+  if (budget.pool === "host") return tally.bucket + tally.web + database + STEP_ITEMS * itemBucketCalls(budget) <= budget.run ? most : 0;
+
+  const paid = Math.floor((budget.run - tally.bucket - tally.web) / itemBucketCalls(budget));
+
+  return Math.max(0, Math.min(most, paid));
 }
 
 /** Whether a run is the one that begins a UTC day: the one of a day's 96 whose clock stands in the day's first quarter of an hour. An install with `update_check` off never asks the day's question, so the clock tells. */
@@ -245,7 +261,7 @@ async function stateLogs(install: Install, running: Pick<Running, "dailyLogs">, 
 /**
  * Run the sweep for one scheduled invocation: go on where the run before stopped, and keep where this one stops.
  *
- * The place is kept in the database, since Cloudflare may start a new instance for every run. Only what is due is looked at: a run takes 15 due items, and 5 when each takes a whole removal of files.
+ * The place is kept in the database, since Cloudflare may start a new instance for every run. Only what is due is looked at, in as many steps as the store's budget for the run pays for.
  * The first run of a UTC day also writes which version of poplin is the newest and may start an update, and the run that begins the day repairs the login and states the logs: each leaves the steps fewer calls.
  *
  * @param asking - what sends the day's one request for the newest version, and where to
@@ -277,12 +293,15 @@ export async function runSweep(install: Install, asking: Asking, running: Runnin
   let changed = 0;
 
   try {
-    while (place !== undefined && changed < RUN_ITEMS && fitsAnotherStep(tally, place)) {
-      const swept = await sweepExpired(watched, SWEEPER, { limit: Math.min(STEP_ITEMS, RUN_ITEMS - changed), from: place });
+    let items = stepItems(tally, place, install.store.budget, changed);
+
+    while (place !== undefined && items > 0) {
+      const swept = await sweepExpired(watched, SWEEPER, { limit: items, from: place });
       if (!swept.ok) throw new Error(`the sweep was refused: ${swept.code}`);
 
       changed += swept.trashed + swept.deleted + swept.uploads + swept.emptied;
       place = swept.next;
+      items = stepItems(tally, place, install.store.budget, changed);
     }
   } finally {
     await meter.settle();

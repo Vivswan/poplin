@@ -6,7 +6,7 @@ import { type Actor, mayReachSite } from "../../auth/scopes";
 import { COUNT, MOMENT, POSITIVE } from "../../records/fields";
 import { type ManifestFile, UPLOAD_ID, UPLOAD_STATE, type Upload } from "../../records/upload";
 import { contentsOf, type VersionContents } from "../../records/version-contents";
-import { MAX_LIST_LIMIT, type ObjectStore } from "../../storage/storage";
+import { type CallBudget, MAX_LIST_LIMIT, type ObjectStore } from "../../storage/storage";
 import { TICKET, TICKETS_PER_CALL, type Ticket, type Tickets } from "../../storage/tickets";
 import { fileKey, removeFiles, sitePrefix, versionPrefix } from "../sites/files";
 import type { Install } from "../records";
@@ -18,11 +18,8 @@ const UPLOAD_LIFETIME_MS = DAY_MS;
 /** How long after its lifetime an upload is left alone, so that no request begun inside the lifetime is still writing when the sweep removes its files. */
 const SWEEP_GRACE_MS = 3_600_000;
 
-/** The list pages one step spends on removing an upload's files or a finished upload's dropped versions. */
-const CLEANUP_PAGES = 10;
-
-/** The most calls to the store one such removal makes: a listing and a removal a page. */
-export const CLEANUP_CALLS = 2 * CLEANUP_PAGES;
+/** The most list pages one step spends on removing an upload's files or a finished upload's dropped versions, where the store's budget gives a removal more. */
+const MOST_CLEANUP_PAGES = 10;
 
 /** The list pages spared beyond the count a manifest needs, for a store that hands out short pages. */
 const SPARE_PAGES = 2;
@@ -53,6 +50,14 @@ export type BegunUpload = { readonly ok: true } & Readonly<v.InferOutput<typeof 
 /** Build the upload object of a stored upload. */
 export function uploadObject(upload: Upload): UploadObject {
   return { id: upload.id, state: upload.state, version: upload.number, files: upload.files, bytes: upload.bytes, expires: upload.created_at + UPLOAD_LIFETIME_MS };
+}
+
+/**
+ * The list pages one removal of an upload's files, or of a finished upload's dropped versions, walks: what the store's budget gives a removal, up to ten.
+ * The scheduled sweep counts a step's removals by the budget's figure, so a cleanup never walks past it; a copy reserves two calls a page for the cleanup of one that fails.
+ */
+export function cleanupPages(budget: CallBudget): number {
+  return Math.min(MOST_CLEANUP_PAGES, budget.removalPages);
 }
 
 /** The moment before which an upload began for the sweep to remove it at `now`. */
@@ -188,7 +193,7 @@ export async function removeDropped(install: Install, upload: Pick<Upload, "id" 
   if (dropped.length === 0) return [];
 
   const numbers = new Map(dropped.map((number) => [versionPrefix(upload.folder, number), number]));
-  const left = await removeFiles(install.store, [...numbers.keys()], CLEANUP_PAGES);
+  const left = await removeFiles(install.store, [...numbers.keys()], cleanupPages(install.store.budget));
   const kept = dropped.filter((number) => left.includes(versionPrefix(upload.folder, number)));
   if (kept.length < dropped.length) await install.database.setUploadDropped(upload.id, kept);
 
@@ -214,7 +219,7 @@ export async function isKeptVersion(install: Install, upload: Placed): Promise<b
  * @returns the upload's prefix when files may still sit under it, and nothing otherwise
  */
 export function removeUploadFiles(install: Install, upload: Placed): Promise<readonly string[]> {
-  return removeFiles(install.store, [uploadPrefix(upload)], CLEANUP_PAGES);
+  return removeFiles(install.store, [uploadPrefix(upload)], cleanupPages(install.store.budget));
 }
 
 /**

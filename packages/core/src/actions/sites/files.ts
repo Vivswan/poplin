@@ -10,9 +10,6 @@ import { type CheckedKey, deletePrefix, type ListCursor, MAX_LIST_LIMIT, type Ob
 import { reachSite } from "../access/reach";
 import { type Install, type Refused, refuse } from "../records";
 
-/** The list pages one removal walks unless told otherwise. */
-const REMOVAL_PAGES = 15;
-
 /** A separator no address reaches: a file stored under a path that holds one would never be served. */
 const BACKSLASH = "\\";
 
@@ -44,6 +41,7 @@ type CheckedFilePath = { readonly ok: true } | { readonly ok: false; readonly re
 
 /** One page of what one folder of a version holds, in the store's order. */
 interface ListedFolder {
+  /** A page that was answered, as every result of an action says. */
   readonly ok: true;
 
   /** The folders right in the folder, each by its path in the version. */
@@ -190,10 +188,10 @@ async function emptyPrefix(store: ObjectStore, prefix: string, budget: { pages: 
 /**
  * Remove the objects under each prefix, in order, as far as `maxPages` list pages go over all of them: two store calls a page.
  *
- * @param maxPages - the most pages to walk, a thousand objects each; the default keeps one call to 30 store calls
+ * @param maxPages - the most pages to walk, a thousand objects each; the pages the store's budget gives one removal when left out
  * @returns the prefixes that may still hold objects: the store failed there, or the pages ran out. Empty when all went
  */
-export async function removeFiles(store: ObjectStore, prefixes: readonly string[], maxPages: number = REMOVAL_PAGES): Promise<readonly string[]> {
+export async function removeFiles(store: ObjectStore, prefixes: readonly string[], maxPages: number = store.budget.removalPages): Promise<readonly string[]> {
   const left: string[] = [];
   const budget = { pages: maxPages };
 

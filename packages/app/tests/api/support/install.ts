@@ -115,6 +115,7 @@ function counted(store: MemoryStore, calls: { store: number }): ObjectStore {
   };
 
   return {
+    budget: store.budget,
     head: (key) => count().head(key),
     read: (key, options) => count().read(key, options),
     write: (key, body, options) => count().write(key, body, options),

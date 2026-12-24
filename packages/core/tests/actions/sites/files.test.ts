@@ -25,6 +25,7 @@ describe("fileKey", () => {
     ["/index.html", { ok: false, refusal: "empty-segment" }],
     ["", { ok: false, refusal: "empty-segment" }],
     ["a\u0000b.html", { ok: false, refusal: "bad-character" }],
+    ["a\uffff.html", { ok: false, refusal: "noncharacter" }],
     [`${"x".repeat(1024)}.html`, { ok: false, refusal: "too-long" }],
   ])("the path %j of version 2 is %j", (path, checked) => {
     expect<unknown>(fileKey(FOLDER, 2, path)).toEqual(checked);
@@ -66,6 +67,30 @@ describe("removeFiles", () => {
 
     expect([left, kept]).toEqual([[`${FOLDER}/v2/`, `${FOLDER}/v3/`], [`${FOLDER}/v2/c.html`, `${FOLDER}/v3/a.html`, `${FOLDER}/v3/b.html`, `${FOLDER}/v3/c.html`]] as never);
     expect(await removeFiles(store, prefixes, 15)).toEqual([]);
+  });
+
+  // Drift: the sweep's step is five removals; a removal that walked a fixed 15 pages over a store behind `fetch`, which has 40 calls a run, would spend the run on one item and leave the others for the next.
+  test("a removal told no page count walks the pages the store's budget gives one, two calls a page", async () => {
+    const store = new MemoryStore();
+    const list = store.list.bind(store);
+    const calls: string[] = [];
+    store.list = (options) => {
+      calls.push("list");
+
+      return list({ ...options, limit: 1 });
+    };
+    const deleteMany = store.deleteMany.bind(store);
+    store.deleteMany = (keys) => {
+      calls.push("deleteMany");
+
+      return deleteMany(keys);
+    };
+    for (const name of ["a", "b", "c", "d", "e"]) await store.write(`${FOLDER}/v1/${name}.html` as ObjectKey, new Uint8Array(1), { contentType: "text/html" });
+    const budgeted = new Proxy(store, { get: (target, name) => (name === "budget" ? { pool: "outside", request: 40, run: 40, removalPages: 2 } : Reflect.get(target, name)) });
+
+    const left = await removeFiles(budgeted, [`${FOLDER}/v1/`]);
+
+    expect([left, calls.length, (await list({ prefix: "" })).objects.length]).toEqual([[`${FOLDER}/v1/`], 4, 3]);
   });
 });
 
