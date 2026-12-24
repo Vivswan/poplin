@@ -53,10 +53,7 @@ const UTF8 = new TextEncoder();
 /** The budget of a store the host runs itself and counts among a thousand calls a request: a copy may fill a quarter, a removal walks 15 pages, and a run has 290, the host's 300 less the start of an instance. */
 export const HOST_STORE_BUDGET: CallBudget = { pool: "host", request: 250, run: 290, removalPages: 15 };
 
-/**
- * The budget of a bucket reached by `fetch`: 40 of the 50 calls to the outside the smallest plan of a host gives a request, and a run; a removal walks three pages,
- * so a sweep step's five removals cost 30 and leave the run ten. The smallest budget any store declares.
- */
+/** The budget of a bucket reached by `fetch`, the smallest any store declares: 40 of the 50 outside calls the smallest host plan gives a request, and a run; a removal walks three pages, so a sweep step's five removals cost 30 and leave ten. */
 export const OUTSIDE_STORE_BUDGET: CallBudget = { pool: "outside", request: 40, run: 40, removalPages: 3 };
 
 declare const objectKeyBrand: unique symbol;
