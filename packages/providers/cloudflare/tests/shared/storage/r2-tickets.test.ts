@@ -11,7 +11,7 @@ import { createClient } from "../../../../../cli/src/client/client";
 import type { UploadKey } from "../../../src/shared/install/key/upload-key";
 import { createBucketTickets } from "../../../src/shared/storage/r2-tickets";
 import { EXAMPLE_ACCOUNT } from "../worker/support/example-bindings";
-import { fakeBucket, refusalOf } from "./support/fake-bucket";
+import { fakeS3, refusalOf } from "@poplin/core/tests/storage/support/fake-s3";
 
 /** The moment every ticket here is signed at. */
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5);
@@ -37,8 +37,8 @@ async function declared(path: string, bytes: Uint8Array<ArrayBuffer>, type = "te
 }
 
 /** A bucket that takes the key, the signer over it, and the ticket of one page. */
-async function staged(now: () => number = () => NOW): Promise<{ readonly bucket: ReturnType<typeof fakeBucket>; readonly ticket: Ticket }> {
-  const bucket = fakeBucket({ accessKeyId: KEY.id, secret: KEY.secret, region: "auto" }, KEY.bucket, now);
+async function staged(now: () => number = () => NOW): Promise<{ readonly bucket: ReturnType<typeof fakeS3>; readonly ticket: Ticket }> {
+  const bucket = fakeS3({ accessKeyId: KEY.id, secret: KEY.secret, region: "auto" }, KEY.bucket, now);
   const [ticket] = await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, [await declared("index.html", PAGE)]);
   if (ticket === undefined) throw new Error("the signer answered no ticket");
 
@@ -46,7 +46,7 @@ async function staged(now: () => number = () => NOW): Promise<{ readonly bucket:
 }
 
 /** Send what a ticket names, with any part of the request changed. */
-function send(bucket: ReturnType<typeof fakeBucket>, ticket: Ticket, changed: { readonly url?: string; readonly method?: string; readonly headers?: Record<string, string>; readonly body?: Uint8Array<ArrayBuffer> } = {}): Promise<Response> {
+function send(bucket: ReturnType<typeof fakeS3>, ticket: Ticket, changed: { readonly url?: string; readonly method?: string; readonly headers?: Record<string, string>; readonly body?: Uint8Array<ArrayBuffer> } = {}): Promise<Response> {
   return bucket.fetch(changed.url ?? ticket.url, { method: changed.method ?? ticket.method, headers: changed.headers ?? ticket.headers, body: changed.body ?? PAGE });
 }
 
@@ -81,7 +81,7 @@ describe("createBucketTickets", () => {
 
   const other = new TextEncoder().encode("<p>b page</p>");
   const changes: readonly { readonly name: string; readonly status: number; readonly change: (ticket: Ticket) => Parameters<typeof send>[2] }[] = [
-    { name: "other bytes of the same length", status: 412, change: () => ({ body: other }) },
+    { name: "other bytes of the same length", status: 400, change: () => ({ body: other }) },
     { name: "a longer file, with the length it has", status: 403, change: (ticket) => ({ body: new Uint8Array(PAGE.length + 1), headers: { ...ticket.headers, "Content-Length": String(PAGE.length + 1) } }) },
     { name: "a longer file, under the length that was signed", status: 400, change: () => ({ body: new Uint8Array(PAGE.length + 1) }) },
     { name: "another type", status: 403, change: (ticket) => ({ headers: { ...ticket.headers, "Content-Type": "text/javascript" } }) },
@@ -123,7 +123,7 @@ describe("createBucketTickets", () => {
 
   // Drift: an address is written from a key twice, by the signer and by the bucket. A character the two write apart is a file that is refused, or stored under another name than the site serves.
   test.each(paths)("a file named %s is stored under exactly that name", async (path) => {
-    const bucket = fakeBucket({ accessKeyId: KEY.id, secret: KEY.secret, region: "auto" }, KEY.bucket, () => NOW);
+    const bucket = fakeS3({ accessKeyId: KEY.id, secret: KEY.secret, region: "auto" }, KEY.bucket, () => NOW);
     const [ticket] = await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, [await declared(path, PAGE, "text/plain")]);
     const answered = ticket === undefined ? undefined : await send(bucket, ticket);
 

@@ -8,14 +8,15 @@ import {
   type Etag,
   HashMismatch,
   type HeadResult,
+  HOST_STORE_BUDGET,
   type ListCursor,
+  listedKey,
   type ListOptions,
   type ListPage,
   type ObjectInfo,
   type ObjectKey,
   type ObjectStore,
   type ObjectSummary,
-  parseObjectKey,
   type ReadOptions,
   type ReadResult,
   resolveRange,
@@ -40,13 +41,6 @@ const BAD_DIGEST = /\(10037\)\s*$/;
 const FOLDER_END = "/";
 
 // R2 normalises a key to NFC and stores a lone surrogate as U+FFFD: core refuses both, so a key is listed as it was written.
-function listedKey(raw: string): ObjectKey {
-  const parsed = parseObjectKey(raw);
-  if (!parsed.ok) throw new Error(`the bucket holds a key this store could not have written (${parsed.refusal}): ${JSON.stringify(raw)}`);
-
-  return parsed.key;
-}
-
 function summaryOf(object: R2Object): ObjectSummary {
   return { key: listedKey(object.key), size: object.size, etag: object.etag as Etag };
 }
@@ -91,6 +85,9 @@ function folderOf(prefix: string): string {
  * An etag is R2's own, a hash of the bytes, so a rewrite of the same bytes keeps it.
  */
 export class R2Store implements ObjectStore {
+  /** A binding's calls count among the thousand a request may make to the host's own services. */
+  readonly budget = HOST_STORE_BUDGET;
+
   readonly #bucket: R2Bucket;
 
   constructor(bucket: R2Bucket) {

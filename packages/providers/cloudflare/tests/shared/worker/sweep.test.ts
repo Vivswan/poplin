@@ -15,6 +15,8 @@ import { INSTALL_OBJECTS } from "../../../src/shared/install/install-objects";
 import { BUDGET_ALERT } from "../../../src/shared/install/pieces/alerts/budget-alert";
 import { CERTIFICATE_ALERT } from "../../../src/with-domain/pieces/alerts/certificate-alert";
 import { botsExpression, outsidePagesExpression } from "../../../src/with-domain/pieces/rules/guards";
+import type { Install } from "@poplin/core/src/actions/records";
+import { S3Store } from "@poplin/core/src/storage/s3/store";
 import type { Bindings } from "../../../src/shared/worker/bindings";
 import { runSweep } from "../../../src/shared/worker/sweep";
 import { ACCOUNT, emptyAccount, TEAM, TOKEN } from "../install/support/fake-install";
@@ -835,6 +837,85 @@ describe("the scheduled run", () => {
     expect([await states(), (await keysUnder("")).length]).toEqual([{ live: 0, trash: 0 }, 0]);
     expect(tally.calls).toBeGreaterThanOrEqual(MOST_STEP_CALLS);
     expect(tally.calls).toBeLessThanOrEqual(INVOCATION_CALLS);
+  });
+
+  // Drift: a bucket behind `fetch` declares 40 calls a run, where a binding declares 290. A run that fitted a step by the database's calls and the bucket's added together never stepped under 40, and the trash was never emptied there.
+  // The run is a day's first, so it also asks the website once: a step that took the whole 40 would not fit beside that one call. The budget is read from the store itself, so a figure that moves there moves here.
+  test("a run over a store that declares the budget of a bucket behind fetch, as the S3 store declares it, still takes a step and empties five sat-out sites inside that budget", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    const files = Array.from({ length: 3 }, (_, at) => ({ path: at === 0 ? "index.html" : `page-${at}.html`, size: HTML.byteLength, contentType: "text/html", open: () => new Blob([HTML]).stream() }));
+
+    for (let made = 0; made < 5; made += 1) {
+      const site = await publishSite(install, { scope: "admin", holder: OWNER }, { name: `outside-${made}`, files });
+      if (!site.ok) throw new Error(`the test's site was refused: ${site.code}`);
+
+      await install.database.trashSite(site.site.id, { as: "person", by: OWNER, at: w.clock.now });
+    }
+
+    wait(w, 8 * 24);
+    const { store } = install;
+    // The store is made for its budget alone: nothing is sent to it, so it needs no transport.
+    const declared = new S3Store({ endpoint: "http://127.0.0.1:9000", bucket: "example-sites", region: "us-east-1", addressing: "path" }, { id: "AKIAEXAMPLEEXAMPLE01", secret: "7".repeat(40) });
+    const calls = { bucket: 0 };
+    const counted = <Answer>(answer: () => Promise<Answer>): Promise<Answer> => {
+      calls.bucket += 1;
+
+      return answer();
+    };
+    const outside: Install["store"] = {
+      budget: declared.budget,
+      head: (key) => counted(() => store.head(key)),
+      read: (key, options) => counted(() => store.read(key, options)),
+      write: (key, body, options) => counted(() => store.write(key, body, options)),
+      delete: (key) => counted(() => store.delete(key)),
+      deleteMany: (keys) => counted(() => store.deleteMany(keys)),
+      list: (options) => counted(() => store.list(options)),
+    };
+    const keyless = { holdsKey: () => false, push: async () => ({ ok: false as const, refusal: "no_key" as const }) };
+    const updating = { self: { holdsKey: () => false, ready: () => Promise.reject(new Error("the test asked for an update")) }, counters: { takeMinute: async () => ({ ok: true as const }) } };
+    const login = { holdsKey: () => false, repair: async () => ({ wrote: [], users: false, calls: 0, refusal: undefined }) };
+    const keepAlerts = async (): Promise<{ readonly wrote: readonly string[] }> => ({ wrote: [] });
+    const running = { version: "0.1.0", updatedAt: undefined, updating, login, keepAlerts, follow: { where: "Cloudflare", ...keyless }, rules: keyless, dailyLogs: keyless };
+
+    await runSweep({ ...install, store: outside }, { fetch: async () => Response.json({}) }, running);
+
+    expect([await states(), (await keysUnder("")).length, calls.bucket, calls.bucket <= declared.budget.run]).toEqual([{ live: 0, trash: 0 }, 0, 10, true]);
+  });
+
+  // Drift: a binding's calls and the database's draw on one pool of an invocation. A run that bounded the bucket's calls apart from the database's admitted a third step at 290 bucket calls and made 302 in all, past the 300 one invocation has.
+  test("a run over a binding, with the day's question already asked, one newly expired site, five sat-out sites of 14 files and five of 15, stays inside one invocation's calls and leaves the second five for the next run", async () => {
+    const tally = { calls: 0 };
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    const pages = (count: number): { path: string; size: number; contentType: string; open: () => ReadableStream<Uint8Array> }[] =>
+      Array.from({ length: count }, (_, at) => ({ path: at === 0 ? "index.html" : `page-${at}.html`, size: HTML.byteLength, contentType: "text/html", open: () => new Blob([HTML]).stream() }));
+    const midnight = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    w.clock.now = midnight + 3_600_000;
+
+    // The sites of 14 files are trashed first, so the run's one trash step takes them, and the sites of 15 wait.
+    for (const [count, name] of [[14, "fourteen"], [15, "fifteen"]] as const) {
+      for (let made = 0; made < 5; made += 1) {
+        const site = await publishSite(install, { scope: "admin", holder: OWNER }, { name: `${name}-${made}`, files: pages(count) });
+        if (!site.ok) throw new Error(`the test's site was refused: ${site.code}`);
+
+        await install.database.trashSite(site.site.id, { as: "person", by: OWNER, at: w.clock.now });
+      }
+
+      w.clock.now += 60_000;
+    }
+
+    // The day's first run asks the website while nothing is due yet; the measured run, two hours on, finds the trash due and a site newly expired.
+    w.clock.now = midnight + 7 * DAY_MS;
+    await sweep(instance(w), w, freePlanBindings({ calls: 0 }));
+    const brief = await publishSite(install, { scope: "admin", holder: OWNER }, { name: "brief", expires: "1h", files: pages(1) });
+    if (!brief.ok) throw new Error(`the test's site was refused: ${brief.code}`);
+
+    w.clock.now += 2 * 3_600_000;
+    const counted = freePlanBindings(tally);
+    await sweep(instance(w), w, { ...counted, SITES: shortPages(counted.SITES) });
+
+    expect([await states(), (await keysUnder("")).length, tally.calls <= INVOCATION_CALLS]).toEqual([{ live: 0, trash: 6 }, 76, true]);
   });
 
   // Drift: Cloudflare may start a new instance for every cron run, and D1 answers a Free invocation 50 queries. A run that walked the sites to find the due ones spent them on the rest, and an expired site waited a run for every fifty live ones before it.

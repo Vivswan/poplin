@@ -7,6 +7,7 @@
       "devDependencies": {
         "@biomejs/biome": "2.6.9",
         "@types/bun": "1.4.5",
+        "es-module-lexer": "3.0.5",
         "fast-check": "4.11.0",
         "hono": "4.13.21",
         "knip": "6.48.0",
@@ -32,7 +33,7 @@
     },
     "packages/cli": {
       "name": "poplin",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "bin": {
         "poplin": "./dist/bin.mjs",
       },
@@ -70,6 +71,8 @@
     "packages/core": {
       "name": "@poplin/core",
       "dependencies": {
+        "@noble/hashes": "2.5.1",
+        "aws4fetch": "1.0.20",
         "drizzle-orm": "0.45.4",
         "nanoid": "6.0.2",
         "p-map": "7.1.1",
@@ -154,7 +157,6 @@
       "dependencies": {
         "@poplin/app": "workspace:*",
         "@poplin/core": "workspace:*",
-        "aws4fetch": "1.0.20",
         "cloudflare": "7.3.0",
         "jose": "6.2.18",
         "p-retry": "9.0.0",
@@ -558,6 +560,8 @@
     "@modelcontextprotocol/server": ["@modelcontextprotocol/server@2.4.0", "", { "dependencies": { "@modelcontextprotocol/core": "2.4.0", "zod": "^4.2.0" } }, "sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q=="],
 
     "@napi-rs/wasm-runtime": ["@napi-rs/wasm-runtime@1.2.7", "", { "dependencies": { "@tybys/wasm-util": "^0.10.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3", "@emnapi/runtime": "^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3" } }, "sha512-zJccwplOAbgfZju95IUHazLnx9RAPtPN2YGJXI6UbrgeaR9QfPjGrQL6ERkSAtnVCA4Q+83ApGyaX5zdpCaKkQ=="],
+
+    "@noble/hashes": ["@noble/hashes@2.5.1", "", {}, "sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g=="],
 
     "@nodelib/fs.scandir": ["@nodelib/fs.scandir@2.1.5", "", { "dependencies": { "@nodelib/fs.stat": "2.0.5", "run-parallel": "^1.1.9" } }, "sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g=="],
 

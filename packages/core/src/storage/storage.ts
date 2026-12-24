@@ -11,6 +11,9 @@ export const MAX_LIST_LIMIT = 1000;
 /** The longest key, in UTF-8 bytes: a length every store accepts. */
 const MAX_KEY_BYTES = 1024;
 
+/** What one page of a removal costs the store: a `list` and a `deleteMany`. Whatever reserves calls for a removal counts by it. */
+export const REMOVAL_CALLS_PER_PAGE = 2;
+
 /** What joins a key's segments, and what ends a folder's prefix. */
 const KEY_SEPARATOR = "/";
 
@@ -35,11 +38,20 @@ const BEYOND_ASCII = /\P{ASCII}/u;
 /** A control character, which the key rules refuse, or a surrogate left without its pair, which UTF-8 cannot carry. */
 const UNSTORABLE_CHARACTER = /[\p{Cc}\p{Cs}]/u;
 
+/** The two characters XML's character set leaves out of the plane (www.w3.org/TR/xml/#charsets): a bucket's batch removal names its keys in XML, and could name none that holds one. */
+const XML_NONCHARACTER = /[\uFFFE\uFFFF]/;
+
+/** A content type as poplin keeps one: printable ASCII with no space at either end, the one form every runtime stores and sends as it was given. Poplin takes no other, whatever a header could carry. */
+const CONTENT_TYPE = /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/;
+
 /** A SHA-256 in base64, in its one spelling: 43 digits and a pad, the last digit carrying no bit past the 256th. Equal hashes are then equal texts. */
 const SHA256_TEXT = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 
 /** Measures a key as the stores do. */
 const UTF8 = new TextEncoder();
+
+/** The budget of a store the host runs itself and counts among a thousand calls a request: a copy may fill a quarter, a removal walks 15 pages, and a run has 290, the host's 300 less the start of an instance. */
+export const HOST_STORE_BUDGET: CallBudget = { pool: "host", request: 250, run: 290, removalPages: 15 };
 
 declare const objectKeyBrand: unique symbol;
 declare const etagBrand: unique symbol;
@@ -48,7 +60,7 @@ declare const listCursorBrand: unique symbol;
 /**
  * A string that passed `parseObjectKey`; no other code can make one.
  *
- * The rules: 1 to 1024 UTF-8 bytes; segments joined by `/`, none empty (so no leading, trailing, or doubled slash) and none `.` or `..`; no control character and no lone surrogate.
+ * The rules: 1 to 1024 UTF-8 bytes; segments joined by `/`, none empty (so no leading, trailing, or doubled slash) and none `.` or `..`; no control character and no lone surrogate; neither U+FFFE nor U+FFFF, which XML leaves out and a bucket's batch removal is written in.
  *
  * A key is also in Unicode NFC: a store may normalise keys to it, which would fold two spellings into one object.
  *
@@ -67,8 +79,8 @@ export type Etag = string & { readonly [etagBrand]: true };
 /** Where a listing stopped. It continues only a `list` call with the same prefix and the same `shallow`, on the store that made it. */
 export type ListCursor = string & { readonly [listCursorBrand]: true };
 
-/** Why a string is not an object key. `bad-character` is a control character or a lone surrogate. */
-type KeyRefusal = "empty" | "too-long" | "bad-character" | "not-normalized" | "empty-segment" | "dot-segment";
+/** Why a string is not an object key. `bad-character` is a control character or a lone surrogate; `noncharacter` is U+FFFE or U+FFFF. */
+type KeyRefusal = "empty" | "too-long" | "bad-character" | "noncharacter" | "not-normalized" | "empty-segment" | "dot-segment";
 
 /** A parsed key, or the first rule the string breaks. */
 export type CheckedKey = { readonly ok: true; readonly key: ObjectKey } | { readonly ok: false; readonly refusal: KeyRefusal };
@@ -177,14 +189,34 @@ export type ListPage = {
 type HeldRow = { readonly last: string } & ({ readonly object: ObjectSummary } | { readonly folder: string });
 
 /**
+ * The most calls a store may be asked in one piece of work, as the store declares it from what its host allows. Whatever pages its calls reads its bound here, and nowhere else.
+ */
+export interface CallBudget {
+  /** The pool the store's calls draw from: `host`, the host's own services, which the database's calls share, so a run's bound holds the two together; `outside`, requests to the outside, which the database's calls do not touch. */
+  readonly pool: "host" | "outside";
+
+  /** The most calls one request may make to the store. A copy fills a request up to it. */
+  readonly request: number;
+
+  /** The most calls one scheduled run may make to the store and to the outside together, with the database's where the pool is the host's. */
+  readonly run: number;
+
+  /** The list pages one removal of a folder walks before it leaves the rest to a later request or run, at two calls a page. */
+  readonly removalPages: number;
+}
+
+/**
  * An object store: a bucket behind a provider's adapter, or memory in tests.
  *
  * Every answer the product acts on is a result variant. A method rejects only when the store itself fails, or where its `@throws` says so.
  *
- * What a call costs: `head`, `read`, `write`, and `list` are one request to the store each, and a `read` of a range that selects no byte of the object may be two, the second to learn the size it answers with.
+ * What a call costs: `head`, `read`, `write`, and `list` are one request to the store each, and a `read` given an etag, or one whose range selects no byte of the object, may be two, the second to learn what it answers with.
  * Serving and the day's bound on writes are counted by this.
  */
 export interface ObjectStore {
+  /** The most calls the store takes from one request, one run, and one removal. */
+  readonly budget: CallBudget;
+
   /** Read what the store keeps about an object, without its bytes. */
   head(key: ObjectKey): Promise<HeadResult>;
 
@@ -196,7 +228,7 @@ export interface ObjectStore {
    *
    * @throws {Error} a stream body ended at another length than its `size`; nothing was stored
    * @throws {HashMismatch} the bytes are not the ones `options.sha256` names; nothing was stored, and what the key held stays
-   * @throws {TypeError} `checkWriteOptions` refused the options: the content type is empty, or holds a control character or a lone surrogate, or the hash is no SHA-256 in base64; nothing was stored
+   * @throws {TypeError} `checkWriteOptions` refused the options: `isContentType` refuses the content type, or `isSha256` the hash; nothing was stored
    */
   write(key: ObjectKey, body: WriteBody, options: WriteOptions): Promise<ObjectInfo>;
 
@@ -255,6 +287,8 @@ export function parseObjectKey(raw: string): CheckedKey {
 
   if (UNSTORABLE_CHARACTER.test(raw)) return { ok: false, refusal: "bad-character" };
 
+  if (XML_NONCHARACTER.test(raw)) return { ok: false, refusal: "noncharacter" };
+
   if (BEYOND_ASCII.test(raw) && raw.normalize("NFC") !== raw) return { ok: false, refusal: "not-normalized" };
 
   if (EMPTY_SEGMENT.test(raw)) return { ok: false, refusal: "empty-segment" };
@@ -262,6 +296,18 @@ export function parseObjectKey(raw: string): CheckedKey {
   if (DOT_SEGMENT_START.test(raw) && raw.split(KEY_SEPARATOR).some(isDotSegment)) return { ok: false, refusal: "dot-segment" };
 
   return { ok: true, key: raw as ObjectKey };
+}
+
+/**
+ * Read a key a bucket lists as a key of the store. A bucket the store did not write to alone may hold one the key rules refuse, which no key of the product can name.
+ *
+ * @throws {Error} the key rules refuse the key
+ */
+export function listedKey(raw: string): ObjectKey {
+  const parsed = parseObjectKey(raw);
+  if (!parsed.ok) throw new Error(`the bucket holds a key this store could not have written (${parsed.refusal}): ${JSON.stringify(raw)}`);
+
+  return parsed.key;
 }
 
 /**
@@ -294,10 +340,10 @@ export function resolveRange(range: ByteRange, size: number): ByteSpan | "unsati
 /**
  * Decide whether text is a content type a file may be stored and served with. This is the one place that rule is written.
  *
- * @returns `false` for the empty string, for a control character, a line break included, which no header value carries, and for a lone surrogate, which no store keeps as written
+ * @returns `false` for the empty string, for any character outside printable ASCII, a control character or a line break among them, and for a space at either end: poplin's own rule, which keeps a type as it was given on every runtime
  */
 export function isContentType(text: string): boolean {
-  return text.length > 0 && !UNSTORABLE_CHARACTER.test(text);
+  return CONTENT_TYPE.test(text);
 }
 
 /**
@@ -340,7 +386,7 @@ export function checkWriteOptions(options: WriteOptions): WriteOptions {
   const checked = { contentType: options.contentType, sha256: options.sha256 };
   requireWellFormed(checked.contentType, "the content type");
 
-  if (!isContentType(checked.contentType)) throw new TypeError("the content type is empty or holds a control character, which no header carries");
+  if (!isContentType(checked.contentType)) throw new TypeError("the content type is not printable ASCII without a space at either end, the one form poplin keeps as written");
 
   if (checked.sha256 !== undefined && !isSha256(checked.sha256)) throw new TypeError("the hash is no SHA-256 in base64");
 

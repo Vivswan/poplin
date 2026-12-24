@@ -49,6 +49,8 @@ describe("parseObjectKey", () => {
     ["sites/a\nb", { ok: false, refusal: "bad-character" }],
     ["sites/a\u0000", { ok: false, refusal: "bad-character" }],
     ["sites/\ud83d", { ok: false, refusal: "bad-character" }],
+    ["sites/a\ufffe.html", { ok: false, refusal: "noncharacter" }],
+    ["sites/\uffff", { ok: false, refusal: "noncharacter" }],
     ["sites/cafe\u0301/index.html", { ok: false, refusal: "not-normalized" }],
     ["/sites", { ok: false, refusal: "empty-segment" }],
     ["sites/", { ok: false, refusal: "empty-segment" }],

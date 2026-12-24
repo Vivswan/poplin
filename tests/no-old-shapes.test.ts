@@ -1,10 +1,13 @@
 // Scope: this catches accidental handling of an old stored shape in a package's code outside its tests and outside any `migrations/` folder, and a retired name or a name of the upgrade checks written anywhere else; deliberate hiding is out of scope.
 // An import of a `migrations/` folder is refused by the lint settings, which `bun run lint` applies to the tree; this file plants each such import. A path written as a template is refused as a template, and its fix is the text the import rule reads.
+// A retired word inside the specifier of an import of a package is spared: the string the lexer reads as the specifier of an import or a re-export, static or dynamic, on whatever line, whose text starts with neither `.` nor `/`. A module's path at npm is no shape of this repository, where `./legacy-settings` is exactly one.
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempDisposableSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { parse } from "es-module-lexer/js";
 
 import { plantedLint } from "./support/planted-lint";
 import { plantedRepository, repositoryFiles } from "./support/repository-files";
@@ -36,6 +39,12 @@ const STAMP_BRANCHES: readonly RegExp[] = [
   new RegExp(String.raw`${STAMP}["'\])]*\s*\?(?![.:])`),
   /["'](?:shape)["']\s+in\b/,
 ];
+
+/** A specifier of a package at npm: one that starts with neither `.` nor `/`. */
+const PACKAGE_SPECIFIER = /^[^./]/;
+
+/** A source file the lexer reads as it is; one with JSX is not, since the lexer cannot tell its text from its code, so no import of it is spared. */
+const LEXED_FILE = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 
 /** Rule (c): the words code grows when it keeps a retired shape alive. `compat` spares `compatible` and `compatibility`, which a provider's own settings are named with; `v1` must stand as its own word or camel-case part. */
 const RETIRED_WORDS: readonly RegExp[] = [/legacy/i, /deprecated/i, /backcompat/i, /backwards/i, /compat(?!ib)/i, /oldShape/i, /(?<![A-Za-z0-9])[vV]1(?![0-9])|(?<=[a-z])V1(?![0-9a-z])/, /fallback for old/i];
@@ -117,6 +126,11 @@ interface Span {
   readonly end: number;
 }
 
+/** One import specifier: its span, and its text as the lexer resolved it. */
+interface Specifier extends Span {
+  readonly text: string;
+}
+
 function inMigrations(path: string): boolean {
   return path.split("/").includes("migrations");
 }
@@ -176,7 +190,45 @@ function rulesFor(path: string): readonly (readonly [rule: string, patterns: rea
   return [["branches on a stamp", STAMP_BRANCHES], words];
 }
 
-/** Every place that breaks a rule, as `<rule>: <path>:<line>`, the line being where the match starts. A file is matched whole, so a statement broken over lines is seen. */
+/**
+ * Every import specifier of a file, static or dynamic, wherever its line, as the span its text takes and the text the lexer resolved it to: what the lexer reads as one, so a string that only looks like an import, or is given to a method called `import`, is none.
+ * A dynamic import of a template with holes is none either: the lexer resolves no text for it. A file the lexer cannot read has no specifier spared: every word in it is named, which is the safe side.
+ */
+function specifiers(text: string): Specifier[] {
+  let imports: ReturnType<typeof parse>[0];
+  try {
+    [imports] = parse(text);
+  } catch {
+    return [];
+  }
+
+  return imports.flatMap((found) => (typeof found.specifier === "string" && !(found.type === "dynamic" && found.glob) ? [{ start: found.start, end: found.end, text: found.specifier }] : []));
+}
+
+/** The spans of a file a retired word is spared in: its import specifiers that name a package, judged by the text the lexer resolved, which a dynamic import's quotes and an escape in a static one do not reach. */
+function sparedSpans(text: string, path: string): Span[] {
+  if (!LEXED_FILE.test(path)) return [];
+
+  return specifiers(text).filter((found) => PACKAGE_SPECIFIER.test(found.text));
+}
+
+/** Every place one rule's patterns match in a file, as `<rule>: <path>:<line>`, the line being where the match starts. A file is matched whole, so a statement broken over lines is seen. */
+function ruleFindings(text: string, path: string, rule: string, patterns: readonly RegExp[]): string[] {
+  const found: string[] = [];
+  const spared = rule === "retired-shape word" ? sparedSpans(text, path) : [];
+
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(new RegExp(pattern, `${pattern.flags}g`))) {
+      if (spared.some((span) => match.index >= span.start && match.index < span.end)) continue;
+
+      found.push(`${rule}: ${path}:${text.slice(0, match.index).split("\n").length}`);
+    }
+  }
+
+  return found;
+}
+
+/** Every place that breaks a rule, as `<rule>: <path>:<line>`. */
 function violations(root: string): string[] {
   const found = new Set<string>();
 
@@ -184,9 +236,7 @@ function violations(root: string): string[] {
     const text = readFileSync(join(root, path), "utf8");
 
     for (const [rule, patterns] of rulesFor(path)) {
-      for (const pattern of patterns) {
-        for (const match of text.matchAll(new RegExp(pattern, `${pattern.flags}g`))) found.add(`${rule}: ${path}:${text.slice(0, match.index).split("\n").length}`);
-      }
+      for (const finding of ruleFindings(text, path, rule, patterns)) found.add(finding);
     }
   }
 
@@ -226,6 +276,14 @@ describe("no old shapes outside migrations/", () => {
     ["the word v1", "type SiteV1 = { text: string };", "retired-shape word"],
     ["the word v1, lowercase", "const v1 = parseFirst(record);", "retired-shape word"],
     ["a fallback for old records", "// fallback for old records without a title", "retired-shape word"],
+    ["the word in a module of this repository imported by its path", 'import { read } from "./legacy-settings";', "retired-shape word"],
+    ["the word as a name imported from a package", 'import { legacy } from "@example/settings/current.js";', "retired-shape word"],
+    ["the word in a string that only looks like an import", `const label = 'from "legacy"';`, "retired-shape word"],
+    ["the word in a string given to a method called import", 'const row = await db.import("legacy");', "retired-shape word"],
+    ["the word in a module of this repository loaded on demand by its path", 'const { read } = await import("./legacy-settings");', "retired-shape word"],
+    ["the word in a module loaded on demand by an absolute path", 'const { read } = await import("/legacy-settings");', "retired-shape word"],
+    ["the word in a template with a hole loaded on demand", ["const { read } = await import(`pkg/$", "{legacy}`);"].join(""), "retired-shape word"],
+    ["the word in a module of this repository imported by an escaped path", 'import { read } from "\\u002e/legacy-settings";', "retired-shape word"],
     ["a marker read from a setting", "const marker = parseSuffix(raw.suffix);", "retired name"],
     ["an admin hostname read from a binding", "const host = binding.admin_hostname;", "retired name"],
     ["the zone's bot switches under their old key", "const bots = settings.zone_bots;", "retired name"],
@@ -282,6 +340,8 @@ describe("no old shapes outside migrations/", () => {
   test.each([
     ["a provider's date of compatibility", 'const stated = { compatibility_date: config.compatibility_date, compatibility_flags: config.compatibility_flags };'],
     ["the word compatible", "// The two runners are compatible: the same cases run in both."],
+    ["the word in the path of a package's module", 'import { md5 } from "@noble/hashes/legacy.js";'],
+    ["the word in the path of a package's module loaded on demand, its path on the next line", 'const { md5 } = await import(\n  "@noble/hashes/legacy.js",\n);'],
   ])("names nothing for %s", (_, line) => {
     using tree = plantedRepository({ "packages/demo/src/sites/planted.ts": `// A planted file.\n${line}\n` });
 
