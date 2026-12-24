@@ -1,4 +1,4 @@
-// What a copy too large for one request may cost on an install whose Worker is bound to its Workflow: the requests around the job, and each step of the job as one invocation.
+// What a copy too large for one request may cost on an install whose Worker is bound to its Workflow: the requests around the job, and each step of the job as one round, within an instance's budget.
 
 import type { Job } from "@poplin/core/src/jobs/jobs";
 import { parseUploadId } from "@poplin/core/src/records/upload";
@@ -31,10 +31,11 @@ const LABEL = `site-1--${siteId(1)}`;
 /** What names the made-up site 1 in a route of the API. */
 const SOURCE = { site: siteId(1) };
 
-/** A Workflow that runs nothing: it takes every job, as Cloudflare's does, and no step of one runs beside the measured request. */
+/** A Workflow that runs nothing: it takes every job, as Cloudflare's does, holds each as queued, and no step of one runs beside the measured request. */
 export function idleWorkflow(): Workflow<Job> {
-  const instance: Pick<WorkflowInstance, "terminate"> = { terminate: async () => undefined };
-  const workflow: Pick<Workflow<Job>, "create" | "get"> = { create: async () => instance as WorkflowInstance, get: async () => instance as WorkflowInstance };
+  const instance: Pick<WorkflowInstance, "status" | "terminate"> = { status: async () => ({ status: "queued" }), terminate: async () => undefined };
+  const batch: (options: WorkflowBatchCreateOptions<Job>) => Promise<WorkflowBatchCreateResult> = async () => ({ created: [instance as WorkflowInstance], errors: [] });
+  const workflow: Pick<Workflow<Job>, "get"> & { createBatch: typeof batch } = { createBatch: batch, get: async () => instance as WorkflowInstance };
 
   return workflow as Workflow<Job>;
 }
@@ -54,7 +55,7 @@ async function begunCopy(stage: Stage, rounds = 0): Promise<{ readonly job: Job;
 }
 
 /**
- * One step of a job on the measured instance: what Cloudflare runs as one invocation. It answers nothing.
+ * One step of a job on the measured instance: one round, within an instance's budget. It answers nothing.
  *
  * @param ends - what the step must answer, so that a row measures the work it names and no round that found nothing to do
  */

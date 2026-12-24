@@ -13,7 +13,7 @@
 //   rows_written     counted by the install, `about`          the host's figure
 //   storage_writes   no line                                  the host's figure of the month
 //   storage_reads    no line                                  the host's figure of the month
-//   jobs_*           no line                                  the host's figures of the day's background jobs, and of the ones running
+//   jobs_*           no line                                  the host's figures of the day's rounds of background jobs, and of the ones running
 //
 // Once the host answered, a figure it gave none of keeps its line with no number, so a line that was not read is told from one that reads 0.
 

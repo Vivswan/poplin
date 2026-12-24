@@ -1,9 +1,10 @@
-// The store over the S3 API: the contract suite on a bucket in memory that checks every signature, by both addressings and under a folder, and what the API makes of each call.
+// The store over the S3 API: the contract suite on a bucket in memory that checks every signature, by path and by host addressing and under a folder, and what the API makes of each call.
 // The same suite runs on a real server when POPLIN_S3_ENDPOINT, POPLIN_S3_BUCKET, POPLIN_S3_REGION, POPLIN_S3_KEY_ID, and POPLIN_S3_KEY_SECRET are set, each case under a folder of its own.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { AwsClient } from "aws4fetch";
 
+import { removeFiles } from "../../../src/actions/sites/files";
 import { withPrefix } from "../../../src/storage/prefixed";
 import { objectUrl, type S3Place, S3Store } from "../../../src/storage/s3/store";
 import { escapeXml } from "../../../src/storage/s3/xml";
@@ -133,6 +134,35 @@ describe("S3Store", () => {
     expect([outcome(got), outcome(removed)]).toEqual([read, deleted]);
   });
 
+  // Drift: a bucket that ignores a Range header answers the whole object with a 200; a store that hands that out as the part asked for would serve the wrong bytes,
+  // and one that throws with the body unread would hold a response open on a platform that counts them.
+  test("a whole object answered, 200, to a range that selects a part of it is refused, and the body the store will not hand out is cancelled", async () => {
+    let cancelled = false;
+    // Nothing is pulled until a read: a runtime drops the cancel of a source that has closed, and the store must reach it first.
+    const bytes = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.enqueue(new TextEncoder().encode("0123456789"));
+          controller.close();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const answer = new Response(bytes, {
+      status: 200,
+      headers: { ETag: '"781e5e245d69b566979b86e28d23f2c7"', "Content-Length": "10", "Content-Type": "text/plain" },
+    });
+    const store = new S3Store(BY_PATH, KEY, { fetch: async () => answer, now: () => NOW });
+
+    await expect(store.read(objectKey("site/v1/digits.txt"), { range: { offset: 2, length: 3 } })).rejects.toThrow(
+      "the bucket answered the whole object to a range that selects a part of it",
+    );
+    expect(cancelled).toBe(true);
+  });
+
   // Drift: HTTP lets a bucket answer a range of an empty object with the whole of it, 200 and no byte, and some do; a store that read that as a part would throw where the contract says the range selects no byte.
   test("a range of an empty object the bucket answers with the whole of it, 200 and no byte, is read as a range not satisfiable with the size the bucket gave", async () => {
     const answer = new Response(null, {
@@ -168,6 +198,55 @@ describe("S3Store", () => {
     const written = store.write(objectKey("site/v1/index.html"), bytesOf("<h1>hi</h1>"), hash === "declared" ? { ...TEXT, sha256: HI_SHA256 } : TEXT);
 
     await (typeof thrown === "string" ? expect(written).rejects.toThrow(thrown) : expect(written).rejects.toBeInstanceOf(thrown));
+  });
+
+  // Drift: a folder made in a bucket's console is a zero-byte object whose key ends in `/`; a store that read it as a file would refuse the whole listing, and an install under that folder would read its bucket as unusable.
+  test("the markers a console's folders leave, zero-byte objects whose keys end in /, are left out of every listing, bare and shallow, the top one and a nested one alike, and the files beside them stay", async () => {
+    const { store, bucket } = staged(BY_PATH);
+    const marker = { bytes: new Uint8Array(0), type: null, etag: '"d41d8cd98f00b204e9800998ecf8427e"', sha256: undefined };
+    bucket.objects.set("poplin/", marker);
+    bucket.objects.set("poplin/site/", marker);
+    const folder = withPrefix(store, "poplin/");
+    await folder.write(objectKey("a.txt"), bytesOf("a"), { contentType: "text/plain" });
+    await folder.write(objectKey("site/b.txt"), bytesOf("b"), { contentType: "text/plain" });
+
+    const bare = await folder.list({ prefix: "" });
+    const shallow = await folder.list({ prefix: "", shallow: true });
+    const nested = await folder.list({ prefix: "site/", shallow: true });
+    const whole = await store.list({ prefix: "" });
+
+    expect([
+      bare.objects.map((object) => object.key),
+      shallow.objects.map((object) => object.key),
+      shallow.folders,
+      nested.objects.map((object) => object.key),
+      nested.folders,
+    ]).toEqual([["a.txt", "site/b.txt"], ["a.txt"], ["site/"], ["site/b.txt"], []]);
+    expect([whole.objects.map((object) => object.key), [...bucket.objects.keys()]]).toEqual([
+      ["poplin/a.txt", "poplin/site/b.txt"],
+      ["poplin/", "poplin/site/", "poplin/a.txt", "poplin/site/b.txt"],
+    ]);
+  });
+
+  // Drift: an object with bytes in it whose key ends in `/` is no console marker; a listing that left it out would never delete it, and a removal would report its folder empty with the bytes still there.
+  test("an object with bytes in it whose key ends in / is no marker: a listing of its folder throws naming the key, and a removal over the folder leaves the prefix among the remaining ones", async () => {
+    const { store, bucket } = staged(BY_PATH);
+    bucket.objects.set("poplin/site/v1/notes/", {
+      bytes: new TextEncoder().encode("twelve bytes"),
+      type: null,
+      etag: '"0123456789abcdef0123456789abcdef"',
+      sha256: undefined,
+    });
+    const folder = withPrefix(store, "poplin/");
+    await folder.write(objectKey("site/v1/index.html"), bytesOf("<p>"), { contentType: "text/html" });
+
+    await expect(store.list({ prefix: "poplin/site/v1/" })).rejects.toThrow(
+      'the bucket holds a key this store could not have written (empty-segment): "poplin/site/v1/notes/"',
+    );
+    expect([await removeFiles(folder, ["site/v1/"]), [...bucket.objects.keys()]]).toEqual([
+      ["site/v1/"],
+      ["poplin/site/v1/notes/", "poplin/site/v1/index.html"],
+    ]);
   });
 
   // Drift: the bucket answers a batch removal 200 with the keys it kept inside; a store that read the status alone would report files removed that the sweep never sees again.

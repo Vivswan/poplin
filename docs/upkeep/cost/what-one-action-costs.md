@@ -42,20 +42,22 @@ Cloudflare's free plan     one request: 50 database queries
 - **The Usage screen** reads the most rows when its graph shows 90 days of 50 sites: a row for each day of each site. A longer stretch is drawn week by week and reads one row a week of each site, so a year of 50 sites reads 3,012 rows.
 - **The Activity screen** reads the most rows when it is narrowed to a site or a kind: it then looks at up to 5,000 entries.
 
-**A copy of more than 112 files** is a background job of the Worker's Workflow, `JOBS`:
+**A copy of more than 112 files** is a background job of the Worker's Workflow, `JOBS`: a chain of instances, one a round, each starting the next.
 
 ```text
-the first request          checks the name, copies the first files, starts the job
-each step of the job       one round: up to 113 files, 2 database queries
-the last step              makes the site: 6 database queries
-a step that ends the copy  gives it up: up to 5 database queries
-a Worker that starts       2 database queries more for that step
-a copy of 5,000 files      1 request and 46 steps
-a copy of 10,000 files     1 request and 92 steps
-Cloudflare's free plan     3,000 steps a day, 1,024 steps a job
+the first request               checks the name, copies the first files, starts the first instance
+each instance of the job        one round: up to 113 files, 2 database queries, 3 when the listing takes more than one page (the day's count of listings is written too), then the start of the next instance
+the last instance               makes the site: 6 database queries
+a round that fails for good     an attempt can cost a few more queries than a clean round, and the give-up a few more; six attempts and the give-up stay well inside one invocation's allowance
+a Worker that starts            2 database queries more for that round
+a copy of 5,000 files           1 request and 46 instances, 91 steps
+a copy of 10,000 files          1 request and 92 instances, 183 steps
+Cloudflare's free plan          3,000 steps a day, and 100,000 requests a day shared with Worker requests; poplin gives a job 911 instances at the most, one shared cap; a copy of ten thousand files takes 910 on a bucket of your own and 92 on R2
 ```
 
-The page or the command that began the copy only asks whether it is a site yet: 3 queries an ask, and nothing of the storage. Closing the page leaves the copy running. Cancel ends the job. A step that fails is tried five more times; then the copy is given up, its files are removed, and [Problems](../../fix/problems.md) shows `A copy of a site was not made`.
+The page or the command that began the copy only asks whether it is a site yet: a poll costs a few queries, the one that returns the finished site a few more, and nothing of the storage. Closing the page leaves the copy running. Cancel ends the job.
+
+A round that fails is tried five more times; then the copy is given up, its files are removed, or left for the sweep when the cleanup itself failed, and [Problems](../../fix/problems.md) shows `A copy of a site was not made`.
 
 A job that stops without giving its copy up leaves an upload nobody finishes. The sweep removes it and its files once 25 hours have passed, and notes `copy_failed`: one query more in that run.
 

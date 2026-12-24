@@ -205,7 +205,7 @@ test.describe("for a reader in UTC, whose date is the day of the numbers", () =>
     const table = page.getByRole("table", { name: "Usage", exact: true });
     await expect(table.getByRole("row").nth(1)).toBeVisible();
     const cells = await table.locator("tbody tr").evaluateAll((all) => all.map((row) => [...row.querySelectorAll("td")].slice(0, 3).map((cell) => cell.textContent ?? "")));
-    const shown = cells.filter(([name]) => ["Database size", "Account database size", "Requests stopped by a limit today", "Processing time, slowest 1 in 100, today", "Background jobs running now"].includes(name ?? ""));
+    const shown = cells.filter(([name]) => ["Database size", "Account database size", "Requests stopped by a limit today", "Processing time, slowest 1 in 100, today", "Background job rounds running now"].includes(name ?? ""));
     const sign = table.getByRole("button", { name: /Requests are stopped/u });
 
     await expect(page.getByText(/own figures, as of .+\. They run about 10 minutes behind\. "Account" lines count the whole account, not only poplin\.$/u)).toBeVisible();
@@ -214,7 +214,7 @@ test.describe("for a reader in UTC, whose date is the day of the numbers", () =>
       ["Account database size", "at most 2.3 MB", "5 GB"],
       ["Requests stopped by a limit today", "0", "No limit"],
       ["Processing time, slowest 1 in 100, today", "12.4 ms", "10 ms"],
-      ["Background jobs running now", "1", "100"],
+      ["Background job rounds running now", "1", "100"],
     ]);
     await sign.hover();
     await expect(page.locator("[data-slot=tooltip-content]")).toHaveText("Requests are stopped only when the provider says so: see Requests stopped by a limit.");

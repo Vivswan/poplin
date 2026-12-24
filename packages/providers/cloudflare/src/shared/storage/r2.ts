@@ -85,7 +85,6 @@ function folderOf(prefix: string): string {
  * An etag is R2's own, a hash of the bytes, so a rewrite of the same bytes keeps it.
  */
 export class R2Store implements ObjectStore {
-  /** A binding's calls count among the thousand a request may make to the host's own services. */
   readonly budget = HOST_STORE_BUDGET;
 
   readonly #bucket: R2Bucket;
