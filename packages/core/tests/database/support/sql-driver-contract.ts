@@ -608,7 +608,8 @@ function queryPlans(label: string, makeDriver: DriverFactory): void {
         scans.push(
           ...steps
             .filter((step) => /\bSCAN\b/.test(step) && !/\bSCAN (CONSTANT ROW|sqlite_master|\w+ (?:EXISTS )?VIRTUAL TABLE|\(subquery-1\)|page\b|cut\b|given\b|ends\b)/.test(step))
-            .map((step) => `${step} <- ${statement.sql.trim().split("\n")[0]}`),
+            // The sweep's delete of the logins is the one scan the engines word apart, covering on one and not on another: through the index either way.
+            .map((step) => `${step.replace("SCAN logins USING COVERING INDEX", "SCAN logins USING INDEX")} <- ${statement.sql.trim().split("\n")[0]}`),
         );
       }
 
