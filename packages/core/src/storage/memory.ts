@@ -6,6 +6,7 @@ import {
   checkWriteOptions,
   type Etag,
   type HeadResult,
+  HOST_STORE_BUDGET,
   type ListOptions,
   type ListPage,
   listHeld,
@@ -56,6 +57,9 @@ function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
  * A list cursor is the last key its page stands for, as `listHeld` makes it.
  */
 export class MemoryStore implements ObjectStore {
+  /** The budget of the store it stands in for: one the host runs itself. */
+  readonly budget = HOST_STORE_BUDGET;
+
   readonly #objects = new Map<ObjectKey, StoredObject>();
 
   #writes = 0;

@@ -27,8 +27,8 @@ const OWN_DATABASE_CALLS = 39;
 /** The most calls a caller may make before the action and still be let in, and the calls to the database the action may then make itself: the 44, less the 2 of a host's start, the caller's 26, and the 2 that count the day's listings. */
 const [EDGE_ASKING, EDGE_CALLS] = [26, 14];
 
-/** The most calls to the store one call of the action may make. */
-const STORE_CALLS = 250;
+/** The budget a store behind `fetch` declares: 40 calls a request, where one the host runs itself declares 250. */
+const SMALL_BUDGET = { pool: "outside", request: 40, run: 40, removalPages: 3 } as const;
 
 /** A site of five files, each of another media type than the manifest of a copy names. */
 const FIVE = [file("index.html", "<p>home</p>"), ...["a", "b", "c", "d"].map((name) => ({ ...file(`docs/${name}.css`, `.${name}{}`), contentType: "text/css" }))];
@@ -146,12 +146,14 @@ describe("duplicateSite", () => {
     expect(await duplicateSite(world.install, OWNER, { site: source.site.id }, ASKING, inlineJobs)).toMatchObject({ ok: true, site: null, copy: { copied: 113, files: 1_601 } });
   });
 
-  // Drift: a host ends a request past 50 calls to the database, some spent before the action, and bounds the store apart. A call that copies more than fits either is never finished; one that counts both as one copies a tenth of what fits.
+  // Drift: a host ends a request past 50 calls to the database, some spent before the action, and bounds the store apart, at what the store declares: 250 for one the host runs, 40 for one behind `fetch`.
+  // A call that copies more than fits either is never finished; one that counts both as one copies a tenth of what fits, and one that paged by a fixed 250 over a store of 40 would be ended mid-copy.
   test.each([
-    [1, 1],
-    [300, 3],
-    [1_001, 10],
-  ])("a copy of %i files is whole after %i calls, none of which makes more than 39 calls to the database or more than 250 to the store", async (count, calls) => {
+    [1, 1, undefined],
+    [300, 3, undefined],
+    [1_001, 10, undefined],
+    [300, 22, SMALL_BUDGET],
+  ])("a copy of %i files is whole after %i calls, none of which makes more than 39 calls to the database or more than the store's budget to the store (%p)", async (count, calls, budget) => {
     const world = await makeWorld();
     const pages = Array.from({ length: count - 1 }, (_page, at) => file(`pages/${at}.html`, "x"));
     const source = await publishSite(world.install, OWNER, { name: "report", files: [file("index.html", "<p>home</p>"), ...pages] });
@@ -164,6 +166,8 @@ describe("duplicateSite", () => {
     };
     const store = new Proxy(world.install.store, {
       get(target, name) {
+        if (name === "budget") return budget ?? target.budget;
+
         const method: unknown = Reflect.get(target, name);
         if (typeof method !== "function") return method;
 
@@ -185,7 +189,7 @@ describe("duplicateSite", () => {
 
     try {
       for (let site: unknown = null; site === null; made += 1) {
-        Object.assign(left, { database: OWN_DATABASE_CALLS, store: STORE_CALLS });
+        Object.assign(left, { database: OWN_DATABASE_CALLS, store: (budget ?? world.install.store.budget).request });
         const step = await duplicateSite({ ...world.install, store }, OWNER, upload === undefined ? { site: source.site.id } : { site: source.site.id, upload }, ASKING, inlineJobs);
         if (!step.ok) throw new Error(`a step was refused: ${step.code}`);
 

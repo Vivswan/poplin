@@ -20,7 +20,7 @@ import type { Site } from "../../records/site";
 import { mintSiteFolder } from "../../records/site";
 import { type ManifestFile, mintUploadId, parseUploadId, UPLOAD_ID, type Upload, type UploadId } from "../../records/upload";
 import { dayOf } from "../../records/views";
-import { MAX_LIST_LIMIT, type ObjectStore } from "../../storage/storage";
+import { type CallBudget, MAX_LIST_LIMIT, type ObjectStore, REMOVAL_CALLS_PER_PAGE } from "../../storage/storage";
 import { abandonPublish } from "../publish/abandon-publish";
 import { checkCount, checkManifest, refuseFull, roomUnder, type UploadLimits } from "../publish/begin-publish";
 import { cutTitle, defaultExpiry, MAX_TITLE_LENGTH } from "./changes";
@@ -29,13 +29,10 @@ import { finishPublish, PUBLISHED_SITE } from "../publish/finish-publish";
 import { noteProblem } from "../install/problems";
 import { reachSite } from "../access/reach";
 import { type Install, type Refused, refuse } from "../records";
-import { CLEANUP_CALLS, discardUpload, isWithinReach, missingFiles, removeUploadFiles, uploadKey } from "../publish/uploads";
+import { cleanupPages, discardUpload, isWithinReach, missingFiles, removeUploadFiles, uploadKey } from "../publish/uploads";
 
 /** The most calls to the database one request that copies makes, whoever asks: six under the 50 past which the smallest plan of a host ends a request, so a count that is off by a few still fits. */
 const DATABASE_BUDGET = 44;
-
-/** The most calls to the store one request that copies makes: a quarter of the 1,000 the smallest plan of a host gives a request. */
-const STORE_BUDGET = 250;
 
 /** The most calls to the database a host makes of its own in a request that starts it, which any request of a copy may be. */
 const START_CALLS = 2;
@@ -123,18 +120,19 @@ type Watched = Omit<Staged, "missing"> & { readonly missing: null };
 type StagedNow = Staged & { readonly fresh: boolean };
 
 /**
- * How many files one call copies: as many as the store's budget leaves beside the listings and the removal of a copy that fails, at a read and a write each. The calls to the database do not grow with the files.
+ * How many files one call copies: as many as the store's budget for a request leaves beside the listings and the removal of a copy that fails, at a read and a write each. The calls to the database do not grow with the files.
  *
  * A copy of up to one list page of files is finished, and so listed again, in the call that copies its last file; a longer one is finished in a call of its own.
  *
  * @param files - how many files the copy holds
- * @returns 112 up to a thousand files, 113 up to two thousand, and one fewer for every two thousand more: 109 for ten thousand
+ * @param budget - the store's budget: the calls one request may make, and the pages the cleanup of a failed copy walks, at two calls a page
+ * @returns under a budget of 250 calls and ten pages: 112 up to a thousand files, 113 up to two thousand, and one fewer for every two thousand more, 109 for ten thousand; under 40 calls and three pages: 14, 15, and 11
  */
-function copiesPerCall(files: number): number {
+function copiesPerCall(files: number, budget: CallBudget): number {
   const pages = Math.ceil(files / MAX_LIST_LIMIT) + SPARE_PAGES;
   const finishing = files > MAX_LIST_LIMIT ? 0 : pages;
 
-  return Math.floor((STORE_BUDGET - CLEANUP_CALLS - pages - finishing) / COPY_CALLS);
+  return Math.floor((budget.request - REMOVAL_CALLS_PER_PAGE * cleanupPages(budget) - pages - finishing) / COPY_CALLS);
 }
 
 /** The most calls to the database one request of a copy makes: the host's start, the caller's own, and the action's, which at most finishes the copy and gives it up if that fails. A call whose writes fail finishes nothing, and counts them in fewer. */
@@ -356,7 +354,7 @@ async function stageCopy(
  */
 async function advanceCopy(install: Install, actor: Actor, staged: StagedNow): Promise<Copying | Duplicated | Refused<DuplicateCode>> {
   const { upload, missing } = staged;
-  const batch = missing.slice(0, copiesPerCall(upload.files));
+  const batch = missing.slice(0, copiesPerCall(upload.files, install.store.budget));
 
   if (!(await copyFiles(install, upload, batch))) {
     await discardUpload(install, upload);

@@ -1,0 +1,74 @@
+// A store seen through one folder of another: every key is read and written under the folder's prefix, and listed without it.
+
+import { type ListOptions, type ListPage, type ObjectInfo, type ObjectKey, type ObjectStore, parseObjectKey } from "./storage";
+
+/** What ends a folder's prefix. */
+const FOLDER_END = "/";
+
+/**
+ * Refuse a prefix that is no folder of a store. Every key under the folder keeps the key rules only where the prefix less its last `/` is a key itself.
+ *
+ * @param prefix - `""` for the store as it is, or a folder of it ending in `/`
+ * @throws {TypeError} the prefix neither is empty nor is a key followed by `/`
+ */
+export function checkFolderPrefix(prefix: string): void {
+  if (prefix === "") return;
+
+  if (!prefix.endsWith(FOLDER_END) || !parseObjectKey(prefix.slice(0, -FOLDER_END.length)).ok) {
+    throw new TypeError(`a folder prefix is empty or a key followed by ${FOLDER_END}, not ${JSON.stringify(prefix)}`);
+  }
+}
+
+/**
+ * Wrap a store so every key sits under one folder of it.
+ *
+ * The folder takes its share of the 1024 bytes a key may have: a key of up to that length, which the key rules pass, is refused under a folder that takes it past it. The manifest check does not know the folder yet.
+ *
+ * @param prefix - `""` for the store as it is, or a folder of it ending in `/`, as `checkFolderPrefix` takes it
+ * @returns a store that reads, writes, removes, and lists under the prefix, each listed key and folder given without it and the cursor as the inner store made it; the budget is the inner store's
+ * @throws {TypeError} `checkFolderPrefix` refused the prefix
+ */
+export function withPrefix(store: ObjectStore, prefix: string): ObjectStore {
+  checkFolderPrefix(prefix);
+  if (prefix === "") return store;
+
+  // Both parts keep the key rules, so only the length can fail: a key the folder takes past 1024 bytes.
+  const under = (key: ObjectKey): ObjectKey => {
+    const parsed = parseObjectKey(`${prefix}${key}`);
+    if (!parsed.ok) throw new RangeError(`the key ${JSON.stringify(key)} is ${parsed.refusal} under the folder ${JSON.stringify(prefix)}`);
+
+    return parsed.key;
+  };
+  const without = (key: string): string => key.slice(prefix.length);
+  const infoWithout = (info: ObjectInfo): ObjectInfo => ({ ...info, key: without(info.key) as ObjectKey });
+
+  return {
+    budget: store.budget,
+    head: async (key) => {
+      const head = await store.head(under(key));
+
+      return head.kind === "missing" ? head : { kind: "found", info: infoWithout(head.info) };
+    },
+    read: async (key, options) => {
+      const read = await store.read(under(key), options);
+
+      return read.kind === "missing" ? read : { ...read, info: infoWithout(read.info) };
+    },
+    write: async (key, body, options) => {
+      const info = await store.write(under(key), body, options);
+
+      return { ...info, key };
+    },
+    delete: async (key) => store.delete(under(key)),
+    deleteMany: async (keys) => store.deleteMany(keys.map(under)),
+
+    async list(options: ListOptions): Promise<ListPage> {
+      const page = await store.list({ ...options, prefix: `${prefix}${options.prefix}` });
+      const objects = page.objects.map((object) => ({ ...object, key: without(object.key) as ObjectKey }));
+      const folders = page.folders.map(without);
+      if (!page.more) return { objects, folders, more: false };
+
+      return { objects, folders, more: true, cursor: page.cursor };
+    },
+  };
+}

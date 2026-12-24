@@ -28,7 +28,6 @@
   "dependencies": {
     "@poplin/app": "workspace:*",
     "@poplin/core": "workspace:*",
-    "aws4fetch": "1.0.20",
     "cloudflare": "7.3.0",
     "jose": "6.2.18",
     "p-retry": "9.0.0",

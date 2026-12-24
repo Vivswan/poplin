@@ -179,12 +179,16 @@ function readingAndWriting(label: string, makeStore: StoreFactory): void {
       expect<unknown>(await store.head(key)).toEqual({ kind: "missing" });
     });
 
-    // Drift: a content type goes out as a header; one with a line break would add a header of the publisher's choosing, and an empty one would leave the browser to guess.
+    // Drift: a content type goes out as a header; one with a line break would add a header of the publisher's choosing, an empty one would leave the browser to guess,
+    // and one outside printable ASCII or with a space at an end is not the form poplin keeps: a runtime may change it on the way, and a retry comparing types would see another file.
     test.each([
       ["a line break", "text/html\r\nx-added: yes"],
       ["a lone line feed", "text/html\nx-added: yes"],
       ["a null character", "text/\u0000html"],
       ["nothing", ""],
+      ["a character outside ASCII", "text/caf\u00e9"],
+      ["a space at its end", "text/html "],
+      ["a space at its start", " text/html"],
     ])("a write whose content type holds %s is refused, and stores nothing", async (_what, contentType) => {
       const store = await makeStore();
       const key = objectKey("blog/v1/index.html");
