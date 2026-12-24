@@ -31,8 +31,7 @@ const BOUND_HEADERS: readonly { readonly name: string; readonly of: (file: Manif
 /**
  * Build the tickets of an install whose files sit in a bucket behind the S3 API.
  *
- * @param options - `now` is the clock, in milliseconds since the epoch; `prefix` is the folder of the bucket the files sit under, `""` or ending in `/`, as `checkFolderPrefix` takes it.
- *   The folder takes its share of the 1024 bytes a key may have: a ticket is signed for a key the folder takes past it, which the bucket then refuses
+ * @param options - `now` is the clock, in milliseconds since the epoch; `prefix` is the folder of the bucket the files sit under, `""` or ending in `/`, as `checkFolderPrefix` takes it
  * @returns what signs one ticket a file. A ticket lives ten minutes, or to its upload's own end where that comes sooner, counted in whole seconds and never less than one.
  *   The bucket refuses it after that, and refuses any request that is not the one it was signed for
  * @throws {TypeError} `checkPlace` refused the place, or `checkFolderPrefix` the prefix

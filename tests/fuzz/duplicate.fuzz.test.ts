@@ -8,7 +8,7 @@ import { checkFilePath } from "../../packages/core/src/actions/sites/files";
 import { publishSite } from "../../packages/core/src/actions/publish/publish";
 import { inlineJobs } from "../../packages/core/src/jobs/inline-jobs";
 import { parseUploadId } from "../../packages/core/src/records/upload";
-import { isContentType } from "../../packages/core/src/storage/storage";
+import { isContentType, MAX_KEY_BYTES } from "../../packages/core/src/storage/storage";
 import { ADMIN, file, makeWorld, OWNER, type World } from "../../packages/core/tests/actions/support/actions-fixture";
 import { fuzzTarget } from "./config";
 
@@ -22,7 +22,7 @@ const sources = fc.record({
 });
 
 const declared = fc.record({
-  name: fc.string({ unit: "grapheme", minLength: 1, maxLength: 12 }).filter((name) => checkFilePath(`files/${name}`).ok),
+  name: fc.string({ unit: "grapheme", minLength: 1, maxLength: 12 }).filter((name) => checkFilePath(`files/${name}`, MAX_KEY_BYTES).ok),
   type: fc.string({ unit: "grapheme", minLength: 1, maxLength: 40 }).filter(isContentType),
   text: fc.string({ maxLength: 20 }),
 });

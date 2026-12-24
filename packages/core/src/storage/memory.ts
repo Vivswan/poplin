@@ -11,6 +11,7 @@ import {
   type ListOptions,
   type ListPage,
   listHeld,
+  MAX_KEY_BYTES,
   type ObjectInfo,
   type ObjectKey,
   type ObjectStore,
@@ -45,6 +46,8 @@ function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
  */
 export class MemoryStore implements ObjectStore {
   readonly budget = HOST_STORE_BUDGET;
+
+  readonly keyBytes = MAX_KEY_BYTES;
 
   readonly #objects = new Map<ObjectKey, StoredObject>();
 

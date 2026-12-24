@@ -5,6 +5,7 @@ import { publishSite } from "../../../src/actions/publish/publish";
 import { checkFilePath, fileKey, listFolder, removeFiles } from "../../../src/actions/sites/files";
 import type { SiteFolder } from "../../../src/records/site";
 import { MemoryStore } from "../../../src/storage/memory";
+import { withPrefix } from "../../../src/storage/prefixed";
 import type { ListPage, ObjectKey } from "../../../src/storage/storage";
 import { ADMIN, file, makeWorld, OWNER, PAGE_SHA256, STRANGER, type World } from "../support/actions-fixture";
 
@@ -42,12 +43,35 @@ describe("checkFilePath", () => {
     ["", { ok: false, refusal: "empty-segment" }],
     ["a".repeat(989), { ok: true }],
     ["a".repeat(990), { ok: false, refusal: "too-long" }],
+    // 989 and 990 bytes in 495 and 496 characters: a check that counted characters would take both.
+    [`${"\u00e9".repeat(494)}a`, { ok: true }],
+    [`${"\u00e9".repeat(494)}ab`, { ok: false, refusal: "too-long" }],
   ])("the path %j is %j, and a publish that declares it agrees", async (path, checked) => {
     const world = await makeWorld();
     const files = [...new Set(["index.html", path])].map((declared) => ({ path: declared, size: 1, content_type: "text/html", sha256: PAGE_SHA256 }));
     const begun = await beginPublish(world.install, OWNER, { name: "report", files });
 
-    expect<unknown>([checkFilePath(path), begun.ok ? "taken" : begun]).toEqual([checked, checked.ok ? "taken" : { ok: false, code: "bad_path", about: path }]);
+    expect<unknown>([checkFilePath(path, world.install.store.keyBytes), begun.ok ? "taken" : begun]).toEqual([checked, checked.ok ? "taken" : { ok: false, code: "bad_path", about: path }]);
+  });
+
+  // Drift: the folder of a shared bucket takes its share of the longest key; a check that measured a path against the whole 1024 bytes would pass one the bucket refuses after the upload began.
+  test.each([
+    ["installs/one/", 976],
+    ["caf\u00e9/", 983],
+  ])("under the folder %j a path of %i bytes is taken and one of a byte more is refused, by the check and by a publish alike", async (prefix, room) => {
+    const world = await makeWorld();
+    const install = { ...world.install, store: withPrefix(world.install.store, prefix) };
+    const [fitting, past] = ["a".repeat(room), "a".repeat(room + 1)];
+    const declare = (path: string): { path: string; size: number; content_type: string; sha256: string }[] => ["index.html", path].map((declared) => ({ path: declared, size: 1, content_type: "text/html", sha256: PAGE_SHA256 }));
+    const taken = await beginPublish(install, OWNER, { name: "report", files: declare(fitting) });
+    const refused = await beginPublish(install, OWNER, { name: "report-two", files: declare(past) });
+
+    expect<unknown>([checkFilePath(fitting, install.store.keyBytes), checkFilePath(past, install.store.keyBytes), taken.ok, refused]).toEqual([
+      { ok: true },
+      { ok: false, refusal: "too-long" },
+      true,
+      { ok: false, code: "bad_path", about: past },
+    ]);
   });
 });
 

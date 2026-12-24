@@ -6,7 +6,7 @@ import { type Actor, mayReachSite } from "../../auth/scopes";
 import { COUNT, MOMENT, POSITIVE } from "../../records/fields";
 import { type ManifestFile, UPLOAD_ID, UPLOAD_STATE, type Upload } from "../../records/upload";
 import { contentsOf, type VersionContents } from "../../records/version-contents";
-import { type CallBudget, MAX_LIST_LIMIT, type ObjectStore } from "../../storage/storage";
+import { type CallBudget, MAX_KEY_BYTES, MAX_LIST_LIMIT, type ObjectStore } from "../../storage/storage";
 import { TICKET, TICKETS_PER_CALL, type Ticket, type Tickets } from "../../storage/tickets";
 import { fileKey, removeFiles, sitePrefix, versionPrefix } from "../sites/files";
 import type { Install } from "../records";
@@ -91,15 +91,16 @@ function uploadPrefix(upload: Placed): string {
  * The key of one file an upload declares, built by `fileKey` alone.
  *
  * @param path - the path as the manifest names it: a path in the upload's version, or for an import `v<number>/<path>`
+ * @param keyBytes - the longest key the store takes, `store.keyBytes`, for a file new to it; the key rule alone, `MAX_KEY_BYTES`, when left out
  * @returns the key, or why the path is none; an import's path that names no version is `empty`
  */
-export function uploadKey(upload: Placed, path: string): ReturnType<typeof fileKey> {
-  if (upload.plan.kind !== "import") return fileKey(upload.folder, upload.number, path);
+export function uploadKey(upload: Placed, path: string, keyBytes: number = MAX_KEY_BYTES): ReturnType<typeof fileKey> {
+  if (upload.plan.kind !== "import") return fileKey(upload.folder, upload.number, path, keyBytes);
 
   const [, number, rest] = IMPORTED_PATH.exec(path) ?? [];
   if (number === undefined || rest === undefined) return { ok: false, refusal: "empty" };
 
-  return fileKey(upload.folder, Number(number), rest);
+  return fileKey(upload.folder, Number(number), rest, keyBytes);
 }
 
 /**
