@@ -42,7 +42,10 @@ interface Faults {
   failRemoval?: boolean;
 }
 
-/** One install, with what a test reads back from it: `written` is how many rows the database has inserted, changed, and removed since it was opened. */
+/**
+ * One install, with what a test reads back from it: `written` is how many rows the database has inserted, changed, and removed since it was opened.
+ * `putRaw` stores an empty object under any key, as a console or another tool writes into the bucket past the store, and `folderOf` is the folder a site's files sit under, by the site's id.
+ */
 export interface World {
   readonly install: Install;
   readonly faults: Faults;
@@ -50,11 +53,7 @@ export interface World {
   readonly keys: () => Promise<string[]>;
   readonly audit: () => Promise<unknown[]>;
   readonly written: () => Promise<number>;
-
-  /** Store an empty object under any key, as a console or another tool writes into the bucket past the store. */
   readonly putRaw: (key: string) => void;
-
-  /** The folder a site's files sit under, by the site's id. */
   readonly folderOf: (id: string) => Promise<string>;
 }
 
