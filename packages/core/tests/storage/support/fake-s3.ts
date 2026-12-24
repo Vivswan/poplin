@@ -343,7 +343,8 @@ function list(bucket: string, objects: ReadonlyMap<string, Stored>, query: URLSe
   const prefix = query.get("prefix") ?? "";
   const delimiter = query.get("delimiter") ?? "";
   const asked = Number(query.get("max-keys") ?? MOST_KEYS);
-  // What `listHeld` would refuse is refused at the door, as a bucket refuses it: a delimiter it does not fold on, a count under one, a prefix no key can start with.
+  // The store contract's limits, which `listHeld` holds by throwing, are held at the door with a bucket's answer instead, so no exception escapes `fetch`:
+  // a count under one, a prefix no key can start with. The fake folds on `/` alone, so another delimiter is refused the same way. A bucket's own door may be wider.
   if (!(Number.isInteger(asked) && asked >= 1) || (delimiter !== "" && delimiter !== "/") || !prefix.isWellFormed() || prefix.normalize("NFC") !== prefix) {
     return refused(400, "InvalidArgument");
   }

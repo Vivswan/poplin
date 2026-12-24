@@ -199,6 +199,34 @@ describe("S3Store", () => {
     await (typeof thrown === "string" ? expect(written).rejects.toThrow(thrown) : expect(written).rejects.toBeInstanceOf(thrown));
   });
 
+  // Drift: a folder made in a bucket's console is a zero-byte object whose key ends in `/`; a store that read it as a file would refuse the whole listing, and an install under that folder would read its bucket as unusable.
+  test("the markers a console's folders leave, zero-byte objects whose keys end in /, are left out of every listing, bare and shallow, the top one and a nested one alike, and the files beside them stay", async () => {
+    const { store, bucket } = staged(BY_PATH);
+    const marker = { bytes: new Uint8Array(0), type: null, etag: '"d41d8cd98f00b204e9800998ecf8427e"', sha256: undefined };
+    bucket.objects.set("poplin/", marker);
+    bucket.objects.set("poplin/site/", marker);
+    const folder = withPrefix(store, "poplin/");
+    await folder.write(objectKey("a.txt"), bytesOf("a"), { contentType: "text/plain" });
+    await folder.write(objectKey("site/b.txt"), bytesOf("b"), { contentType: "text/plain" });
+
+    const bare = await folder.list({ prefix: "" });
+    const shallow = await folder.list({ prefix: "", shallow: true });
+    const nested = await folder.list({ prefix: "site/", shallow: true });
+    const whole = await store.list({ prefix: "" });
+
+    expect([
+      bare.objects.map((object) => object.key),
+      shallow.objects.map((object) => object.key),
+      shallow.folders,
+      nested.objects.map((object) => object.key),
+      nested.folders,
+    ]).toEqual([["a.txt", "site/b.txt"], ["a.txt"], ["site/"], ["site/b.txt"], []]);
+    expect([whole.objects.map((object) => object.key), [...bucket.objects.keys()]]).toEqual([
+      ["poplin/a.txt", "poplin/site/b.txt"],
+      ["poplin/", "poplin/site/", "poplin/a.txt", "poplin/site/b.txt"],
+    ]);
+  });
+
   // Drift: the bucket answers a batch removal 200 with the keys it kept inside; a store that read the status alone would report files removed that the sweep never sees again.
   test("a batch removal of more keys than one call takes goes in calls of a thousand, and a key the bucket keeps rejects its call naming it, the other keys of the call gone", async () => {
     const { store, bucket } = staged(BY_PATH);

@@ -545,7 +545,7 @@ export class S3Store implements ObjectStore {
    *
    * @throws {RangeError} `limit` is not a whole number from 1 to `MAX_LIST_LIMIT`
    * @throws {TypeError} `prefix` holds a lone surrogate or is not in NFC
-   * @throws {Error} the bucket holds a key the key rules refuse
+   * @throws {Error} the bucket holds a key the key rules refuse, other than a folder's marker, a key ending in `/`
    */
   async list(options: ListOptions): Promise<ListPage> {
     const limit = checkListOptions(options);
@@ -558,7 +558,12 @@ export class S3Store implements ObjectStore {
     if (!response.ok) throw failure(await refusalOf(response));
 
     const listing = readListing(await response.text());
-    const objects = listing.entries.map((entry) => ({ key: listedKey(decodeListed(entry.key)), size: entry.size, etag: unquoted(entry.etag) }));
+    // A folder made in a bucket's console is an empty object whose key ends in `/`, the folder's own marker; no key of the store ends that way, so a listing leaves every such object out.
+    const objects = listing.entries.flatMap((entry) => {
+      const raw = decodeListed(entry.key);
+
+      return raw.endsWith(FOLDER_END) ? [] : [{ key: listedKey(raw), size: entry.size, etag: unquoted(entry.etag) }];
+    });
     const folders = listing.folders.map(decodeListed);
     if (listing.next === undefined) return { objects, folders, more: false };
 

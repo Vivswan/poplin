@@ -120,10 +120,10 @@ export function readListing(xml: string): Listing {
     throw new Error("the listing holds an entry that is not whole");
   }
 
-  const entries = contents.map((contents): ListedEntry => {
-    const key = textOf(contents, "Key");
-    const size = textOf(contents, "Size") ?? "";
-    const etag = textOf(contents, "ETag");
+  const entries = contents.map((entry): ListedEntry => {
+    const key = textOf(entry, "Key");
+    const size = textOf(entry, "Size") ?? "";
+    const etag = textOf(entry, "ETag");
     if (key === undefined || !DIGITS.test(size) || !Number.isSafeInteger(Number(size)) || etag === undefined)
       throw new Error("the listing holds an object with no key, no size, or no etag");
 
