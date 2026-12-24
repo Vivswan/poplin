@@ -125,6 +125,15 @@ describe("readRemovalErrors and readError", () => {
     expect(() => readRemovalErrors(AWS_DELETE_RESULT.slice(0, AWS_DELETE_RESULT.indexOf("<Error>")))).toThrow("no whole removal document");
   });
 
+  // Drift: a kept key whose error entry is cut, or closed in its opening tag, would read as none kept, and the sweep would never see those files again.
+  test.each([
+    ["an error entry left unclosed", "<DeleteResult><Error><Code>AccessDenied</Code></DeleteResult>"],
+    ["an error entry closed in its opening tag", "<DeleteResult><Error/></DeleteResult>"],
+    ["an error entry closed in its opening tag after a space", "<DeleteResult><Error /></DeleteResult>"],
+  ])("%s is refused", (_name, xml) => {
+    expect(() => readRemovalErrors(xml)).toThrow("an error entry that is not whole");
+  });
+
   // Drift: a key with an entity's character goes into a removal's document; one escaped another way than the bucket reads would remove another key, or none.
   test("escaping writes the five entities and nothing else, and reading them back gives the text", () => {
     const text = `a&b<c>d"e'f/g h`;

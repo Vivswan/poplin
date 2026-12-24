@@ -156,12 +156,15 @@ export function readListing(xml: string): Listing {
 /**
  * Read what a batch removal answered: each key it did not remove, with the bucket's code and message. An answer asked for quietly names nothing else.
  *
- * @throws {Error} the document is not whole
+ * @throws {Error} the document is not whole, or an error entry is not whole
  */
 export function readRemovalErrors(xml: string): RemovalError[] {
   requireWhole(xml, "removal");
+  // An error entry the document was cut inside, or one closed in its opening tag, would read as no key kept, and a removal would report files gone that the bucket kept.
+  const errors = eachOf(xml, "Error");
+  if (openingsOf(xml, "Error") !== errors.length) throw new Error("the removal answer holds an error entry that is not whole");
 
-  return eachOf(xml, "Error").map((error) => ({ key: textOf(error, "Key") ?? "", code: textOf(error, "Code") ?? "", message: textOf(error, "Message") ?? "" }));
+  return errors.map((error) => ({ key: textOf(error, "Key") ?? "", code: textOf(error, "Code") ?? "", message: textOf(error, "Message") ?? "" }));
 }
 
 /** Read what an error answer names. A body that is no such document names nothing, and the caller still has the status. */
