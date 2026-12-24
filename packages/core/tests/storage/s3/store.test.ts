@@ -1,4 +1,4 @@
-// The store over the S3 API: the contract suite on a bucket in memory that checks every signature, by both addressings and under a folder, and what the API makes of each call.
+// The store over the S3 API: the contract suite on a bucket in memory that checks every signature, by path and by host addressing and under a folder, and what the API makes of each call.
 // The same suite runs on a real server when POPLIN_S3_ENDPOINT, POPLIN_S3_BUCKET, POPLIN_S3_REGION, POPLIN_S3_KEY_ID, and POPLIN_S3_KEY_SECRET are set, each case under a folder of its own.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -131,6 +131,35 @@ describe("S3Store", () => {
     const [got, removed] = await Promise.allSettled([store.read(key), store.delete(key)]);
 
     expect([outcome(got), outcome(removed)]).toEqual([read, deleted]);
+  });
+
+  // Drift: a bucket that ignores a Range header answers the whole object with a 200; a store that hands that out as the part asked for would serve the wrong bytes,
+  // and one that throws with the body unread would hold a response open on a platform that counts them.
+  test("a whole object answered, 200, to a range that selects a part of it is refused, and the body the store will not hand out is cancelled", async () => {
+    let cancelled = false;
+    // Nothing is pulled until a read: a runtime drops the cancel of a source that has closed, and the store must reach it first.
+    const bytes = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.enqueue(new TextEncoder().encode("0123456789"));
+          controller.close();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const answer = new Response(bytes, {
+      status: 200,
+      headers: { ETag: '"781e5e245d69b566979b86e28d23f2c7"', "Content-Length": "10", "Content-Type": "text/plain" },
+    });
+    const store = new S3Store(BY_PATH, KEY, { fetch: async () => answer, now: () => NOW });
+
+    await expect(store.read(objectKey("site/v1/digits.txt"), { range: { offset: 2, length: 3 } })).rejects.toThrow(
+      "the bucket answered the whole object to a range that selects a part of it",
+    );
+    expect(cancelled).toBe(true);
   });
 
   // Drift: HTTP lets a bucket answer a range of an empty object with the whole of it, 200 and no byte, and some do; a store that read that as a part would throw where the contract says the range selects no byte.

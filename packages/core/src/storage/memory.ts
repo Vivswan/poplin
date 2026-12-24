@@ -1,6 +1,7 @@
 // An object store held in memory: the test double every core test runs against, behaving as the store contract says.
 
 import {
+  bufferBody,
   type ByteSpan,
   checkBytes,
   checkWriteOptions,
@@ -25,20 +26,6 @@ interface StoredObject {
   readonly bytes: Uint8Array;
 }
 
-async function bufferBody(body: WriteBody): Promise<Uint8Array> {
-  // A copy by construction: `slice` on a runtime's Buffer subclass shares the caller's memory.
-  if (body instanceof Uint8Array) return new Uint8Array(body);
-
-  if (body instanceof ArrayBuffer) return new Uint8Array(body.slice(0));
-
-  // The size is read before the wait: a stream's length is fixed when the call begins.
-  const { stream, size } = body;
-  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-  if (bytes.length !== size) throw new Error(`the stream held ${bytes.length} bytes, not the ${size} it declared`);
-
-  return bytes;
-}
-
 function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
     start(controller): void {
@@ -57,7 +44,6 @@ function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
  * A list cursor is the last key its page stands for, as `listHeld` makes it.
  */
 export class MemoryStore implements ObjectStore {
-  /** The budget of the store it stands in for: one the host runs itself. */
   readonly budget = HOST_STORE_BUDGET;
 
   readonly #objects = new Map<ObjectKey, StoredObject>();

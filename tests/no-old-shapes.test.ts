@@ -1,6 +1,7 @@
 // Scope: this catches accidental handling of an old stored shape in a package's code outside its tests and outside any `migrations/` folder, and a retired name or a name of the upgrade checks written anywhere else; deliberate hiding is out of scope.
 // An import of a `migrations/` folder is refused by the lint settings, which `bun run lint` applies to the tree; this file plants each such import. A path written as a template is refused as a template, and its fix is the text the import rule reads.
-// A retired word inside the specifier of an import of a package is spared: the string the lexer reads as the specifier of an import or a re-export, static or dynamic, on whatever line, whose text starts with neither `.` nor `/`. A module's path at npm is no shape of this repository, where `./legacy-settings` is exactly one.
+// A retired word inside the specifier of an import of a package is spared: the string the lexer reads as the specifier of an import or a re-export, static or dynamic, on whatever line, whose text starts with neither `.` nor `/`.
+// A module's path at npm is no shape of this repository, where `./legacy-settings` is exactly one.
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempDisposableSync, readFileSync } from "node:fs";
@@ -191,7 +192,8 @@ function rulesFor(path: string): readonly (readonly [rule: string, patterns: rea
 }
 
 /**
- * Every import specifier of a file, static or dynamic, wherever its line, as the span its text takes and the text the lexer resolved it to: what the lexer reads as one, so a string that only looks like an import, or is given to a method called `import`, is none.
+ * Every import specifier of a file, static or dynamic, wherever its line, as the span its text takes and the text the lexer resolved it to.
+ * What the lexer reads as one: a string that only looks like an import, or is given to a method called `import`, is none.
  * A dynamic import of a template with holes is none either: the lexer resolves no text for it. A file the lexer cannot read has no specifier spared: every word in it is named, which is the safe side.
  */
 function specifiers(text: string): Specifier[] {

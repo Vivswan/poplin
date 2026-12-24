@@ -11,7 +11,7 @@
       "entry": ["src/browser/worker.ts"]
     },
     "packages/providers/cloudflare": {
-      "entry": ["src/shared/install/first/installer.ts", "tests/**/*.test.ts", "live/live.test.ts"]
+      "entry": ["src/shared/worker/worker.ts", "src/shared/install/first/installer.ts", "tests/**/*.test.ts", "live/live.test.ts"]
     },
     "packages/dashboard": {
       "entry": ["tests/**/*.test.{ts,tsx}"],

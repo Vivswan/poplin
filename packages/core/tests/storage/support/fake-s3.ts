@@ -1,4 +1,5 @@
-// A bucket's own API in memory, as strict as the real one about what a signed request allows: it works the signature out again from the secret, by the published rules of Signature Version 4, and takes a request only when every signed part is the one that was signed.
+// A bucket's own API in memory, as strict as the real one about what a signed request allows: it works the signature out again from the secret, by the published rules of Signature Version 4,
+// and takes a request only when every signed part is the one that was signed.
 // It shares no code with the signer under test, so a signer that drifts from the rules is refused here as the bucket would refuse it.
 //
 //   who asks      a signed address, or an `Authorization` header with the payload hash it names checked against the body
@@ -6,11 +7,13 @@
 //   the bucket    GET ?list-type=2 with prefix, delimiter, max-keys, continuation-token, and encoding-type; POST ?delete with Content-MD5
 //   its address   the bucket's name first in the hostname, or first in the path
 //
-// It answers in the bucket's own shapes: XML errors with their codes, etags quoted, a 304 and a 416 with no type or size, and a part of an object with no hash, as AWS answers them.
+// It answers in shapes of its own choosing that a store must not lean on: XML errors with their codes, etags quoted, a 304 and a 416 with no type or size, and a part of an object with no hash.
 
 import { md5 } from "@noble/hashes/legacy.js";
 import { hmac, sha256 } from "@noble/hashes/webcrypto.js";
-import { base64ToUint8Array, compareUint8Arrays, uint8ArrayToBase64, uint8ArrayToHex } from "uint8array-extras";
+import { base64ToUint8Array, uint8ArrayToBase64, uint8ArrayToHex } from "uint8array-extras";
+
+import { type Etag, type ListCursor, listHeld, type ObjectKey } from "../../../src/storage/storage";
 
 /** The algorithm every signature names. */
 const ALGORITHM = "AWS4-HMAC-SHA256";
@@ -54,8 +57,14 @@ const MESSAGES: Readonly<Record<string, string>> = {
 /** What a text written into a document must carry as an entity, and the entity of each. */
 const ESCAPES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
 
-/** The entities a document may carry, by name. */
-const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** The entities a document may carry, by name: a map, so a name like `toString` finds nothing. */
+const ENTITIES: ReadonlyMap<string, string> = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+]);
 
 /** Reads a continuation token's key with its first character kept: a key may start with U+FEFF, which a decoder would otherwise drop as a byte order mark. */
 const CURSOR_TEXT = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -112,9 +121,6 @@ interface Call {
   readonly key: string;
 }
 
-/** One row of a listing: an object, or the folder of a shallow listing. `last` is the last key the row stands for, which the following page goes on after. */
-type Row = { last: string } & ({ readonly folder: string } | { readonly object: readonly [key: string, stored: Stored] });
-
 /** The part of an object a range selects, as `[first, last]` byte offsets; `"unsatisfiable"` when it selects none, and `undefined` for no range. */
 type Part = readonly [first: number, last: number] | "unsatisfiable" | undefined;
 
@@ -129,7 +135,7 @@ function escaped(text: string): string {
 
 function unescaped(text: string): string {
   return text.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(\w+));/g, (whole, hex: string | undefined, decimal: string | undefined, name: string | undefined) => {
-    if (name !== undefined) return ENTITIES[name] ?? whole;
+    if (name !== undefined) return ENTITIES.get(name) ?? whole;
 
     const codePoint = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16);
 
@@ -165,11 +171,6 @@ function refused(status: number, code: string, headers: Record<string, string> =
 /** A moment as a signature writes it, read back into milliseconds since the epoch. */
 function momentOf(stamp: string): number {
   return Date.parse(stamp.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, "$1-$2-$3T$4:$5:$6Z"));
-}
-
-/** The order a listing holds its keys in: by their UTF-8 bytes. */
-function byBytes(left: string, right: string): number {
-  return compareUint8Arrays(new TextEncoder().encode(left), new TextEncoder().encode(right));
 }
 
 /** The signature a request carries, in a signed address or in its `Authorization` header; `undefined` where it carries none the bucket reads. */
@@ -337,58 +338,35 @@ function removeMany(objects: Map<string, Stored>, kept: ReadonlyMap<string, stri
   return xml(200, `<DeleteResult xmlns="${NAMESPACE}">${rows.join("")}</DeleteResult>`);
 }
 
-/** Fold the keys under a prefix, in order, into the rows of a listing: every key with the delimiter after the prefix folds into its folder. */
-function rowsOf(objects: ReadonlyMap<string, Stored>, prefix: string, delimiter: string, after: string | undefined): Row[] {
-  const keys = [...objects.keys()].filter((key) => key.startsWith(prefix) && (after === undefined || byBytes(key, after) > 0)).sort(byBytes);
-  const rows: Row[] = [];
-
-  for (const key of keys) {
-    const cut = delimiter === "" ? -1 : key.indexOf(delimiter, prefix.length);
-    const stored = objects.get(key);
-    if (cut === -1 && stored !== undefined) {
-      rows.push({ last: key, object: [key, stored] });
-      continue;
-    }
-
-    const folder = key.slice(0, cut + delimiter.length);
-    const before = rows.at(-1);
-    if (before !== undefined && "folder" in before && before.folder === folder) {
-      before.last = key;
-      continue;
-    }
-
-    rows.push({ last: key, folder });
-  }
-
-  return rows;
-}
-
-/** Answer one page of `ListObjectsV2`. */
+/** Answer one page of `ListObjectsV2`: the page `listHeld` gives over what the bucket holds, written as a bucket writes it, with the cursor carried as the token. The signing, the encoding, and the hashing stay the fake's own. */
 function list(bucket: string, objects: ReadonlyMap<string, Stored>, query: URLSearchParams): Response {
   const prefix = query.get("prefix") ?? "";
   const delimiter = query.get("delimiter") ?? "";
-  const most = Math.min(Number(query.get("max-keys") ?? MOST_KEYS), MOST_KEYS);
-  const token = query.get("continuation-token");
-  const after = token === null ? undefined : CURSOR_TEXT.decode(base64ToUint8Array(token));
-  const encode = query.get("encoding-type") === "url" ? urlEncoded : (text: string): string => text;
-  const rows = rowsOf(objects, prefix, delimiter, after);
-  const page = rows.slice(0, most);
-  const last = page.at(-1);
+  const asked = Number(query.get("max-keys") ?? MOST_KEYS);
+  // What `listHeld` would refuse is refused at the door, as a bucket refuses it: a delimiter it does not fold on, a count under one, a prefix no key can start with.
+  if (!(Number.isInteger(asked) && asked >= 1) || (delimiter !== "" && delimiter !== "/") || !prefix.isWellFormed() || prefix.normalize("NFC") !== prefix) {
+    return refused(400, "InvalidArgument");
+  }
 
-  const contents = page.flatMap((row) => ("object" in row ? [row.object] : []));
-  const folders = page.flatMap((row) => ("folder" in row ? [row.folder] : []));
+  const most = Math.min(asked, MOST_KEYS);
+  const token = query.get("continuation-token");
+  const encode = query.get("encoding-type") === "url" ? urlEncoded : (text: string): string => text;
+  const held = [...objects].map(([key, stored]) => ({ key: key as ObjectKey, size: stored.bytes.length, etag: stored.etag as Etag }));
+  const cursor = token === null ? undefined : (CURSOR_TEXT.decode(base64ToUint8Array(token)) as ListCursor);
+  const page = listHeld(held, { prefix, limit: most, shallow: delimiter !== "", cursor });
+
   const written = [
     `<ListBucketResult xmlns="${NAMESPACE}">`,
-    `<Name>${bucket}</Name><Prefix>${escaped(encode(prefix))}</Prefix><KeyCount>${page.length}</KeyCount><MaxKeys>${most}</MaxKeys>`,
+    `<Name>${bucket}</Name><Prefix>${escaped(encode(prefix))}</Prefix><KeyCount>${page.objects.length + page.folders.length}</KeyCount><MaxKeys>${most}</MaxKeys>`,
     delimiter === "" ? "" : `<Delimiter>${escaped(encode(delimiter))}</Delimiter>`,
     query.get("encoding-type") === "url" ? "<EncodingType>url</EncodingType>" : "",
-    `<IsTruncated>${rows.length > most}</IsTruncated>`,
-    ...contents.map(
-      ([key, stored]) =>
-        `<Contents><Key>${escaped(encode(key))}</Key><LastModified>2026-01-02T03:04:05.000Z</LastModified><ETag>${escaped(stored.etag)}</ETag><Size>${stored.bytes.length}</Size><StorageClass>STANDARD</StorageClass></Contents>`,
+    `<IsTruncated>${page.more}</IsTruncated>`,
+    ...page.objects.map(
+      (object) =>
+        `<Contents><Key>${escaped(encode(object.key))}</Key><LastModified>2026-01-02T03:04:05.000Z</LastModified><ETag>${escaped(object.etag)}</ETag><Size>${object.size}</Size><StorageClass>STANDARD</StorageClass></Contents>`,
     ),
-    ...folders.map((folder) => `<CommonPrefixes><Prefix>${escaped(encode(folder))}</Prefix></CommonPrefixes>`),
-    rows.length > most && last !== undefined ? `<NextContinuationToken>${uint8ArrayToBase64(new TextEncoder().encode(last.last))}</NextContinuationToken>` : "",
+    ...page.folders.map((folder) => `<CommonPrefixes><Prefix>${escaped(encode(folder))}</Prefix></CommonPrefixes>`),
+    page.more ? `<NextContinuationToken>${uint8ArrayToBase64(new TextEncoder().encode(page.cursor))}</NextContinuationToken>` : "",
     "</ListBucketResult>",
   ];
 
@@ -454,7 +432,8 @@ function answerBucket(bucket: string, objects: Map<string, Stored>, kept: Readon
 /**
  * Build a bucket that takes signed requests for one key, with the bucket's name first in the hostname or first in the path.
  *
- * It refuses with 403 a request whose signature is not the one its parts make, that has run out, or that is dated too far from the clock; with 400 one that carries a signed address and a login both, whose body is not as long as it says, or whose bytes are not of the hash the signed payload hash or the checksum header names;
+ * It refuses with 403 a request whose signature is not the one its parts make, that has run out, or that is dated too far from the clock;
+ * with 400 one that carries a signed address and a login both, whose body is not as long as it says, or whose bytes are not of the hash the signed payload hash or the checksum header names;
  * with 412 one that asks to write only a key that holds nothing while the key holds an object. Only a request it takes is stored.
  *
  * @param bucket - the bucket's name

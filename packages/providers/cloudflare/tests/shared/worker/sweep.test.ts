@@ -69,6 +69,16 @@ function withMethods(): ReturnType<typeof emptyAccount> {
   return account;
 }
 
+/** What runs beside a sweep on an install with no key: nothing is carried, updated, or kept, and the login's repair, tried where `login` says so, writes nothing. */
+function keylessRunning(login: boolean): Parameters<typeof runSweep>[2] {
+  const keyless = { holdsKey: () => false, push: async () => ({ ok: false as const, refusal: "no_key" as const }) };
+  const updating = { self: { holdsKey: () => false, ready: () => Promise.reject(new Error("the test asked for an update")) }, counters: { takeMinute: async () => ({ ok: true as const }) } };
+  const repair = async (): Promise<{ wrote: never[]; users: false; calls: 0; refusal: undefined }> => ({ wrote: [], users: false, calls: 0, refusal: undefined });
+  const keepAlerts = async (): Promise<{ readonly wrote: readonly string[] }> => ({ wrote: [] });
+
+  return { version: "0.1.0", updatedAt: undefined, updating, login: { holdsKey: () => login, repair }, keepAlerts, follow: { where: "Cloudflare", ...keyless }, rules: keyless, dailyLogs: keyless };
+}
+
 async function keysUnder(prefix: string): Promise<string[]> {
   return (await BINDINGS.SITES.list({ prefix })).objects.map((object) => object.key);
 }
@@ -238,11 +248,7 @@ describe("the scheduled run", () => {
     await ask(instance(w), `${ADMIN}/api/whoami`);
     const install = await installOf(w);
     w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
-    const keyless = { holdsKey: () => false, push: async () => ({ ok: false as const, refusal: "no_key" as const }) };
-    const updating = { self: { holdsKey: () => false, ready: () => Promise.reject(new Error("the test asked for an update")) }, counters: { takeMinute: async () => ({ ok: true as const }) } };
-    const login = { holdsKey: () => true, repair: async () => ({ wrote: [], users: false, calls: 0, refusal: undefined }) };
-    const keepAlerts = async (): Promise<{ readonly wrote: readonly string[] }> => ({ wrote: [] });
-    const running = { version: "0.1.0", updatedAt: undefined, updating, login, keepAlerts, follow: { where: "Cloudflare", ...keyless }, rules: keyless, dailyLogs: keyless };
+    const running = keylessRunning(true);
     const kinds = async (): Promise<string[]> => (await install.database.listProblems(dayOf(w.clock.now))).map((problem) => problem.kind);
     await noteProblem(install, "login_unchecked");
     const noted = await kinds();
@@ -841,7 +847,7 @@ describe("the scheduled run", () => {
 
   // Drift: a bucket behind `fetch` declares 40 calls a run, where a binding declares 290. A run that fitted a step by the database's calls and the bucket's added together never stepped under 40, and the trash was never emptied there.
   // The run is a day's first, so it also asks the website once: a step that took the whole 40 would not fit beside that one call. The budget is read from the store itself, so a figure that moves there moves here.
-  test("a run over a store that declares the budget of a bucket behind fetch, as the S3 store declares it, still takes a step and empties five sat-out sites inside that budget", async () => {
+  test("a run over a store that declares the budget of a bucket behind fetch, as the S3 store declares it, still takes a step and empties five sat-out sites, its bucket calls and the website's together inside that budget", async () => {
     await ask(instance(w), `${ADMIN}/api/whoami`);
     const install = await installOf(w);
     const files = Array.from({ length: 3 }, (_, at) => ({ path: at === 0 ? "index.html" : `page-${at}.html`, size: HTML.byteLength, contentType: "text/html", open: () => new Blob([HTML]).stream() }));
@@ -857,11 +863,18 @@ describe("the scheduled run", () => {
     const { store } = install;
     // The store is made for its budget alone: nothing is sent to it, so it needs no transport.
     const declared = new S3Store({ endpoint: "http://127.0.0.1:9000", bucket: "example-sites", region: "us-east-1", addressing: "path" }, { id: "AKIAEXAMPLEEXAMPLE01", secret: "7".repeat(40) });
-    const calls = { bucket: 0 };
+    const calls = { bucket: 0, web: 0 };
     const counted = <Answer>(answer: () => Promise<Answer>): Promise<Answer> => {
       calls.bucket += 1;
 
       return answer();
+    };
+    const asking = {
+      fetch: async (): Promise<Response> => {
+        calls.web += 1;
+
+        return Response.json({});
+      },
     };
     const outside: Install["store"] = {
       budget: declared.budget,
@@ -870,17 +883,14 @@ describe("the scheduled run", () => {
       write: (key, body, options) => counted(() => store.write(key, body, options)),
       delete: (key) => counted(() => store.delete(key)),
       deleteMany: (keys) => counted(() => store.deleteMany(keys)),
-      list: (options) => counted(() => store.list(options)),
+      // Pages of one object, so each removal walks the three pages its budget allows: five removals cost thirty calls.
+      list: (options) => counted(() => store.list({ ...options, limit: 1 })),
     };
-    const keyless = { holdsKey: () => false, push: async () => ({ ok: false as const, refusal: "no_key" as const }) };
-    const updating = { self: { holdsKey: () => false, ready: () => Promise.reject(new Error("the test asked for an update")) }, counters: { takeMinute: async () => ({ ok: true as const }) } };
-    const login = { holdsKey: () => false, repair: async () => ({ wrote: [], users: false, calls: 0, refusal: undefined }) };
-    const keepAlerts = async (): Promise<{ readonly wrote: readonly string[] }> => ({ wrote: [] });
-    const running = { version: "0.1.0", updatedAt: undefined, updating, login, keepAlerts, follow: { where: "Cloudflare", ...keyless }, rules: keyless, dailyLogs: keyless };
+    const running = keylessRunning(false);
 
-    await runSweep({ ...install, store: outside }, { fetch: async () => Response.json({}) }, running);
+    await runSweep({ ...install, store: outside }, asking, running);
 
-    expect([await states(), (await keysUnder("")).length, calls.bucket, calls.bucket <= declared.budget.run]).toEqual([{ live: 0, trash: 0 }, 0, 10, true]);
+    expect([await states(), (await keysUnder("")).length, calls, calls.bucket + calls.web <= declared.budget.run]).toEqual([{ live: 0, trash: 0 }, 0, { bucket: 30, web: 1 }, true]);
   });
 
   // Drift: a binding's calls and the database's draw on one pool of an invocation. A run that bounded the bucket's calls apart from the database's admitted a third step at 290 bucket calls and made 302 in all, past the 300 one invocation has.

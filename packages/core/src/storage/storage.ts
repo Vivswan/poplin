@@ -60,7 +60,8 @@ declare const listCursorBrand: unique symbol;
 /**
  * A string that passed `parseObjectKey`; no other code can make one.
  *
- * The rules: 1 to 1024 UTF-8 bytes; segments joined by `/`, none empty (so no leading, trailing, or doubled slash) and none `.` or `..`; no control character and no lone surrogate; neither U+FFFE nor U+FFFF, which XML leaves out and a bucket's batch removal is written in.
+ * The rules: 1 to 1024 UTF-8 bytes; segments joined by `/`, none empty (so no leading, trailing, or doubled slash) and none `.` or `..`; no control character and no lone surrogate;
+ * neither U+FFFE nor U+FFFF, which XML leaves out and a bucket's batch removal is written in.
  *
  * A key is also in Unicode NFC: a store may normalise keys to it, which would fold two spellings into one object.
  *
@@ -179,6 +180,7 @@ export interface ListOptions {
  * A listing is not a snapshot. Of what it lists, an object that no write touches during the listing appears exactly once, and a folder is named exactly once while no write touches an object in it.
  */
 export type ListPage = {
+  /** The objects of the page, each by its whole key, in UTF-8 byte order. */
   readonly objects: readonly ObjectSummary[];
 
   /** The folders of a shallow listing, each as the prefix of every key in it, its last `/` included. Empty for any other listing. */
@@ -364,6 +366,25 @@ export async function sha256Of(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
 
   return uint8ArrayToBase64(new Uint8Array(digest));
+}
+
+/**
+ * Hold a body in memory: a copy of the bytes given, or a stream drained whole and held to the length it declared. The length is read before the first wait, as a stream's length is fixed when the call begins.
+ *
+ * @returns a fresh copy of the bytes, independent of the buffer given
+ * @throws {Error} the stream held another number of bytes than its `size`
+ */
+export async function bufferBody(body: WriteBody): Promise<Uint8Array<ArrayBuffer>> {
+  // A copy by construction: `slice` on a runtime's Buffer subclass shares the caller's memory.
+  if (body instanceof Uint8Array) return new Uint8Array(body);
+
+  if (body instanceof ArrayBuffer) return new Uint8Array(body.slice(0));
+
+  const { stream, size } = body;
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  if (bytes.length !== size) throw new Error(`the stream held ${bytes.length} bytes, not the ${size} it declared`);
+
+  return bytes;
 }
 
 /**

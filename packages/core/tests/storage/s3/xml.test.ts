@@ -36,8 +36,13 @@ const AWS_PAGE = `<?xml version="1.0" encoding="UTF-8"?>
   </CommonPrefixes>
 </ListBucketResult>`;
 
-/** The last page of a listing as MinIO writes one: a single line, no token, no folders. */
-const MINIO_LAST_PAGE = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>example-bucket</Name><Prefix></Prefix><KeyCount>1</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated><Contents><Key>site/v1/index.html</Key><LastModified>2026-01-02T03:04:05.000Z</LastModified><ETag>&#34;9a0364b9e99bb480dd25e1f0284c8555&#34;</ETag><Size>11</Size><Owner><ID>minio</ID><DisplayName>minio</DisplayName></Owner><StorageClass>STANDARD</StorageClass></Contents></ListBucketResult>`;
+/** The last page of a listing as MinIO writes one: a single line, no token, no folders; joined here from its parts so the line stays one. */
+const MINIO_LAST_PAGE = [
+  '<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">',
+  "<Name>example-bucket</Name><Prefix></Prefix><KeyCount>1</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>",
+  "<Contents><Key>site/v1/index.html</Key><LastModified>2026-01-02T03:04:05.000Z</LastModified><ETag>&#34;9a0364b9e99bb480dd25e1f0284c8555&#34;</ETag><Size>11</Size>",
+  "<Owner><ID>minio</ID><DisplayName>minio</DisplayName></Owner><StorageClass>STANDARD</StorageClass></Contents></ListBucketResult>",
+].join("");
 
 /** What a batch removal answers outside `Quiet` mode, as AWS's reference shows it: one key removed, one kept. */
 const AWS_DELETE_RESULT = `<?xml version="1.0" encoding="UTF-8"?>
@@ -84,6 +89,17 @@ describe("readListing", () => {
   test.each([
     ["a truncated page with no token", AWS_PAGE.replace(/<NextContinuationToken>.*<\/NextContinuationToken>/, "")],
     ["a document cut short", MINIO_LAST_PAGE.slice(0, MINIO_LAST_PAGE.indexOf("<Size>"))],
+    [
+      "a document cut inside an entry and closed after, its count left out",
+      `${MINIO_LAST_PAGE.slice(0, MINIO_LAST_PAGE.indexOf("<Size>")).replace("<KeyCount>1</KeyCount>", "")}</ListBucketResult>`,
+    ],
+    [
+      "an entry empty in its opening tag, its count left out",
+      AWS_PAGE.replace(/<Contents>[\s\S]*?<\/Contents>/, "<Contents/>").replace("<KeyCount>3</KeyCount>", ""),
+    ],
+    ["a count that disagrees with the entries", AWS_PAGE.replace("<KeyCount>3</KeyCount>", "<KeyCount>4</KeyCount>")],
+    ["an empty count on an empty listing", "<ListBucketResult><IsTruncated>false</IsTruncated><KeyCount></KeyCount></ListBucketResult>"],
+    ["an empty count closed in its opening tag", "<ListBucketResult><IsTruncated>false</IsTruncated><KeyCount/></ListBucketResult>"],
     ["an object with no size", MINIO_LAST_PAGE.replace("<Size>11</Size>", "")],
     ["an object with no etag", MINIO_LAST_PAGE.replace(/<ETag>.*<\/ETag>/, "")],
   ])("%s is refused", (_name, xml) => {
@@ -92,8 +108,9 @@ describe("readListing", () => {
 });
 
 describe("readRemovalErrors and readError", () => {
-  // Drift: a removal's answer is 200 whether or not the bucket kept a key; a reader that lost an Error entry, or refused the root written as one empty element, which some buckets answer a quiet removal with, would report files removed that stay, or fail a removal that succeeded.
-  test("the keys a removal kept come with their code and message, the removed ones not at all, a root written as one empty element is a whole answer, one cut short is refused, and an error names its code and its message with the entities read back", () => {
+  // Drift: a removal's answer is 200 whether or not the bucket kept a key. A reader that lost an Error entry would report files removed that stay;
+  // one that refused the root written as one empty element, which some buckets answer a quiet removal with, would fail a removal that succeeded.
+  test("the keys a removal kept come with their code and message, the removed ones not at all, an empty-element root is whole, a cut answer is refused, and an error names its code and message with the entities read back", () => {
     expect([
       readRemovalErrors(AWS_DELETE_RESULT),
       readRemovalErrors('<?xml version="1.0" encoding="UTF-8"?><DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>'),
@@ -110,10 +127,10 @@ describe("readRemovalErrors and readError", () => {
   test("escaping writes the five entities and nothing else, and reading them back gives the text", () => {
     const text = `a&b<c>d"e'f/g h`;
 
-    expect([escapeXml(text), unescapeXml(escapeXml(text)), unescapeXml("&#65;&#x42;&unknown;")]).toEqual([
+    expect([escapeXml(text), unescapeXml(escapeXml(text)), unescapeXml("&#65;&#x42;&unknown;&toString;")]).toEqual([
       "a&amp;b&lt;c&gt;d&quot;e&apos;f/g h",
       text,
-      "AB&unknown;",
+      "AB&unknown;&toString;",
     ]);
   });
 });

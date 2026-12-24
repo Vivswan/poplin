@@ -16,6 +16,7 @@ import { base64ToUint8Array, uint8ArrayToBase64, uint8ArrayToHex } from "uint8ar
 import {
   type ByteRange,
   type ByteSpan,
+  bufferBody,
   type CallBudget,
   checkListOptions,
   checkWriteOptions,
@@ -38,7 +39,7 @@ import {
 } from "../storage";
 import { escapeXml, readError, readListing, readRemovalErrors } from "./xml";
 
-/** The budget of a bucket reached by `fetch`: the smallest plan of a host lets a request make 50 calls to the outside, and a scheduled run the same, so each keeps 40 for the store and what else goes outside. A removal walks three pages: five of them, one step of the scheduled sweep, make 30, and the run's other ten go to the outside beside the bucket, the day's question for a newer version among them. */
+/** The budget of a bucket reached by `fetch`: 40 of the 50 calls to the outside the smallest plan of a host gives a request, and a run; a removal walks three pages, so a sweep step's five removals cost 30 and leave the run ten. */
 const OUTSIDE_STORE_BUDGET: CallBudget = { pool: "outside", request: 40, run: 40, removalPages: 3 };
 
 /** The service the bucket's API is signed as. */
@@ -241,9 +242,9 @@ function infoOf(key: ObjectKey, headers: Headers, whole: boolean): ObjectInfo {
 /**
  * The bytes a body holds: the part its header names on a 206, else the whole object.
  *
- * @throws {Error} the bucket answered the whole object to a range that selects a part of it; a range that selects none was answered before this
+ * @returns `undefined` where the bucket answered the whole object to a range that selects a part of it; a range that selects none was answered before this
  */
-function spanOf(headers: Headers, size: number, range: ByteRange | undefined): ByteSpan {
+function spanOf(headers: Headers, size: number, range: ByteRange | undefined): ByteSpan | undefined {
   const part = CONTENT_RANGE.exec(headers.get("Content-Range") ?? "");
   if (part !== null) {
     const offset = Number(part[1]);
@@ -252,8 +253,7 @@ function spanOf(headers: Headers, size: number, range: ByteRange | undefined): B
   }
 
   const span = range === undefined ? undefined : resolveRange(range, size);
-  if (span !== undefined && (span === "unsatisfiable" || span.offset !== 0 || span.length !== size))
-    throw new Error("the bucket answered the whole object to a range that selects a part of it");
+  if (span !== undefined && (span === "unsatisfiable" || span.offset !== 0 || span.length !== size)) return undefined;
 
   return { offset: 0, length: size };
 }
@@ -314,7 +314,6 @@ async function requireNoSuchKey(response: Response): Promise<void> {
  * A list cursor is the bucket's continuation token.
  */
 export class S3Store implements ObjectStore {
-  /** A call to the bucket is a request to the outside, of which the smallest plan of a host allows a request few. */
   readonly budget = OUTSIDE_STORE_BUDGET;
 
   readonly #place: S3Place;
@@ -397,10 +396,7 @@ export class S3Store implements ObjectStore {
 
     if (this.#fixedLength !== undefined) return { body: this.#fixedLength(stream, size), size };
 
-    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-    if (bytes.length !== size) throw new Error(`the stream held ${bytes.length} bytes, not the ${size} it declared`);
-
-    return { body: bytes, size };
+    return { body: await bufferBody({ stream, size }), size };
   }
 
   /** Remove up to a thousand keys in one call. */
@@ -434,8 +430,8 @@ export class S3Store implements ObjectStore {
 
   /**
    * Read an object or a range of it, in one call. A read given an etag looks at the object first, by a HEAD: an etag that matches answers `not-modified` in that one call, with the whole info,
-   * where a 304 of a conditional GET would carry none of it and cost the HEAD after; one that does not match costs the GET too, unless that HEAD's size already says the range selects no byte. A range the object does not hold costs a second call the same way otherwise.
-   * So a file costs the store two calls at most, whatever serving asks, which a conditional GET answered 304 and read again would not keep.
+   * where a 304 of a conditional GET would carry none of it and cost the HEAD after. One that does not match costs the GET too, unless that HEAD's size already says the range selects no byte.
+   * A range the object does not hold costs a second call the same way otherwise. So a file costs the store two calls at most, whatever serving asks, which a conditional GET answered 304 and read again would not keep.
    *
    * A ranged read answers `info` without `sha256`: this store reads no hash with a part, whatever the bucket sends; a whole read and `head` carry it.
    */
@@ -474,7 +470,14 @@ export class S3Store implements ObjectStore {
       return { kind: "range-not-satisfiable", info };
     }
 
-    return { kind: "found", info, span: spanOf(response.headers, info.size, range), body: response.body ?? new Blob([]).stream() };
+    const span = spanOf(response.headers, info.size, range);
+    if (span === undefined) {
+      await response.body?.cancel();
+
+      throw new Error("the bucket answered the whole object to a range that selects a part of it");
+    }
+
+    return { kind: "found", info, span, body: response.body ?? new Blob([]).stream() };
   }
 
   /**

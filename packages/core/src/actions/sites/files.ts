@@ -41,6 +41,7 @@ type CheckedFilePath = { readonly ok: true } | { readonly ok: false; readonly re
 
 /** One page of what one folder of a version holds, in the store's order. */
 interface ListedFolder {
+  /** A page that was answered, as every result of an action says. */
   readonly ok: true;
 
   /** The folders right in the folder, each by its path in the version. */

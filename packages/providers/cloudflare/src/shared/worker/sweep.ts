@@ -53,7 +53,7 @@ const STEP_DATABASE_CALLS = 12;
 /** The call to the database a step over the uploads may make beyond those: a copy nobody finished, noted as a problem. */
 const NOTE_CALLS = 1;
 
-/** The most calls one run makes to the database, which leaves an instance that starts first 10 of an invocation's 50. The store's budget for a run bounds the bucket's calls and the web's, with the database's among them where the store draws on the host's own pool. */
+/** The most database calls of one run: an instance that starts first keeps 10 of an invocation's 50. The store's budget for a run bounds the bucket's and the web's calls, with the database's among them where the store draws on the host's pool. */
 const RUN_DATABASE_CALLS = 40;
 
 /** The most sites, uploads, and folders one run changes: three steps' worth. A site removed for good writes about 11 rows, so the 96 runs of a day that each find a full trash write a sixth of the day's 100,000. */
@@ -135,7 +135,10 @@ function stepBucketCalls(budget: CallBudget): number {
   return STEP_ITEMS * REMOVAL_CALLS_PER_PAGE * budget.removalPages;
 }
 
-/** Whether a whole step at a place and the write of the place still fit the run: by the database's calls, and by the store's budget for a run, which holds the bucket's and the web's calls, and the database's too where the store draws on the host's own pool. */
+/**
+ * Whether a whole step at a place and the write of the place still fit the run: by the database's calls, and by the store's budget for a run,
+ * which holds the bucket's and the web's calls, and the database's too where the store draws on the host's own pool.
+ */
 function fitsAnotherStep(tally: Tally, place: NonNullable<Place>, budget: CallBudget): boolean {
   const noting = "uploads" in place ? NOTE_CALLS : 0;
   const database = tally.database + STEP_DATABASE_CALLS + noting + CLOSING_CALLS;

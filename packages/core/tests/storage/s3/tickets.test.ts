@@ -1,4 +1,5 @@
-// The tickets over the S3 API, against a bucket that works the signature out again from the secret: the place, the region, and the folder reach the signed address. The refusal rows, every way a ticket's holder could change the request, run in the provider's test of the same signer.
+// The tickets over the S3 API, against a bucket that works the signature out again from the secret: the place, the region, and the folder reach the signed address.
+// The refusal rows, every way a ticket's holder could change the request, run in the provider's test of the same signer.
 
 import { describe, expect, test } from "bun:test";
 

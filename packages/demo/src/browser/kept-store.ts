@@ -1,6 +1,7 @@
 // An object store in memory whose whole content can be handed out and put back, so a host that is stopped at any moment goes on where it was.
 
 import {
+  bufferBody,
   checkBytes,
   checkWriteOptions,
   type Etag,
@@ -34,18 +35,6 @@ export interface SavedStore {
   readonly writes: number;
 }
 
-async function bytesOf(body: WriteBody): Promise<Uint8Array> {
-  if (body instanceof Uint8Array) return new Uint8Array(body);
-
-  if (body instanceof ArrayBuffer) return new Uint8Array(body.slice(0));
-
-  const { stream, size } = body;
-  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-  if (bytes.length !== size) throw new Error(`the stream held ${bytes.length} bytes, not the ${size} it declared`);
-
-  return bytes;
-}
-
 /**
  * An `ObjectStore` in memory that outlives its host: `save` hands out all it holds, and a new store takes that back.
  *
@@ -54,7 +43,6 @@ async function bytesOf(body: WriteBody): Promise<Uint8Array> {
  * A list cursor is the last key its page stands for, as `listHeld` makes it.
  */
 export class KeptStore implements ObjectStore {
-  /** The budget of the store it stands in for: one the host runs itself. */
   readonly budget = HOST_STORE_BUDGET;
 
   readonly #objects = new Map<ObjectKey, KeptObject>();
@@ -101,7 +89,7 @@ export class KeptStore implements ObjectStore {
 
   async write(key: ObjectKey, body: WriteBody, options: WriteOptions): Promise<ObjectInfo> {
     const { contentType, sha256 } = checkWriteOptions(options);
-    const bytes = await bytesOf(body);
+    const bytes = await bufferBody(body);
     await checkBytes(bytes, sha256);
     this.#writes += 1;
 
