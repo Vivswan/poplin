@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { AwsClient } from "aws4fetch";
 
+import { removeFiles } from "../../../src/actions/sites/files";
 import { withPrefix } from "../../../src/storage/prefixed";
 import { objectUrl, type S3Place, S3Store } from "../../../src/storage/s3/store";
 import { escapeXml } from "../../../src/storage/s3/xml";
@@ -224,6 +225,27 @@ describe("S3Store", () => {
     expect([whole.objects.map((object) => object.key), [...bucket.objects.keys()]]).toEqual([
       ["poplin/a.txt", "poplin/site/b.txt"],
       ["poplin/", "poplin/site/", "poplin/a.txt", "poplin/site/b.txt"],
+    ]);
+  });
+
+  // Drift: an object with bytes in it whose key ends in `/` is no console marker; a listing that left it out would never delete it, and a removal would report its folder empty with the bytes still there.
+  test("an object with bytes in it whose key ends in / is no marker: a listing of its folder throws naming the key, and a removal over the folder leaves the prefix among the remaining ones", async () => {
+    const { store, bucket } = staged(BY_PATH);
+    bucket.objects.set("poplin/site/v1/notes/", {
+      bytes: new TextEncoder().encode("twelve bytes"),
+      type: null,
+      etag: '"0123456789abcdef0123456789abcdef"',
+      sha256: undefined,
+    });
+    const folder = withPrefix(store, "poplin/");
+    await folder.write(objectKey("site/v1/index.html"), bytesOf("<p>"), { contentType: "text/html" });
+
+    await expect(store.list({ prefix: "poplin/site/v1/" })).rejects.toThrow(
+      'the bucket holds a key this store could not have written (empty-segment): "poplin/site/v1/notes/"',
+    );
+    expect([await removeFiles(folder, ["site/v1/"]), [...bucket.objects.keys()]]).toEqual([
+      ["site/v1/"],
+      ["poplin/site/v1/notes/", "poplin/site/v1/index.html"],
     ]);
   });
 

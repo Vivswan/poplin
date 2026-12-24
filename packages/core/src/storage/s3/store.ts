@@ -29,8 +29,8 @@ import {
   listedKey,
   type ObjectInfo,
   type ObjectKey,
-  OUTSIDE_STORE_BUDGET,
   type ObjectStore,
+  OUTSIDE_STORE_BUDGET,
   type ReadOptions,
   type ReadResult,
   resolveRange,
@@ -542,7 +542,7 @@ export class S3Store implements ObjectStore {
    *
    * @throws {RangeError} `limit` is not a whole number from 1 to `MAX_LIST_LIMIT`
    * @throws {TypeError} `prefix` holds a lone surrogate or is not in NFC
-   * @throws {Error} the bucket holds a key the key rules refuse, other than a folder's marker, a key ending in `/`
+   * @throws {Error} the bucket holds a key the key rules refuse, other than a folder's marker, a zero-byte object whose key ends in `/`
    */
   async list(options: ListOptions): Promise<ListPage> {
     const limit = checkListOptions(options);
@@ -555,11 +555,12 @@ export class S3Store implements ObjectStore {
     if (!response.ok) throw failure(await refusalOf(response));
 
     const listing = readListing(await response.text());
-    // A folder made in a bucket's console is an empty object whose key ends in `/`, the folder's own marker; no key of the store ends that way, so a listing leaves every such object out.
+    // A folder made in a bucket's console is an empty object whose key ends in `/`, the folder's own marker; no key of the store ends that way, so a listing leaves every such empty object out.
+    // One with bytes in it is no marker: it goes to the key rules like any key, which refuse it, so the listing throws rather than forget it.
     const objects = listing.entries.flatMap((entry) => {
       const raw = decodeListed(entry.key);
 
-      return raw.endsWith(FOLDER_END) ? [] : [{ key: listedKey(raw), size: entry.size, etag: unquoted(entry.etag) }];
+      return raw.endsWith(FOLDER_END) && entry.size === 0 ? [] : [{ key: listedKey(raw), size: entry.size, etag: unquoted(entry.etag) }];
     });
     const folders = listing.folders.map(decodeListed);
     if (listing.next === undefined) return { objects, folders, more: false };
