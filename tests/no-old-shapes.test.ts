@@ -1,12 +1,13 @@
 // Scope: this catches accidental handling of an old stored shape in a package's code outside its tests and outside any `migrations/` folder, and a retired name or a name of the upgrade checks written anywhere else; deliberate hiding is out of scope.
 // An import of a `migrations/` folder is refused by the lint settings, which `bun run lint` applies to the tree; this file plants each such import. A path written as a template is refused as a template, and its fix is the text the import rule reads.
 // A retired word inside the specifier of an import of a package is spared: the string the lexer reads as the specifier of an import or a re-export, static or dynamic, on whatever line, whose text starts with neither `.` nor `/`.
-// A module's path at npm is no shape of this repository, where `./legacy-settings` is exactly one, and so is `@poplin/core/src/legacy-settings`: a workspace import, `poplin` or `@poplin/...`, is spared nothing.
+// A module's path at npm is no shape of this repository, where `./legacy-settings` is exactly one, and so are `@poplin/core/src/legacy-settings` and `@/lib/legacy-settings`:
+// a workspace import, `poplin` or `@poplin/...`, or one under an alias a tsconfig's `paths` maps to files of the repository, is spared nothing.
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempDisposableSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 import { parse } from "es-module-lexer/js";
 
@@ -43,6 +44,15 @@ const STAMP_BRANCHES: readonly RegExp[] = [
 
 /** A specifier of a package at npm: one that starts with neither `.` nor `/`, and names no package of this workspace, `poplin` or `@poplin/...`, whose path is a path of this repository. */
 const PACKAGE_SPECIFIER = /^(?!poplin(?:\/|$)|@poplin\/)[^./]/;
+
+/** A tsconfig of the repository, whose `paths` may map an alias to files of its own. */
+const TSCONFIG = new Bun.Glob("**/tsconfig*.json");
+
+/** The tsconfig a planted tree gives the demo package. */
+const DEMO_TSCONFIG = "packages/demo/tsconfig.json";
+
+/** The finding a planted import's retired word is named with. */
+const NAMED = "retired-shape word: packages/demo/src/sites/planted.ts:2";
 
 /** A source file the lexer reads as it is; one with JSX is not, since the lexer cannot tell its text from its code, so no import of it is spared. */
 const LEXED_FILE = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
@@ -114,6 +124,21 @@ const OLDER_ON_PURPOSE: readonly Purpose[] = [
   // The ceiling of the helpers' folder.
   { path: "tests/layout.test.ts", name: /migrations\/support/ },
 ];
+
+/** What a tsconfig may map: `paths` under `compilerOptions`, each key an alias pattern such as `@/*`, and the config it extends, a relative path or a package's. */
+interface TsConfig {
+  readonly extends?: string | readonly string[];
+  readonly compilerOptions?: { readonly paths?: Readonly<Record<string, unknown>> };
+}
+
+/** What a `paths` key matches: one specifier whole, or every specifier that starts and ends as the key does around its `*`. */
+type AliasMatch = { readonly exact: string } | { readonly prefix: string; readonly suffix: string };
+
+/** The aliases the tsconfig files of one folder map, which govern the files that folder is the nearest such folder of; none where they map no `paths`. */
+interface AliasFolder {
+  readonly under: string;
+  readonly matches: readonly AliasMatch[];
+}
 
 /** A place a name is rightly written: a file, whole or for the one name it may hold. */
 interface Purpose {
@@ -207,17 +232,86 @@ function specifiers(text: string): Specifier[] {
   return imports.flatMap((found) => (typeof found.specifier === "string" && !(found.type === "dynamic" && found.glob) ? [{ start: found.start, end: found.end, text: found.specifier }] : []));
 }
 
-/** The spans of a file a retired word is spared in: its import specifiers that name a package, judged by the text the lexer resolved, which a dynamic import's quotes and an escape in a static one do not reach. */
-function sparedSpans(text: string, path: string): Span[] {
+/** What one `paths` key matches, by its shape: a key without `*` matches a specifier whole; one with a `*` matches by what stands before and after it; a bare `*` names no alias, since it would spare nothing repository-wide. */
+function matchOf(key: string): AliasMatch | undefined {
+  const star = key.indexOf("*");
+  if (star === -1) return { exact: key };
+
+  if (key === "*") return undefined;
+
+  return { prefix: key.slice(0, star), suffix: key.slice(star + 1) };
+}
+
+/**
+ * The `paths` keys a tsconfig maps, as TypeScript resolves them: its own `paths` whole, else those of the last base it extends that maps any, each base a relative path followed as far as the repository's files go.
+ * A package's base is not read, a base already on the way is not read again, and `undefined` says the tsconfig maps none.
+ */
+function pathsOf(root: string, path: string, files: readonly string[], visited: ReadonlySet<string> = new Set()): readonly string[] | undefined {
+  const config = Bun.JSONC.parse(readFileSync(join(root, path), "utf8")) as TsConfig;
+  if (config.compilerOptions?.paths !== undefined) return Object.keys(config.compilerOptions.paths);
+
+  const bases = typeof config.extends === "string" ? [config.extends] : (config.extends ?? []);
+  const seen = new Set(visited).add(path);
+
+  for (const base of [...bases].reverse()) {
+    if (!base.startsWith(".")) continue;
+
+    const named = posix.join(posix.dirname(path), base.replaceAll("\\", "/"));
+    const found = [named, `${named}.json`].find((candidate) => files.includes(candidate) && !seen.has(candidate));
+    const keys = found === undefined ? undefined : pathsOf(root, found, files, seen);
+    if (keys !== undefined) return keys;
+  }
+
+  return undefined;
+}
+
+/** The import aliases the repository's tsconfig files map to files of their own, folder by folder: `@/` under the dashboard's. A specifier under one is a path of this repository, as a workspace import is. */
+function pathAliases(root: string): readonly AliasFolder[] {
+  const files = repositoryFiles(root);
+  const folders = new Map<string, AliasMatch[]>();
+
+  for (const path of files.filter((file) => TSCONFIG.match(file))) {
+    const matches = folders.get(posix.dirname(path)) ?? [];
+    folders.set(posix.dirname(path), matches);
+
+    for (const key of pathsOf(root, path, files) ?? []) {
+      const match = matchOf(key);
+      if (match !== undefined) matches.push(match);
+    }
+  }
+
+  return [...folders].map(([under, matches]) => ({ under, matches }));
+}
+
+/** Whether a specifier matches what a key names: the exact one whole, or one that starts and ends as the key does around its `*`. */
+function matches(specifier: string, match: AliasMatch): boolean {
+  if ("exact" in match) return specifier === match.exact;
+
+  return specifier.length >= match.prefix.length + match.suffix.length && specifier.startsWith(match.prefix) && specifier.endsWith(match.suffix);
+}
+
+/** Whether a specifier of the file at `path` is under an alias of the nearest tsconfig folder above it. An ancestor's aliases reach no file a nearer tsconfig governs, whether or not that one maps any. */
+function isAliased(specifier: string, path: string, folders: readonly AliasFolder[]): boolean {
+  const above = folders.filter(({ under }) => under === "." || path.startsWith(`${under}/`));
+  const nearest = above.reduce<AliasFolder | undefined>((deepest, folder) => (deepest !== undefined && deepest.under.length >= folder.under.length ? deepest : folder), undefined);
+
+  return nearest?.matches.some((match) => matches(specifier, match)) ?? false;
+}
+
+/**
+ * The spans of a file a retired word is spared in: its import specifiers that name a package, judged by the text the lexer resolved, which a dynamic import's quotes and an escape in a static one do not reach.
+ * A specifier under one of `aliases` names files of the repository, and is spared nothing.
+ */
+function sparedSpans(text: string, path: string, aliases: readonly AliasFolder[]): Span[] {
   if (!LEXED_FILE.test(path)) return [];
 
-  return specifiers(text).filter((found) => PACKAGE_SPECIFIER.test(found.text));
+  return specifiers(text).filter((found) => PACKAGE_SPECIFIER.test(found.text) && !isAliased(found.text, path, aliases));
 }
 
 /** Every place one rule's patterns match in a file, as `<rule>: <path>:<line>`, the line being where the match starts. A file is matched whole, so a statement broken over lines is seen. */
-function ruleFindings(text: string, path: string, rule: string, patterns: readonly RegExp[]): string[] {
+function ruleFindings(text: string, path: string, rule: string, patterns: readonly RegExp[], aliases: readonly AliasFolder[]): string[] {
   const found: string[] = [];
-  const spared = rule === "retired-shape word" ? sparedSpans(text, path) : [];
+  const spared = rule === "retired-shape word" ? sparedSpans(text, path, aliases) : [];
 
   for (const pattern of patterns) {
     for (const match of text.matchAll(new RegExp(pattern, `${pattern.flags}g`))) {
@@ -233,12 +327,13 @@ function ruleFindings(text: string, path: string, rule: string, patterns: readon
 /** Every place that breaks a rule, as `<rule>: <path>:<line>`. */
 function violations(root: string): string[] {
   const found = new Set<string>();
+  const aliases = pathAliases(root);
 
   for (const path of sourceFiles(root).filter((file) => !inMigrations(file))) {
     const text = readFileSync(join(root, path), "utf8");
 
     for (const [rule, patterns] of rulesFor(path)) {
-      for (const finding of ruleFindings(text, path, rule, patterns)) found.add(finding);
+      for (const finding of ruleFindings(text, path, rule, patterns, aliases)) found.add(finding);
     }
   }
 
@@ -246,6 +341,11 @@ function violations(root: string): string[] {
   const older = namesWritten(root, "older version", OLDER_VERSION_NAMES, OLDER_ON_PURPOSE);
 
   return [...found, ...retired, ...older].sort();
+}
+
+/** A tsconfig that maps the given `paths` entries, with a comment as one may carry. */
+function tsconfigOf(paths: string): string {
+  return `// The alias, with a comment as a tsconfig may carry.\n{ "compilerOptions": { "paths": { ${paths} } } }\n`;
 }
 
 describe("no old shapes outside migrations/", () => {
@@ -309,6 +409,52 @@ describe("no old shapes outside migrations/", () => {
     using tree = plantedRepository({ "packages/demo/src/sites/planted.ts": `// A planted file.\n${line}\n` });
 
     expect(violations(tree.path)).toEqual([`${rule}: packages/demo/src/sites/planted.ts:2`]);
+  });
+
+  // Drift: the dashboard's tsconfig maps `@/*` to its own files, so an import under it looks like a package's and is a path of this repository. The alias is read from the tree's tsconfig files, not named here:
+  // by the shape of its key (one specifier whole; what stands before and after a `*`; the bare `*` maps everything and so names no alias), by the nearest tsconfig above a file alone, and through `extends` as TypeScript resolves it.
+  test.each([
+    ["an import under a prefix alias", { [DEMO_TSCONFIG]: tsconfigOf('"@/*": ["./src/*"]') }, 'import { read } from "@/lib/legacy-settings";', [NAMED]],
+    ["an import of an alias that names one specifier whole", { [DEMO_TSCONFIG]: tsconfigOf('"legacy-settings": ["./src/settings.ts"]') }, 'import { read } from "legacy-settings";', [NAMED]],
+    ["an import that starts and ends as a key does around its star", { [DEMO_TSCONFIG]: tsconfigOf('"#src/*.js": ["./src/*.ts"]') }, 'import { read } from "#src/legacy.js";', [NAMED]],
+    ["an import that ends otherwise than the key does after its star", { [DEMO_TSCONFIG]: tsconfigOf('"#src/*.js": ["./src/*.ts"]') }, 'import { read } from "#src/legacy.ts";', []],
+    ["an import of a package under a tsconfig whose bare star key maps everything", { [DEMO_TSCONFIG]: tsconfigOf('"*": ["./src/*"]') }, 'import { md5 } from "@noble/hashes/legacy.js";', []],
+    ["an import under a prefix no tsconfig of the tree maps", {}, 'import { read } from "@/lib/legacy-settings";', []],
+    [
+      "an import under an alias the tsconfig takes from the base it extends",
+      { [DEMO_TSCONFIG]: '{ "extends": "../config/base.json" }\n', "packages/config/base.json": tsconfigOf('"#src/*": ["./src/*"]') },
+      'import { read } from "#src/legacy-settings";',
+      [NAMED],
+    ],
+    ["an import under an alias another package's tsconfig maps", { "packages/other/tsconfig.json": tsconfigOf('"@/*": ["./src/*"]') }, 'import { read } from "@/lib/legacy-settings";', []],
+    [
+      "an import under an ancestor's alias, in a folder whose own tsconfig maps paths of its own, which TypeScript resolves as a package's",
+      { [DEMO_TSCONFIG]: tsconfigOf('"@/*": ["./src/*"]'), "packages/demo/src/tsconfig.json": tsconfigOf('"#own/*": ["./*"]') },
+      'import { read } from "@/lib/legacy-settings";',
+      [],
+    ],
+    [
+      "an import under an alias the first of two bases maps and the second replaces, which TypeScript resolves as a package's",
+      { [DEMO_TSCONFIG]: '{ "extends": ["../config/first.json", "../config/second.json"] }\n', "packages/config/first.json": tsconfigOf('"@/*": ["./src/*"]'), "packages/config/second.json": tsconfigOf('"#src/*": ["./src/*"]') },
+      'import { read } from "@/lib/legacy-settings";',
+      [],
+    ],
+    [
+      "an import under an alias the second of two bases maps",
+      { [DEMO_TSCONFIG]: '{ "extends": ["../config/first.json", "../config/second.json"] }\n', "packages/config/first.json": tsconfigOf('"@/*": ["./src/*"]'), "packages/config/second.json": tsconfigOf('"#src/*": ["./src/*"]') },
+      'import { read } from "#src/legacy-settings";',
+      [NAMED],
+    ],
+    [
+      "an import that looks like a package's, under a tsconfig whose bases extend each other in a ring and map nothing",
+      { [DEMO_TSCONFIG]: '{ "extends": "../config/first.json" }\n', "packages/config/first.json": '{ "extends": "./second.json" }\n', "packages/config/second.json": '{ "extends": "./first.json" }\n' },
+      'import { read } from "@/lib/legacy-settings";',
+      [],
+    ],
+  ])("%s is read from the tsconfig files", (_, files, line, named) => {
+    using tree = plantedRepository({ ...files, "packages/demo/src/sites/planted.ts": `// A planted file.\n${line}\n` });
+
+    expect(violations(tree.path)).toEqual(named);
   });
 
   // Drift: a guard that reads one depth of `packages`, or the `src` folder alone, is blind in a provider's folder and in every script.
