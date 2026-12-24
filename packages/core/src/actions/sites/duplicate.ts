@@ -130,7 +130,7 @@ type StagedNow = Staged & { readonly fresh: boolean };
  * @param files - how many files the copy holds
  * @returns 112 up to a thousand files, 113 up to two thousand, and one fewer for every two thousand more: 109 for ten thousand
  */
-function copiesPerCall(files: number): number {
+export function copiesPerCall(files: number): number {
   const pages = Math.ceil(files / MAX_LIST_LIMIT) + SPARE_PAGES;
   const finishing = files > MAX_LIST_LIMIT ? 0 : pages;
 

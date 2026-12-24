@@ -9,7 +9,7 @@
 //   database size   the bytes this install's database holds    the bytes every database of the account holds
 //   errors, time    none                                       the day's failed requests, the ones a limit stopped, and the processing time of the slowest
 //   files, uploads  the files the sites hold                   every file the account's storage holds, and its uploads left unfinished
-//   jobs            none                                       the day's background jobs started, done, and failed, and the ones running now
+//   jobs            none                                       the day's rounds of background jobs started, done, and failed, and the ones running now
 //
 // The names, the numbers, and the addresses are the host's: this file names no host.
 
@@ -58,16 +58,16 @@ export interface HostFigures {
   /** The uploads to the account's storage that were begun and never finished, counted as the files are. */
   readonly unfinishedUploads?: number;
 
-  /** The background jobs of the account that started on the UTC day. */
+  /** The rounds of background jobs of the account that started on the UTC day, one Workflow instance each. */
   readonly jobsStarted?: number;
 
-  /** The background jobs of the account that ended well on the UTC day. */
+  /** The rounds of background jobs of the account that ended well on the UTC day. */
   readonly jobsDone?: number;
 
-  /** The background jobs of the account that failed on the UTC day. */
+  /** The rounds of background jobs of the account that failed on the UTC day. */
   readonly jobsFailed?: number;
 
-  /** The background jobs of this install that run at the moment the host was asked. */
+  /** About the number of rounds of background jobs of this install that run at the moment the host was asked: a job runs one at a time, and two only in the moment one starts the next. */
   readonly jobsRunning?: number;
 }
 
@@ -100,7 +100,7 @@ interface HostLimits {
   /** Milliseconds of processing a request may use. */
   readonly processingMs: number;
 
-  /** Background jobs that run at one time. */
+  /** Background job rounds that run at one time. */
   readonly jobsAtOnce: number;
 }
 

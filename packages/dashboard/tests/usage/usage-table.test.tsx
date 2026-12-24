@@ -212,12 +212,12 @@ describe("the table of the Usage screen", () => {
         ["Account errors today", "18", "No limit", "", ""],
         ["Requests stopped by a limit today", "0", "No limit", "", ""],
         ["Processing time, slowest 1 in 100, today", "2.7 ms", "10 ms", "", ""],
-        ["Background jobs started today", "6", "No limit", "", ""],
-        ["Background jobs done today", "5", "No limit", "", ""],
-        ["Background jobs failed today", "0", "No limit", "", ""],
-        ["Background jobs running now", "Not read", "100", "", ""],
+        ["Background job rounds started today", "6", "No limit", "", ""],
+        ["Background job rounds done today", "5", "No limit", "", ""],
+        ["Background job rounds failed today", "0", "No limit", "", ""],
+        ["Background job rounds running now", "Not read", "100", "", ""],
       ],
-      ["Uploads left unfinishedNot readNo limit", "Background jobs running nowNot readof 100"],
+      ["Uploads left unfinishedNot readNo limit", "Background job rounds running nowNot readof 100"],
       0,
     ]);
   });

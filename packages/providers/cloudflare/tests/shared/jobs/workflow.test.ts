@@ -1,48 +1,15 @@
-// The install's jobs on the simulated Workflow, driven as Cloudflare drives them: an instance a copy, a step a round, with no request sent while it runs.
+// The install's jobs on the simulated Workflow, driven as Cloudflare drives them: a copy is a chain of instances, one a round, with no request sent while it runs.
 // Without these the job's class, its binding, and the copy's rounds could each pass their own tests and a large copy still never become a site.
 
-import { introspectWorkflow, reset } from "cloudflare:test";
+import { introspectWorkflow, introspectWorkflowInstance, reset } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { publishSite } from "@poplin/core/src/actions/publish/publish";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { ADMIN, type ApiCalls, api, ask, BINDINGS, done, installOf, instance, OWNER, problemsOf, tokenOf, type World, world } from "../worker/support/install";
-
-/** The files of the source: more than the first request copies, so its copy takes two steps of a job more. */
-const FILES = 300;
-
-/** How long a test waits for a job to end, in milliseconds. */
-const JOB_MS = 20_000;
-
-/** The bindings of an install whose Worker is bound to its Workflow. */
-const BOUND = { ...BINDINGS, JOBS: env.JOBS };
+import { startRound } from "../../../src/shared/jobs/workflow-jobs";
+import { instanceIdOf } from "../../../src/shared/jobs/workflow-rounds";
+import { done, problemsOf, type World, world } from "../worker/support/install";
+import { A_ROUND, arranged, asked, begin, endedChain, FILES, heldBack, JOB_MS, ranByHand, type Round, stored } from "./support/chain";
 
 let w: World;
-
-/** A source of `FILES` files, and the API of an install bound to the Workflow. The clock is the runtime's own, as the steps of a job read no test's clock. */
-async function arranged(): Promise<{ readonly calls: ApiCalls; readonly site: { readonly site: string } }> {
-  w.clock.now = Date.now();
-  const worker = instance(w);
-  await ask(worker, `${ADMIN}/api/whoami`, {}, BOUND);
-  const pages = Array.from({ length: FILES }, (_page, at) => ({ path: at === 0 ? "index.html" : `pages/${at}.html`, size: 1, contentType: "text/html", open: () => new Blob(["x"]).stream() }));
-  const source = await publishSite(await installOf(w), { scope: "admin", holder: OWNER }, { name: "large", files: pages });
-  if (!source.ok) throw new Error(`the source was refused: ${source.code}`);
-
-  return { calls: api(worker, await tokenOf(w, "admin"), (input, init) => ask(worker, input, init, BOUND)), site: { site: source.site.id } };
-}
-
-/** What a request of a copy answers, as far as these tests read it. */
-interface Round {
-  readonly site: { readonly files: number; readonly access: string } | null;
-  readonly copy: { readonly upload: string; readonly copied: number | null };
-}
-
-async function begin(calls: ApiCalls, site: { readonly site: string }): Promise<Round> {
-  return done<Round>(await calls.sites[":site"].duplicate.$post({ param: site, query: {}, json: { name: "large-copy" } }));
-}
-
-async function stored(): Promise<number> {
-  return (await BINDINGS.SITES.list()).objects.length;
-}
 
 beforeEach(async () => {
   await reset();
@@ -50,57 +17,82 @@ beforeEach(async () => {
 });
 
 describe("a copy as a job", () => {
-  // Drift: the page no longer copies; a job that was never created, a class the binding does not find, or a step that could not start the install would leave every large copy an upload that runs out.
-  test("a copy of 300 files is started as one instance named by its upload, and is a private site with every file once the instance ends, with no request sent meanwhile", async () => {
-    const { calls, site } = await arranged();
+  // Drift: Cloudflare counts an instance's calls to its services per invocation and promises a step no count of its own, so rounds as steps of one instance may share one budget.
+  // A chain that broke after its first link, or a round run in the instance before it, would leave every large copy an upload that runs out.
+  test("a copy of 400 files is a chain of three instances, named by its upload and then by its rounds, and is a private site with every file once the last ends, with no request sent meanwhile", async () => {
+    const { calls, site } = await arranged(w);
     await using jobs = await introspectWorkflow(env.JOBS);
 
-    const first = await begin(calls, site);
-    const instances = await jobs.get();
-    await instances[0]?.waitForStatus("complete");
-    const after = await done<Round>(await calls.sites[":site"].duplicate.$post({ param: site, query: {}, json: { upload: first.copy.upload } }));
+    const { first, job } = await begin(calls, site);
+    const chain = await endedChain(jobs, job, 3);
+    const after = await done<Round>(await asked(calls, site, job));
 
-    expect([first.site, first.copy.copied, instances.length, (await (await env.JOBS.get(first.copy.upload)).status()).status]).toEqual([null, 112, 1, "complete"]);
+    expect([first.site, first.copy.copied, chain]).toEqual([null, A_ROUND, ["complete", "complete", "complete"]]);
     expect([after.site, after.copy.copied, await stored(), await problemsOf(w)]).toEqual([{ ...after.site, files: FILES, access: "private" }, FILES, 2 * FILES, []]);
   }, JOB_MS);
 
-  // Drift: Cancel must be true whoever runs the copy; an instance left running after it would go on copying files nobody wants, a step at a time.
-  test("a cancelled copy's instance ends, terminated or done, and the copy never becomes a site", async () => {
-    const { calls, site } = await arranged();
-    await using _jobs = await introspectWorkflow(env.JOBS);
+  // Drift: an instance that did a round more than its own would take two rounds' calls in one invocation; a start step that threw on the id it had taken already would, replayed, give up a copy that was running.
+  test("each instance copies one round's files, and a start step run twice, or after its instance ended, starts no second instance", async () => {
+    const { calls, site } = await arranged(w);
+    await using jobs = await introspectWorkflow(env.JOBS);
+    await heldBack(jobs, [2, 3]);
 
-    const first = await begin(calls, site);
-    await done(await calls.uploads[":upload"].$delete({ param: { upload: first.copy.upload }, query: {} }));
-    const ended = await vi.waitFor(
-      async () => {
-        const { status } = await (await env.JOBS.get(first.copy.upload)).status();
-        expect(["terminated", "complete"]).toContain(status);
+    const { job } = await begin(calls, site);
+    const [one, oneStored] = [await endedChain(jobs, job, 1), await stored()];
+    // Round 2 is started three times: here, again at once by `ranByHand` while its instance runs, and once more below after it ended.
+    await startRound(env.JOBS, job, 2);
+    const [two, twoStored] = [await ranByHand(jobs, job, 2), await stored()];
+    await startRound(env.JOBS, job, 2);
+    const [three, threeStored] = [await ranByHand(jobs, job, 3), await stored()];
+    const after = await done<Round>(await asked(calls, site, job));
 
-        return status;
-      },
-      { timeout: JOB_MS, interval: 100 },
-    );
-    const asked = await calls.sites[":site"].duplicate.$post({ param: site, query: {}, json: { upload: first.copy.upload } });
-    const listed = await done<{ sites: unknown[] }>(await calls.sites.$get({ query: {} }));
-
-    expect([typeof ended, asked.status, listed.sites.length, await problemsOf(w)]).toEqual(["string", 404, 1, []]);
+    expect([one, oneStored, two, twoStored]).toEqual([["complete"], FILES + 2 * A_ROUND, ["complete", "complete"], FILES + 3 * A_ROUND]);
+    expect([three, threeStored, after.site?.files, await problemsOf(w)]).toEqual([["complete", "complete", "complete"], 2 * FILES, FILES, []]);
   }, JOB_MS);
 
-  // Drift: nobody watches a job; a round that fails for good and is not given up leaves the copy's files in the bucket and an upload "copying" for a day, with nothing in Problems.
-  test("a round that fails at every try is given up after the last: the instance ends in error, the copy's files are removed, and the problem `copy_failed` is noted once", async () => {
-    using _logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { calls, site } = await arranged();
+  // Drift: Cancel must be true whoever runs the copy. During a handoff two instances may run, the one starting the next and the next itself; a stop that ended the first running instance alone
+  // would leave the next copying files nobody wants, and a round that read no record first would copy a cancelled copy's files back after Cancel removed them.
+  test("a cancel while two instances run past a completed one ends both, the copy never becomes a site, and the next round's instance started after the cancel copies nothing", async () => {
+    const { calls, site } = await arranged(w);
     await using jobs = await introspectWorkflow(env.JOBS);
-    await jobs.modifyAll(async (job) => {
-      await job.disableRetryDelays();
-      await job.mockStepError({ name: "round 1" }, new Error("the bucket is away"));
+    // The second instance's start step and the third's round fail at every try and wait ten seconds between two, so both are still running, past the completed first, when the cancel reaches them.
+    await jobs.modifyAll(async (link) => {
+      await link.mockStepError({ name: "start round 3" }, new Error("the Workflow is slow"));
+      await link.mockStepError({ name: "round 3" }, new Error("the bucket is slow"));
     });
 
-    const first = await begin(calls, site);
-    const [failed] = await jobs.get();
-    await failed?.waitForStatus("errored");
-    const asked = await calls.sites[":site"].duplicate.$post({ param: site, query: {}, json: { upload: first.copy.upload } });
+    const { job } = await begin(calls, site);
+    // The second round's files are stored once the second instance exists and has run its round; an instance is looked at only once it exists, as the simulation logs a look at one that does not.
+    await vi.waitFor(async () => expect(await stored()).toBe(FILES + 3 * A_ROUND), { timeout: JOB_MS, interval: 100 });
+    await using one = await introspectWorkflowInstance(env.JOBS, instanceIdOf(job, 1));
+    await one.waitForStatus("complete");
+    await using two = await introspectWorkflowInstance(env.JOBS, instanceIdOf(job, 2));
+    await two.waitForStatus("running");
+    await startRound(env.JOBS, job, 3);
+    await using three = await introspectWorkflowInstance(env.JOBS, instanceIdOf(job, 3));
+    await three.waitForStatus("running");
+    await done(await calls.uploads[":upload"].$delete({ param: { upload: job.upload }, query: {} }));
+    const [cancelled, cancelledStored] = [await endedChain(jobs, job, 3), await stored()];
+    const [four, fourStored] = [await ranByHand(jobs, job, 4), await stored()];
+    const listed = await done<{ sites: unknown[] }>(await calls.sites.$get({ query: {} }));
 
-    expect([asked.status, await stored(), (await problemsOf(w)).map((problem) => (problem as unknown[]).slice(0, 2))]).toEqual([404, FILES, [["copy_failed", 1]]]);
+    expect([cancelled, cancelledStored, four, fourStored]).toEqual([["complete", "terminated", "terminated"], FILES, ["complete", "terminated", "terminated", "complete"], FILES]);
+    expect([(await asked(calls, site, job)).status, listed.sites.length, await problemsOf(w)]).toEqual([404, 1, []]);
+  }, JOB_MS);
+
+  // Drift: nobody watches a job; a round that fails for good and is not given up leaves the copy's files in the bucket and an upload "copying" for a day, with nothing in Problems, and a chain that went on past it would copy for a copy that was given up.
+  test("a round that fails at every try is given up after the last: its instance ends in error, no next instance is started, the copy's files are removed, and the problem `copy_failed` is noted once", async () => {
+    using _logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { calls, site } = await arranged(w);
+    await using jobs = await introspectWorkflow(env.JOBS);
+    await jobs.modifyAll(async (link) => {
+      await link.disableRetryDelays();
+      await link.mockStepError({ name: "round 2" }, new Error("the bucket is away"));
+    });
+
+    const { job } = await begin(calls, site);
+    const chain = await endedChain(jobs, job, 2);
+
+    expect([chain, (await asked(calls, site, job)).status, await stored(), (await problemsOf(w)).map((problem) => (problem as unknown[]).slice(0, 2))]).toEqual([["complete", "errored"], 404, FILES, [["copy_failed", 1]]]);
   }, JOB_MS);
 });

@@ -33,10 +33,10 @@ Database rows read today                   13,902            5,000,000    0%
 Database rows written today                342               100,000      0%
 Storage writes since 01 Nov UTC            41,200            1,000,000    4%
 Storage reads since 01 Nov UTC             310,000           10,000,000   3%
-Background jobs started today              6                 No limit
-Background jobs done today                 5                 No limit
-Background jobs failed today               0                 No limit
-Background jobs running now                1                 100          1%
+Background job rounds started today        6                 No limit
+Background job rounds done today           5                 No limit
+Background job rounds failed today         0                 No limit
+Background job rounds running now          1                 100          1%
 
 without a key                              no line over the table
 
@@ -66,12 +66,12 @@ Both kinds of install, with a domain and without one, show the same lines.
 | Account files stored, Uploads left unfinished | after `at most`: each R2 bucket's most files, and most uploads begun and not finished, of the last 24 hours, added up | no line |
 | Account database size | after `at most`: each D1 database's largest reading since the UTC day before, added up | no line |
 | Storage writes since 01 Nov UTC, Storage reads since 01 Nov UTC | the account's R2 writes and listings, and its reads, from the first day of the UTC month. Past the free amount Cloudflare bills | no line |
-| Background jobs started today, done today, failed today | the starts, good ends, and failures of every Workflow of the account on the UTC day. A job poplin stopped is in none of the last two | no line |
-| Background jobs running now | the jobs of this install's own Workflow that run at this moment, up to 100 | no line |
+| Background job rounds started today, done today, failed today | the starts, good ends, and failures of every Workflow instance of the account on the UTC day. A job of poplin's is one instance a round, and each round counts by its own outcome, whatever became of the job: a stopped round is in neither of the last two, the rounds before it in `done` | no line |
+| Background job rounds running now | about the number of instances of this install's own Workflow that run at this moment, up to 100: a job runs one round at a time, and two only in the moment one starts the next | no line |
 
 Cloudflare's figures count the whole account: every Worker, database, bucket, and Workflow in it, poplin's or not. The free plan's limits are the account's too, so those lines stand against the limit that counts.
 
-Background jobs running now is the one exception: it counts this install's jobs alone. `at most` says the account held that much or less: two parts of it need not be at their largest at one time.
+Background job rounds running now is the one exception: it counts this install's running rounds alone. `at most` says the account held that much or less: two parts of it need not be at their largest at one time.
 
 Cloudflare counts a month of storage writes and reads by the account's own billing period, which the kept key cannot read. The two lines count from the first day of the UTC month and name that day, so on an account whose period starts on another day they read high or low against the free amount.
 
@@ -81,7 +81,7 @@ The processing time stands beside 10 ms, yet a request is not stopped the moment
 | --- | --- |
 | Cloudflare's figures | asked for when the Usage screen opens or reads again, never for a visitor. An instance of the Worker keeps them 5 minutes, a reading that failed 1 minute, and asks again on a new UTC day |
 | `as of` | when poplin asked Cloudflare |
-| `They run about 10 minutes behind.` | what Cloudflare counts reaches its figures about 10 minutes later. Background jobs running now is read live |
+| `They run about 10 minutes behind.` | what Cloudflare counts reaches its figures about 10 minutes later. Background job rounds running now is read live |
 | `Not read` | Cloudflare gave no figure for that line. The other lines stand, and a line of database rows shows poplin's own count after `about` |
 | poplin's own count, and Database size | read from the database each time the screen opens, and every 5 minutes while it stays open in a tab that is in view |
 
@@ -104,7 +104,7 @@ When the key gave no figure at all, the line over the table says why and ends in
 
 poplin's own count adds no row: it rides in the write that counts the day's requests, so no request reads or writes a row for it.
 
-Cloudflare's figures are 7 questions to Cloudflare, each alone so that one that fails leaves the others standing: 6 to its analytics and 1 to the list of running jobs. They are asked when the screen opens and an instance holds no answer still kept.
+Cloudflare's figures are 7 questions to Cloudflare, each alone so that one that fails leaves the others standing: 6 to its analytics and 1 to the list of running rounds of jobs. They are asked when the screen opens and an instance holds no answer still kept.
 
 From 80% of a limit on, the screen says Near the limit; the processing time alone says nothing until it is above its 10 ms. Only the database pauses an install. Once a daily limit of database rows is reached, D1 refuses until 00:00 UTC: a site shows a paused page, and the API answers `allowance_spent`.
 
