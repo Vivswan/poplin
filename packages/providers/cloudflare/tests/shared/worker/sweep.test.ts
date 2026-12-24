@@ -79,6 +79,52 @@ function keylessRunning(login: boolean): Parameters<typeof runSweep>[2] {
   return { version: "0.1.0", updatedAt: undefined, updating, login: { holdsKey: () => login, repair }, keepAlerts, follow: { where: "Cloudflare", ...keyless }, rules: keyless, dailyLogs: keyless };
 }
 
+/** Five sites of three files each, published and put in the trash, and the clock eight days on, so every one has sat its time out. */
+async function fiveSatOut(install: Install, w: World): Promise<void> {
+  const files = Array.from({ length: 3 }, (_, at) => ({ path: at === 0 ? "index.html" : `page-${at}.html`, size: HTML.byteLength, contentType: "text/html", open: () => new Blob([HTML]).stream() }));
+
+  for (let made = 0; made < 5; made += 1) {
+    const site = await publishSite(install, { scope: "admin", holder: OWNER }, { name: `outside-${made}`, files });
+    if (!site.ok) throw new Error(`the test's site was refused: ${site.code}`);
+
+    await install.database.trashSite(site.site.id, { as: "person", by: OWNER, at: w.clock.now });
+  }
+
+  wait(w, 8 * 24);
+}
+
+/**
+ * A store in hand seen as a bucket behind `fetch`: it declares the budget the S3 store declares, every call to it is counted under `bucket` and the website's under `web`,
+ * and it lists pages of one object, so each removal walks the three pages its budget allows and five removals cost thirty calls. The declaring store is made for its budget alone: nothing is sent to it, so it needs no transport.
+ */
+function behindFetch(store: Install["store"]): { readonly outside: Install["store"]; readonly asking: Parameters<typeof runSweep>[1]; readonly calls: { bucket: number; web: number }; readonly run: number } {
+  const declared = new S3Store({ endpoint: "http://127.0.0.1:9000", bucket: "example-sites", region: "us-east-1", addressing: "path" }, { id: "AKIAEXAMPLEEXAMPLE01", secret: "7".repeat(40) });
+  const calls = { bucket: 0, web: 0 };
+  const counted = <Answer>(answer: () => Promise<Answer>): Promise<Answer> => {
+    calls.bucket += 1;
+
+    return answer();
+  };
+  const asking = {
+    fetch: async (): Promise<Response> => {
+      calls.web += 1;
+
+      return Response.json({});
+    },
+  };
+  const outside: Install["store"] = {
+    budget: declared.budget,
+    head: (key) => counted(() => store.head(key)),
+    read: (key, options) => counted(() => store.read(key, options)),
+    write: (key, body, options) => counted(() => store.write(key, body, options)),
+    delete: (key) => counted(() => store.delete(key)),
+    deleteMany: (keys) => counted(() => store.deleteMany(keys)),
+    list: (options) => counted(() => store.list({ ...options, limit: 1 })),
+  };
+
+  return { outside, asking, calls, run: declared.budget.run };
+}
+
 async function keysUnder(prefix: string): Promise<string[]> {
   return (await BINDINGS.SITES.list({ prefix })).objects.map((object) => object.key);
 }
@@ -850,47 +896,28 @@ describe("the scheduled run", () => {
   test("a run over a store that declares the budget of a bucket behind fetch, as the S3 store declares it, still takes a step and empties five sat-out sites, its bucket calls and the website's together inside that budget", async () => {
     await ask(instance(w), `${ADMIN}/api/whoami`);
     const install = await installOf(w);
-    const files = Array.from({ length: 3 }, (_, at) => ({ path: at === 0 ? "index.html" : `page-${at}.html`, size: HTML.byteLength, contentType: "text/html", open: () => new Blob([HTML]).stream() }));
+    await fiveSatOut(install, w);
+    const { outside, asking, calls, run } = behindFetch(install.store);
 
-    for (let made = 0; made < 5; made += 1) {
-      const site = await publishSite(install, { scope: "admin", holder: OWNER }, { name: `outside-${made}`, files });
-      if (!site.ok) throw new Error(`the test's site was refused: ${site.code}`);
+    await runSweep({ ...install, store: outside }, asking, keylessRunning(false));
 
-      await install.database.trashSite(site.site.id, { as: "person", by: OWNER, at: w.clock.now });
-    }
+    expect([await states(), (await keysUnder("")).length, calls, calls.bucket + calls.web <= run]).toEqual([{ live: 0, trash: 0 }, 0, { bucket: 30, web: 1 }, true]);
+  });
 
-    wait(w, 8 * 24);
-    const { store } = install;
-    // The store is made for its budget alone: nothing is sent to it, so it needs no transport.
-    const declared = new S3Store({ endpoint: "http://127.0.0.1:9000", bucket: "example-sites", region: "us-east-1", addressing: "path" }, { id: "AKIAEXAMPLEEXAMPLE01", secret: "7".repeat(40) });
-    const calls = { bucket: 0, web: 0 };
-    const counted = <Answer>(answer: () => Promise<Answer>): Promise<Answer> => {
-      calls.bucket += 1;
-
-      return answer();
-    };
-    const asking = {
-      fetch: async (): Promise<Response> => {
-        calls.web += 1;
-
-        return Response.json({});
-      },
-    };
-    const outside: Install["store"] = {
-      budget: declared.budget,
-      head: (key) => counted(() => store.head(key)),
-      read: (key, options) => counted(() => store.read(key, options)),
-      write: (key, body, options) => counted(() => store.write(key, body, options)),
-      delete: (key) => counted(() => store.delete(key)),
-      deleteMany: (keys) => counted(() => store.deleteMany(keys)),
-      // Pages of one object, so each removal walks the three pages its budget allows: five removals cost thirty calls.
-      list: (options) => counted(() => store.list({ ...options, limit: 1 })),
-    };
-    const running = keylessRunning(false);
+  // Drift: the users' carry after the login's repair reserves 12 calls, and a whole step of five removals never fitted the 40 beside them, so the trash was never emptied while a repair was pending.
+  // The fixture isolates that reservation; a keyed run reserves more and gets a smaller step by the same rule.
+  test("a run under the outside pool, a bucket behind fetch as the S3 store declares it, with the users' carry reserved against it after the login's repair, takes a step sized to what the 40 have left: four of five sat-out sites", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    await fiveSatOut(install, w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const { outside, asking, calls, run } = behindFetch(install.store);
+    const repair = async (): Promise<{ wrote: never[]; users: true; calls: 0; refusal: undefined }> => ({ wrote: [], users: true, calls: 0, refusal: undefined });
+    const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair } };
 
     await runSweep({ ...install, store: outside }, asking, running);
 
-    expect([await states(), (await keysUnder("")).length, calls, calls.bucket + calls.web <= declared.budget.run]).toEqual([{ live: 0, trash: 0 }, 0, { bucket: 30, web: 1 }, true]);
+    expect([await states(), (await keysUnder("")).length, calls, calls.bucket + calls.web <= run]).toEqual([{ live: 0, trash: 1 }, 3, { bucket: 24, web: 1 }, true]);
   });
 
   // Drift: a binding's calls and the database's draw on one pool of an invocation. A run that bounded the bucket's calls apart from the database's admitted a third step at 290 bucket calls and made 302 in all, past the 300 one invocation has.

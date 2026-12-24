@@ -85,9 +85,11 @@ describe("readListing", () => {
     });
   });
 
-  // Drift: a page that says it is truncated and names no token, or a document cut short, would end a removal with files left, silently; an object with no size would count as none.
+  // Drift: a page that says it is truncated and names no token, one whose truncation is left unclosed or unsaid, or a document cut short, would end a removal with files left, silently; an object with no size would count as none.
   test.each([
     ["a truncated page with no token", AWS_PAGE.replace(/<NextContinuationToken>.*<\/NextContinuationToken>/, "")],
+    ["a truncation left unclosed", AWS_PAGE.replace("</IsTruncated>", "")],
+    ["no word on truncation", AWS_PAGE.replace("<IsTruncated>true</IsTruncated>", "")],
     ["a document cut short", MINIO_LAST_PAGE.slice(0, MINIO_LAST_PAGE.indexOf("<Size>"))],
     [
       "a document cut inside an entry and closed after, its count left out",

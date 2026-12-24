@@ -109,7 +109,8 @@ function requireWhole(xml: string, kind: keyof typeof DOCUMENT_ROOTS): void {
  * Read one page of a listing: `ListObjectsV2`.
  *
  * @returns each `Contents` as an entry, each `CommonPrefixes` as a folder, and `NextContinuationToken` as `next` where `IsTruncated` is true
- * @throws {Error} the document is not whole, an entry is not whole, an object lacks its key, its size, or its etag, a folder lacks its prefix, `KeyCount` is written empty or disagrees with the entries, or the page is truncated and names no token
+ * @throws {Error} the document is not whole, an entry is not whole, an object lacks its key, its size, or its etag, a folder lacks its prefix, `KeyCount` is written empty or disagrees with the entries,
+ *   `IsTruncated` reads neither `true` nor `false`, or the page is truncated and names no token
  */
 export function readListing(xml: string): Listing {
   requireWhole(xml, "listing");
@@ -140,8 +141,12 @@ export function readListing(xml: string): Listing {
   const counted = count === undefined ? openingsOf(xml, "KeyCount") === 0 : DIGITS.test(count) && Number(count) === entries.length + folders.length;
   if (!counted) throw new Error("the listing's count is not a number, or disagrees with its entries");
 
+  // A truncation left unclosed would read as none, and a removal would stop at that page with files left.
+  const truncated = textOf(xml, "IsTruncated");
+  if (truncated !== "true" && truncated !== "false") throw new Error("the listing does not say whether it is truncated");
+
   const next = textOf(xml, "NextContinuationToken");
-  if (textOf(xml, "IsTruncated") !== "true") return { entries, folders, next: undefined };
+  if (truncated === "false") return { entries, folders, next: undefined };
 
   if (next === undefined) throw new Error("the listing is truncated and names no continuation token");
 

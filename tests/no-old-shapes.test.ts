@@ -1,7 +1,7 @@
 // Scope: this catches accidental handling of an old stored shape in a package's code outside its tests and outside any `migrations/` folder, and a retired name or a name of the upgrade checks written anywhere else; deliberate hiding is out of scope.
 // An import of a `migrations/` folder is refused by the lint settings, which `bun run lint` applies to the tree; this file plants each such import. A path written as a template is refused as a template, and its fix is the text the import rule reads.
 // A retired word inside the specifier of an import of a package is spared: the string the lexer reads as the specifier of an import or a re-export, static or dynamic, on whatever line, whose text starts with neither `.` nor `/`.
-// A module's path at npm is no shape of this repository, where `./legacy-settings` is exactly one.
+// A module's path at npm is no shape of this repository, where `./legacy-settings` is exactly one, and so is `@poplin/core/src/legacy-settings`: a workspace import, `poplin` or `@poplin/...`, is spared nothing.
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempDisposableSync, readFileSync } from "node:fs";
@@ -41,8 +41,8 @@ const STAMP_BRANCHES: readonly RegExp[] = [
   /["'](?:shape)["']\s+in\b/,
 ];
 
-/** A specifier of a package at npm: one that starts with neither `.` nor `/`. */
-const PACKAGE_SPECIFIER = /^[^./]/;
+/** A specifier of a package at npm: one that starts with neither `.` nor `/`, and names no package of this workspace, `poplin` or `@poplin/...`, whose path is a path of this repository. */
+const PACKAGE_SPECIFIER = /^(?!poplin(?:\/|$)|@poplin\/)[^./]/;
 
 /** A source file the lexer reads as it is; one with JSX is not, since the lexer cannot tell its text from its code, so no import of it is spared. */
 const LEXED_FILE = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
@@ -304,6 +304,7 @@ describe("no old shapes outside migrations/", () => {
     ["the cache time of other files as a setting", 'const kept = settings.cache_files === "off";', "retired name"],
     ["a comparison broken over lines", "const title = record.shape\n  === 1 ? record.text : record.title;", "branches on a stamp"],
     ["a condition broken over lines", "if (\n  isOld(record.shape)\n) record = step(record);", "branches on a stamp"],
+    ["a retired word in the path of a workspace import, which looks like a package's", 'import { settings } from "@poplin/core/src/legacy-settings";', "retired-shape word"],
   ])("names %s", (_, line, rule) => {
     using tree = plantedRepository({ "packages/demo/src/sites/planted.ts": `// A planted file.\n${line}\n` });
 
