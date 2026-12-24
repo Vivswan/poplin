@@ -30,6 +30,11 @@ const KNOWN: readonly Known[] = [
 
   // A job whose round fails for good ends by throwing, so Cloudflare shows the instance as errored: once from the simulation's stand-in for the step, once from the job's own `run`, in the one test of tests/shared/jobs/workflow.test.ts that fails a round.
   { line: /^uncaught exception; source = Uncaught \(in promise\); stack = Error: the bucket is away\n/, most: 2 },
+
+  // A job at its last round that still has more to do ends by throwing a NonRetryableError, logged as the throw itself once, and as the engine aborting twice: the abort breaks the call the test holds open to wait for the instance's end.
+  // Both in the one test of tests/shared/jobs/workflow.test.ts that runs a job's last round.
+  { line: /^uncaught exception; exception = workerd\/api\/actor-state\.c\+\+:\d+: failed: broken\.outputGateBroken; jsg\.Error: Aborting engine: A step threw a NonRetryableError/, most: 2 },
+  { line: /^uncaught exception; source = Uncaught \(in promise\); stack = NonRetryableError: poplin: the job did not end in its rounds\n/, most: 1 },
 ];
 
 /** A line the runtime may print, whole or by how it begins where the rest names a place in the runtime, and the most times one run may print it. */
