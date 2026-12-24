@@ -29,7 +29,8 @@ export async function startRound(binding: Workflow<Job>, job: Job, round: number
 /**
  * Walk a job's chain from the first round to the id Cloudflare holds no instance under, and end every instance that has not ended.
  *
- * During a handoff two instances may run, the one starting the next and the next itself, so the walk ends at the chain's end and not at the first that runs. An instance that ends between the reading and the ending refuses `terminate`, and the walk goes on past it.
+ * During a handoff two instances may run, the one starting the next and the next itself, so the walk ends at the chain's end and not at the first that runs.
+ * An instance that ends between the reading and the ending refuses `terminate`, and the walk goes on past it.
  *
  * @throws {Error} Cloudflare refused a reading
  */
