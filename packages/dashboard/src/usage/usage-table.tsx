@@ -45,10 +45,10 @@ const NAMES: Readonly<Record<Line["what"], string>> = {
   rows_written: "Database rows written",
   storage_writes: "Storage writes",
   storage_reads: "Storage reads",
-  jobs_started: "Background jobs started",
-  jobs_done: "Background jobs done",
-  jobs_failed: "Background jobs failed",
-  jobs_running: "Background jobs running now",
+  jobs_started: "Background job rounds started",
+  jobs_done: "Background job rounds done",
+  jobs_failed: "Background job rounds failed",
+  jobs_running: "Background job rounds running now",
 };
 
 /** The lines counted over a UTC day, and those counted from the first day of a UTC month. */

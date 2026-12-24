@@ -9,8 +9,8 @@
 //   stored bytes              r2StorageAdaptiveGroups         max.payloadSize + max.metadataSize, bucket by bucket      the last 24 hours
 //   files, unfinished uploads r2StorageAdaptiveGroups         max.objectCount, max.uploadCount, bucket by bucket        the last 24 hours
 //   storage calls             r2OperationsAdaptiveGroups      sum.requests by actionType, as Class A or Class B         the UTC month
-//   jobs                      workflowsAdaptiveGroups         count by eventType: started, ended well, failed           the UTC day
-//   jobs running              GET .../workflows/{name}/instances?status=running, the install's own Workflow            now
+//   rounds of jobs            workflowsAdaptiveGroups         count by eventType: started, ended well, failed, an instance a round   the UTC day
+//   rounds of jobs running    GET .../workflows/{name}/instances?status=running, the install's own Workflow            now
 //
 // The free limits are the account's, so every figure but the last is of the whole account, whatever else runs in it.
 // Cloudflare answers nothing of a query when one dataset in it fails, so each dataset is asked for by itself: one that gives nothing leaves its figures out and the others stand.
@@ -52,7 +52,7 @@ const TENTH = { microseconds: 100, inMillisecond: 10 } as const;
 /** The status of a request Cloudflare ended because it used more than a request may. */
 const STOPPED_STATUS = "exceededResources";
 
-/** The events of a job that are counted: its start, its good end, and its failure. */
+/** The events of a round of a job that are counted: its start, its good end, and its failure. */
 const JOB_EVENTS = { started: "WORKFLOW_START", done: "WORKFLOW_SUCCESS", failed: "WORKFLOW_FAILURE" } as const;
 
 /** The R2 operations billed as Class A: the ones that write or list. https://developers.cloudflare.com/r2/pricing/ */
@@ -158,7 +158,7 @@ async function ask(asking: Asking, query: string, variables: Readonly<Record<str
   return read.success ? read.output.data.viewer.accounts[0] : withoutGroups(answer.value);
 }
 
-/** Count the jobs of the install's own Workflow that run now, with the kept key: one page of its list, which holds as many as an account may run. */
+/** Count the rounds of jobs of the install's own Workflow that run now, with the kept key: one page of its list, which holds as many as an account may run. */
 async function askRunning(asking: Asking): Promise<Asked<number>> {
   const listed = { account_id: asking.accountId, status: "running", per_page: MOST_RUNNING } as const;
   // Awaited, the list is its first page alone: no further page is asked for.
@@ -203,7 +203,7 @@ function billedAs(billed: ReadonlySet<string>): (group: Group) => number {
   return (group) => (billed.has(group.dimensions.actionType) ? group.sum.requests : 0);
 }
 
-/** A group's count where it is of one event of a job, and none where it is not. */
+/** A group's count where it is of one event of a round of a job, and none where it is not. */
 function eventsOf(event: string): (group: Group) => number {
   return (group) => (group.dimensions.eventType === event ? group.count : 0);
 }

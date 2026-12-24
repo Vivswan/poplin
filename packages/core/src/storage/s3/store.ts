@@ -17,7 +17,6 @@ import {
   type ByteRange,
   type ByteSpan,
   bufferBody,
-  type CallBudget,
   checkListOptions,
   checkWriteOptions,
   type Etag,
@@ -30,6 +29,7 @@ import {
   listedKey,
   type ObjectInfo,
   type ObjectKey,
+  OUTSIDE_STORE_BUDGET,
   type ObjectStore,
   type ReadOptions,
   type ReadResult,
@@ -38,9 +38,6 @@ import {
   type WriteOptions,
 } from "../storage";
 import { escapeXml, readError, readListing, readRemovalErrors } from "./xml";
-
-/** The budget of a bucket reached by `fetch`: 40 of the 50 calls to the outside the smallest plan of a host gives a request, and a run; a removal walks three pages, so a sweep step's five removals cost 30 and leave the run ten. */
-const OUTSIDE_STORE_BUDGET: CallBudget = { pool: "outside", request: 40, run: 40, removalPages: 3 };
 
 /** The service the bucket's API is signed as. */
 export const SERVICE = "s3";

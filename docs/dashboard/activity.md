@@ -94,6 +94,8 @@ On Cloudflare's Workers Paid plan, lines past the plan's own allowance are charg
 | `poplin: the sweep failed`                                            | a scheduled run met an error                                              | the error's kind, places in code   |
 | `poplin: a round of a job failed`                                     | a step of a background job met an error                                   | the error's kind, places in code   |
 | `poplin: a job that failed was not given up`                          | a failed background job could not be removed                              | the error's kind, places in code   |
+| `poplin: the next round of a job was not started`                     | a background job could not start the instance of its next round           | the error's kind and listed words; the places in code follow as the error |
+| `poplin: the Worker did not start for a step of a job`                | a step of a background job found the Worker not starting                  | the error's kind and listed words; the places in code follow as the error |
 
 - **An error the Worker caught is written by its kind, never by its message.** `RangeError`, then the places in the code it passed through; for a scheduled run that failed, Cloudflare names them by the source's file and line. a message could repeat a site's id or a file's path.
 - **poplin writes into no line** a token, a login's token, a login code, an email, a visitor's address, a site's id, or a value of a setting or a variable.

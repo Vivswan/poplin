@@ -128,7 +128,7 @@ type StagedNow = Staged & { readonly fresh: boolean };
  * @param budget - the store's budget: the calls one request may make, and the pages the cleanup of a failed copy walks, at two calls a page
  * @returns under a budget of 250 calls and ten pages: 112 up to a thousand files, 113 up to two thousand, and one fewer for every two thousand more, 109 for ten thousand; under 40 calls and three pages: 14, 15, and 11
  */
-function copiesPerCall(files: number, budget: CallBudget): number {
+export function copiesPerCall(files: number, budget: CallBudget): number {
   const pages = Math.ceil(files / MAX_LIST_LIMIT) + SPARE_PAGES;
   const finishing = files > MAX_LIST_LIMIT ? 0 : pages;
 
