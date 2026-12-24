@@ -82,7 +82,7 @@ const CEILINGS: readonly (readonly [folder: string, ceiling: number, holds: stri
   ["packages/providers/cloudflare/tests/shared/worker", 10, "the tests of src/shared/worker/, file for file"],
   ["packages/providers/cloudflare/tests/shared/worker/support", 16, "the helpers of the Worker's tests, the rows of the request budget among them"],
   ["tests", 9, "the guards of the tree, one file for each, and the suites no package owns"],
-  ["tests/fuzz", 20, "one file for each target"],
+  ["tests/fuzz", 21, "one file for each target"],
   ["tests/migrations/support", 9, "the helpers of the upgrade test"],
 ];
 
