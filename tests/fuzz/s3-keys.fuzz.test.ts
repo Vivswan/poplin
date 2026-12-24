@@ -91,6 +91,7 @@ interface Level {
   readonly folders: readonly string[];
 }
 
+/** Registers one property of this target under the fuzz budget. */
 const property = fuzzTarget(import.meta.file);
 
 /** A run of the characters a file name is usually made of. */
