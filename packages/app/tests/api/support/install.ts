@@ -120,7 +120,7 @@ function counted(store: MemoryStore, calls: { store: number }): ObjectStore {
     read: (key, options) => count().read(key, options),
     write: (key, body, options) => count().write(key, body, options),
     delete: (key) => count().delete(key),
-    deleteMany: (keys) => count().deleteMany(keys),
+    deleteMany: (keys, foreign) => count().deleteMany(keys, foreign),
     list: (options) => count().list(options),
   };
 }

@@ -135,11 +135,12 @@ describe("readRemovalErrors and readError", () => {
   });
 
   // Drift: a key with an entity's character goes into a removal's document; one escaped another way than the bucket reads would remove another key, or none.
-  test("escaping writes the five entities and nothing else, and reading them back gives the text", () => {
-    const text = `a&b<c>d"e'f/g h`;
+  // A parser folds a line end as written to a line feed, so a key's carriage return goes as a reference or the bucket removes another key.
+  test("escaping writes the five entities and a reference for each line end, and nothing else, and reading them back gives the text", () => {
+    const text = `a&b<c>d"e'f/g h\ri\nj\r\nk\tl`;
 
     expect([escapeXml(text), unescapeXml(escapeXml(text)), unescapeXml("&#65;&#x42;&unknown;&toString;")]).toEqual([
-      "a&amp;b&lt;c&gt;d&quot;e&apos;f/g h",
+      "a&amp;b&lt;c&gt;d&quot;e&apos;f/g h&#13;i&#10;j&#13;&#10;k\tl",
       text,
       "AB&unknown;&toString;",
     ]);

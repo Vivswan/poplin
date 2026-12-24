@@ -118,7 +118,7 @@ function behindFetch(store: Install["store"]): { readonly outside: Install["stor
     read: (key, options) => counted(() => store.read(key, options)),
     write: (key, body, options) => counted(() => store.write(key, body, options)),
     delete: (key) => counted(() => store.delete(key)),
-    deleteMany: (keys) => counted(() => store.deleteMany(keys)),
+    deleteMany: (keys, foreign) => counted(() => store.deleteMany(keys, foreign)),
     list: (options) => counted(() => store.list({ ...options, limit: 1 })),
   };
 
@@ -843,7 +843,8 @@ describe("the scheduled run", () => {
   });
 
   // Drift: a site's row can go while its files stay, when the removal is cut off; nothing but the scheduled run ever comes back for them, and it must do so inside its budget.
-  test("files a removed site left in the bucket are gone after the next scheduled runs, each inside its call budget, and the files of other sites stay", async () => {
+  // A person may also have written into the site's folder past the store, a console's folder marker or a badly joined path: the folder is the install's, so those go with it.
+  test("files a removed site left in the bucket, and the keys written into its folder past the store, are gone after the next scheduled runs, each inside its call budget, and the files of other sites stay", async () => {
     const tally = { calls: 0 };
     const token = await tokenOf(w, "publisher");
     await publish(instance(w), token, { name: "kept" }, [page("<p>kept</p>")]);
@@ -853,6 +854,8 @@ describe("the scheduled run", () => {
     if (row === undefined) throw new Error("the test's site is not there");
 
     await database.deleteSite(row.id, { as: "person", by: OWNER, at: w.clock.now });
+    await BINDINGS.SITES.put(`${row.folder}/v1/`, new Uint8Array(0));
+    await BINDINGS.SITES.put(`${row.folder}/v1//stray.txt`, "stray");
     const before = [(await keysUnder("")).length, (await database.listLeftovers({ limit: 10 })).folders.length];
     const runs: number[] = [];
 
@@ -863,7 +866,7 @@ describe("the scheduled run", () => {
       runs.push(tally.calls);
     }
 
-    expect(before).toEqual([2, 1]);
+    expect(before).toEqual([4, 1]);
     expect([(await keysUnder("")).length, await database.listLeftovers({ limit: 10 }), await states()]).toEqual([1, { folders: [] }, { live: 1, trash: 0 }]);
     expect([Math.min(...runs) > 0, Math.max(...runs) <= INVOCATION_CALLS]).toEqual([true, true]);
   });

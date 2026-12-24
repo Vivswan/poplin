@@ -80,10 +80,10 @@ describe("removeFiles", () => {
       return list({ ...options, limit: 1 });
     };
     const deleteMany = store.deleteMany.bind(store);
-    store.deleteMany = (keys) => {
+    store.deleteMany = (keys, foreign) => {
       calls.push("deleteMany");
 
-      return deleteMany(keys);
+      return deleteMany(keys, foreign);
     };
     for (const name of ["a", "b", "c", "d", "e"]) await store.write(`${FOLDER}/v1/${name}.html` as ObjectKey, new Uint8Array(1), { contentType: "text/html" });
     const budgeted = new Proxy(store, { get: (target, name) => (name === "budget" ? { pool: "outside", request: 40, run: 40, removalPages: 2 } : Reflect.get(target, name)) });
@@ -95,7 +95,7 @@ describe("removeFiles", () => {
 });
 
 describe("listFolder", () => {
-  /** A site whose first version holds folders in folders, and a file and a folder of one name; its second version, the live one, holds other files. Answers its id. */
+  /** A site whose first version holds folders in folders, and a file and a folder of one name, with a console's marker written into its `assets` folder past the store; its second version, the live one, holds other files. Answers its id. */
   async function nested(world: World): Promise<string> {
     const first = ["index.html", "about", "about/team.html", "assets/app.css", "assets/img/logo.svg", "assets/img/photo.jpg", "z.txt"];
     const published = await publishSite(world.install, OWNER, { name: "report", files: first.map((path) => file(path, path)) });
@@ -103,6 +103,8 @@ describe("listFolder", () => {
 
     const again = await publishSite(world.install, OWNER, { site: published.site.id, files: [file("index.html", "v2"), file("only-in-v2.txt", "x")] });
     if (!again.ok) throw new Error(`the fixture's second version was refused: ${again.code}`);
+
+    world.putRaw(`${await world.folderOf(published.site.id)}/v1/assets/`);
 
     return published.site.id;
   }
@@ -134,12 +136,13 @@ describe("listFolder", () => {
   });
 
   // Drift: a folder inside a folder would be listed from the version's top, or with paths counted from itself, so its files would link to nothing; or the tree of the live version would show the files of an older one.
+  // A key written into the folder past the store, which no publish writes, is counted and shown nowhere: shown, it would link to nothing too.
   test.each([
-    ["a folder of the first version", { version: 1, folder: "assets" }, { folders: ["assets/img"], files: [{ path: "assets/app.css", size: 14 }], total: 7 }],
-    ["a folder inside that folder", { version: 1, folder: "assets/img" }, { folders: [], files: [{ path: "assets/img/logo.svg", size: 19 }, { path: "assets/img/photo.jpg", size: 20 }], total: 7 }],
-    ["the folder that shares a file's name", { version: 1, folder: "about" }, { folders: [], files: [{ path: "about/team.html", size: 15 }], total: 7 }],
-    ["the top of the live version", { version: 2 }, { folders: [], files: [{ path: "index.html", size: 2 }, { path: "only-in-v2.txt", size: 1 }], total: 2 }],
-    ["a folder the version does not hold", { version: 2, folder: "assets" }, { folders: [], files: [], total: 2 }],
+    ["a folder of the first version, with a console's marker in it", { version: 1, folder: "assets" }, { folders: ["assets/img"], files: [{ path: "assets/app.css", size: 14 }], foreign: 1, total: 7 }],
+    ["a folder inside that folder", { version: 1, folder: "assets/img" }, { folders: [], files: [{ path: "assets/img/logo.svg", size: 19 }, { path: "assets/img/photo.jpg", size: 20 }], foreign: 0, total: 7 }],
+    ["the folder that shares a file's name", { version: 1, folder: "about" }, { folders: [], files: [{ path: "about/team.html", size: 15 }], foreign: 0, total: 7 }],
+    ["the top of the live version", { version: 2 }, { folders: [], files: [{ path: "index.html", size: 2 }, { path: "only-in-v2.txt", size: 1 }], foreign: 0, total: 2 }],
+    ["a folder the version does not hold", { version: 2, folder: "assets" }, { folders: [], files: [], foreign: 0, total: 2 }],
   ])("%s is listed by the paths its files have in the version, for an admin as for the owner", async (_what, asked, listed) => {
     const world = await makeWorld();
     const site = await nested(world);

@@ -61,7 +61,7 @@ describe("meterStore", () => {
     await meter.store.write(key, bytesOf("home"), TEXT);
     await meter.store.head(key);
     await meter.store.read(key);
-    await meter.store.deleteMany([key]);
+    await meter.store.deleteMany([key], []);
     await meter.store.delete(key);
     await meter.settle();
 

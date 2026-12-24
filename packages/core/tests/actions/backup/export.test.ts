@@ -67,13 +67,17 @@ describe("exportSites", () => {
 
 describe("exportFiles", () => {
   // Drift: a version can hold ten thousand files and one request lists a thousand; a cursor that skipped or repeated a file would write a backup that fails its own import.
-  test("the files of one kept version come a page at a time, each once, with the path it has in the version", async () => {
+  // A key written into the version past the store, which no path of a backup can name, is counted on its page and left out: a listing that threw on it would end every backup of the site.
+  test("the files of one kept version come a page at a time, each once, with the path it has in the version, and each page counts the keys written past the store it leaves out", async () => {
     const world = await makeWorld();
     const published = await publishSite(world.install, OWNER, { name: "report", files: [file("index.html", "<h1>report</h1>"), file("a/b.css", "b{}"), file("a/c.css", "c{}{}"), file("z.txt", "")] });
     if (!published.ok) throw new Error(`the fixture site was refused: ${published.code}`);
 
     const site = published.site.id;
+    const top = `${await world.folderOf(site)}/v1/`;
+    for (const key of [top, `${top}tab\t.txt`]) world.putRaw(key);
     const seen: unknown[] = [];
+    const foreign: number[] = [];
     let cursor: string | undefined;
     let calls = 0;
     do {
@@ -81,11 +85,12 @@ describe("exportFiles", () => {
       if (!page.ok) throw new Error(`the listing was refused: ${page.code}`);
 
       seen.push(...page.files);
+      foreign.push(page.foreign);
       cursor = page.next;
       calls += 1;
     } while (cursor !== undefined);
 
-    expect([calls, seen]).toEqual([2, [{ path: "a/b.css", size: 3 }, { path: "a/c.css", size: 5 }, { path: "index.html", size: 15 }, { path: "z.txt", size: 0 }]]);
+    expect([calls, seen, foreign]).toEqual([2, [{ path: "a/b.css", size: 3 }, { path: "a/c.css", size: 5 }, { path: "index.html", size: 15 }, { path: "z.txt", size: 0 }], [1, 1]]);
     expect([await exportFiles(world.install, ADMIN, { site, version: 2 }), await exportFiles(world.install, ADMIN, { site, version: 1, limit: 1001 })]).toEqual([
       { ok: false, code: "no_such_version" },
       { ok: false, code: "bad_argument", about: "limit" },

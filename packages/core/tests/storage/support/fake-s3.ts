@@ -13,7 +13,7 @@ import { md5 } from "@noble/hashes/legacy.js";
 import { hmac, sha256 } from "@noble/hashes/webcrypto.js";
 import { base64ToUint8Array, uint8ArrayToBase64, uint8ArrayToHex } from "uint8array-extras";
 
-import { type Etag, type ListCursor, listHeld, type ObjectKey } from "../../../src/storage/storage";
+import { type Etag, type ListCursor, pageHeld } from "../../../src/storage/storage";
 
 /** The algorithm every signature names. */
 const ALGORITHM = "AWS4-HMAC-SHA256";
@@ -321,7 +321,8 @@ function removeMany(objects: Map<string, Stored>, kept: ReadonlyMap<string, stri
 
   if (given !== uint8ArrayToBase64(md5(call.body))) return refused(400, "BadDigest");
 
-  const document = new TextDecoder().decode(call.body);
+  // An XML processor folds every line end to a line feed before it reads anything (www.w3.org/TR/xml/#sec-line-ends): a key's carriage return reaches the bucket only as a reference.
+  const document = new TextDecoder().decode(call.body).replace(/\r\n?/g, "\n");
   const keys = Array.from(document.matchAll(/<Key>([\s\S]*?)<\/Key>/g), (match) => unescaped(match[1] ?? ""));
   if (keys.length > MOST_KEYS) return refused(400, "MalformedXML");
 
@@ -338,12 +339,12 @@ function removeMany(objects: Map<string, Stored>, kept: ReadonlyMap<string, stri
   return xml(200, `<DeleteResult xmlns="${NAMESPACE}">${rows.join("")}</DeleteResult>`);
 }
 
-/** Answer one page of `ListObjectsV2`: the page `listHeld` gives over what the bucket holds, written as a bucket writes it, with the cursor carried as the token. The signing, the encoding, and the hashing stay the fake's own. */
+/** Answer one page of `ListObjectsV2`: the page `pageHeld` gives over what the bucket holds, every key as held, written as a bucket writes it, with the cursor carried as the token. The signing, the encoding, and the hashing stay the fake's own. */
 function list(bucket: string, objects: ReadonlyMap<string, Stored>, query: URLSearchParams): Response {
   const prefix = query.get("prefix") ?? "";
   const delimiter = query.get("delimiter") ?? "";
   const asked = Number(query.get("max-keys") ?? MOST_KEYS);
-  // The store contract's limits, which `listHeld` holds by throwing, are held at the door with a bucket's answer instead, so no exception escapes `fetch`:
+  // The store contract's limits, which `pageHeld` holds by throwing, are held at the door with a bucket's answer instead, so no exception escapes `fetch`:
   // a count under one, a prefix no key can start with. The fake folds on `/` alone, so another delimiter is refused the same way. A bucket's own door may be wider.
   if (!(Number.isInteger(asked) && asked >= 1) || (delimiter !== "" && delimiter !== "/") || !prefix.isWellFormed() || prefix.normalize("NFC") !== prefix) {
     return refused(400, "InvalidArgument");
@@ -352,22 +353,22 @@ function list(bucket: string, objects: ReadonlyMap<string, Stored>, query: URLSe
   const most = Math.min(asked, MOST_KEYS);
   const token = query.get("continuation-token");
   const encode = query.get("encoding-type") === "url" ? urlEncoded : (text: string): string => text;
-  const held = [...objects].map(([key, stored]) => ({ key: key as ObjectKey, size: stored.bytes.length, etag: stored.etag as Etag }));
+  const held = [...objects].map(([key, stored]) => ({ key, size: stored.bytes.length, etag: stored.etag as Etag }));
   const cursor = token === null ? undefined : (CURSOR_TEXT.decode(base64ToUint8Array(token)) as ListCursor);
-  const page = listHeld(held, { prefix, limit: most, shallow: delimiter !== "", cursor });
+  const page = pageHeld(held, { prefix, limit: most, shallow: delimiter !== "", cursor });
 
   const written = [
     `<ListBucketResult xmlns="${NAMESPACE}">`,
-    `<Name>${bucket}</Name><Prefix>${escaped(encode(prefix))}</Prefix><KeyCount>${page.objects.length + page.folders.length}</KeyCount><MaxKeys>${most}</MaxKeys>`,
+    `<Name>${bucket}</Name><Prefix>${escaped(encode(prefix))}</Prefix><KeyCount>${page.listed.length + page.folders.length}</KeyCount><MaxKeys>${most}</MaxKeys>`,
     delimiter === "" ? "" : `<Delimiter>${escaped(encode(delimiter))}</Delimiter>`,
     query.get("encoding-type") === "url" ? "<EncodingType>url</EncodingType>" : "",
-    `<IsTruncated>${page.more}</IsTruncated>`,
-    ...page.objects.map(
+    `<IsTruncated>${page.next !== undefined}</IsTruncated>`,
+    ...page.listed.map(
       (object) =>
         `<Contents><Key>${escaped(encode(object.key))}</Key><LastModified>2026-01-02T03:04:05.000Z</LastModified><ETag>${escaped(object.etag)}</ETag><Size>${object.size}</Size><StorageClass>STANDARD</StorageClass></Contents>`,
     ),
     ...page.folders.map((folder) => `<CommonPrefixes><Prefix>${escaped(encode(folder))}</Prefix></CommonPrefixes>`),
-    page.more ? `<NextContinuationToken>${uint8ArrayToBase64(new TextEncoder().encode(page.cursor))}</NextContinuationToken>` : "",
+    page.next === undefined ? "" : `<NextContinuationToken>${uint8ArrayToBase64(new TextEncoder().encode(page.next))}</NextContinuationToken>`,
     "</ListBucketResult>",
   ];
 

@@ -62,7 +62,7 @@ export function meterStore(inner: ObjectStore, parts: Parts): Metered {
     read: (key, options) => inner.read(key, options),
     write: (key, body, options) => inner.write(key, body, options),
     delete: (key) => inner.delete(key),
-    deleteMany: (keys) => inner.deleteMany(keys),
+    deleteMany: (keys, foreign) => inner.deleteMany(keys, foreign),
 
     async list(options: ListOptions): Promise<ListPage> {
       const counted = first !== undefined;

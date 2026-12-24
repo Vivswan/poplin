@@ -6,17 +6,17 @@ import {
   checkListOptions,
   checkWriteOptions,
   type Etag,
+  type ForeignKey,
   HashMismatch,
   type HeadResult,
   HOST_STORE_BUDGET,
   type ListCursor,
-  listedKey,
   type ListOptions,
   type ListPage,
   type ObjectInfo,
   type ObjectKey,
   type ObjectStore,
-  type ObjectSummary,
+  readListed,
   type ReadOptions,
   type ReadResult,
   resolveRange,
@@ -39,11 +39,6 @@ const BAD_DIGEST = /\(10037\)\s*$/;
 
 /** What ends a folder's prefix, and what R2 groups the keys of a shallow listing at. */
 const FOLDER_END = "/";
-
-// R2 normalises a key to NFC and stores a lone surrogate as U+FFFD: core refuses both, so a key is listed as it was written.
-function summaryOf(object: R2Object): ObjectSummary {
-  return { key: listedKey(object.key), size: object.size, etag: object.etag as Etag };
-}
 
 // R2 keeps a SHA-256 only for an object whose put gave one.
 function infoOf(key: ObjectKey, object: R2Object): ObjectInfo {
@@ -80,7 +75,7 @@ function folderOf(prefix: string): string {
 }
 
 /**
- * An `ObjectStore` on an R2 bucket binding. The bucket is this store's alone: a listing rejects on a key the key rules refuse.
+ * An `ObjectStore` on an R2 bucket binding. A key written past the store, which the key rules refuse, is listed as foreign and goes with its folder.
  *
  * An etag is R2's own, a hash of the bytes, so a rewrite of the same bytes keeps it.
  */
@@ -188,27 +183,28 @@ export class R2Store implements ObjectStore {
     await this.#bucket.delete(key);
   }
 
-  /** Remove any number of objects, a thousand per R2 call. Keys that hold none are skipped, and a rejection may leave some removed. */
-  async deleteMany(keys: readonly ObjectKey[]): Promise<void> {
-    for (let at = 0; at < keys.length; at += DELETE_BATCH) await this.#bucket.delete(keys.slice(at, at + DELETE_BATCH));
+  /** Remove any number of objects, under keys of the store and under foreign keys alike, a thousand per R2 call. Keys that hold none are skipped, and a rejection may leave some removed. */
+  async deleteMany(keys: readonly ObjectKey[], foreign: readonly ForeignKey[]): Promise<void> {
+    const all = [...keys, ...foreign];
+    for (let at = 0; at < all.length; at += DELETE_BATCH) await this.#bucket.delete(all.slice(at, at + DELETE_BATCH));
   }
 
   /**
    * List one page of the keys that start with a prefix. A page may hold fewer objects than the limit while more remain.
    *
    * R2's reference calls its order lexicographic. The contract suite holds it to UTF-8 byte order with keys the two UTF orders sort apart.
+   * R2 lists a key in the spelling it was uploaded with (developers.cloudflare.com/r2/reference/unicode-interoperability/), so a name not in NFC is foreign here as anywhere.
    *
    * @throws {RangeError} `limit` is not a whole number from 1 to `MAX_LIST_LIMIT`
    * @throws {TypeError} `prefix` holds a lone surrogate or is not in NFC
-   * @throws {Error} the bucket holds a key the key rules refuse
    */
   async list(options: ListOptions): Promise<ListPage> {
     const listed = await this.#bucket.list(listOptions(options));
-    const objects = listed.objects.map(summaryOf);
+    const read = readListed(listed.objects.map((object) => ({ key: object.key, size: object.size, etag: object.etag as Etag })));
     const folders = listed.delimitedPrefixes.map(folderOf);
 
-    if (!listed.truncated) return { objects, folders, more: false };
+    if (!listed.truncated) return { ...read, folders, more: false };
 
-    return { objects, folders, more: true, cursor: listed.cursor as ListCursor };
+    return { ...read, folders, more: true, cursor: listed.cursor as ListCursor };
   }
 }
