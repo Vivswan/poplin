@@ -137,7 +137,7 @@ function itemBucketCalls(budget: CallBudget): number {
 
 /**
  * How many items the next step at a place takes. The host's pool keeps a step whole or none, as the free plan's budget rows measure it;
- * a bucket behind `fetch` gets one sized to what its budget still pays, so a run with a repair's calls behind it still steps.
+ * a bucket behind `fetch` gets one sized to what its budget still pays, so a run with a repair's calls behind it still steps while one removal fits.
  */
 function stepItems(tally: Tally, place: Place, budget: CallBudget, changed: number): number {
   if (place === undefined) return 0;
@@ -261,8 +261,7 @@ async function stateLogs(install: Install, running: Pick<Running, "dailyLogs">, 
 /**
  * Run the sweep for one scheduled invocation: go on where the run before stopped, and keep where this one stops.
  *
- * The place is kept in the database, since Cloudflare may start a new instance for every run. Only what is due is looked at: a run takes 15 due items, 5 a step,
- * and under a bucket behind `fetch` fewer in a step where its budget for the run no longer pays five removals of files, so a step is taken while it pays one.
+ * The place is kept in the database, since Cloudflare may start a new instance for every run. Only what is due is looked at, in as many steps as the store's budget for the run pays for.
  * The first run of a UTC day also writes which version of poplin is the newest and may start an update, and the run that begins the day repairs the login and states the logs: each leaves the steps fewer calls.
  *
  * @param asking - what sends the day's one request for the newest version, and where to

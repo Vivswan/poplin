@@ -60,8 +60,7 @@ declare const listCursorBrand: unique symbol;
 /**
  * A string that passed `parseObjectKey`; no other code can make one.
  *
- * The rules: 1 to 1024 UTF-8 bytes; segments joined by `/`, none empty (so no leading, trailing, or doubled slash) and none `.` or `..`; no control character and no lone surrogate;
- * neither U+FFFE nor U+FFFF, which XML leaves out and a bucket's batch removal is written in.
+ * The rules: 1 to 1024 UTF-8 bytes; segments joined by `/`, none empty (so no leading, trailing, or doubled slash) and none `.` or `..`; no control character, lone surrogate, U+FFFE, or U+FFFF, which XML leaves out.
  *
  * A key is also in Unicode NFC: a store may normalise keys to it, which would fold two spellings into one object.
  *
