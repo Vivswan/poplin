@@ -29,6 +29,7 @@ import {
   type TrackedCopy,
   type Verdict,
   verdictOf,
+  withToken,
 } from "../../../scripts/live/retry-probe";
 import type { Stop } from "../../../scripts/live/util";
 import { openRun } from "../../../scripts/live/util";
@@ -362,7 +363,7 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
     };
     const client = createClient({ server: "https://poplin.example.com", token: "example-token-0001", fetch });
 
-    expect(await settleCopy(client, "s1t2e3i4d5x6y7z8", { upload: "k3f9x2ab71qzw0de" as UploadId, ended: true })).toEqual({ kind: "failed", what: "the copy was given up and the install kept some of its files" });
+    expect(await settleCopy(client, "s1t2e3i4d5x6y7z8", { upload: "k3f9x2ab71qzw0de" as UploadId, ended: true })).toEqual({ kind: "failed", what: "the upload was given up and the install kept some of its files" });
     expect(sent).toEqual(["POST /api/sites/s1t2e3i4d5x6y7z8/duplicate", "DELETE /api/uploads/k3f9x2ab71qzw0de"]);
   });
 
@@ -514,6 +515,40 @@ describe("taking back what a run made, by its own names", () => {
     }
   }, 60_000);
 
+  // Drift: the database was asked for copies alone, and a publish given up before its finish, with the giving up's reply lost or its files left, kept an upload of the source's name with no site to sweep.
+  test("a publish that failed before its finish, its giving up unanswered, leaves an upload of the source's name with files: found in the database and given up, pending and once marked given up", async () => {
+    let files = 0;
+    // The CLI's own giving up during the publish is what gets no answer; the way out's requests after it reach the install.
+    let publishing = true;
+    const { install, reach, client } = await opened((installFetch) => async (input, init) => {
+      const path = new URL(input).pathname;
+      if (publishing && init.method === "PUT" && path.endsWith("/file")) {
+        files += 1;
+        if (files > 50) return Response.json({ error: { code: "forbidden", message: "held" } }, { status: 403 });
+      }
+
+      if (publishing && init.method === "DELETE" && path.startsWith("/api/uploads/")) throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+
+      return installFetch(input, init);
+    });
+    const failed = await publishPages(reach, OWN, A_ROUND + 1);
+    publishing = false;
+    const pending = await install.sql("SELECT id FROM uploads WHERE state = 'pending'");
+    const stored = async (): Promise<number> => (await install.store.list({ prefix: "" })).objects.length;
+
+    expect(["kind" in failed, pending.length, (await stored()) > 0, await takeBack(client, reach.query, undefined, { upload: undefined }, OWN), await stored()]).toEqual([true, 1, true, [], 0]);
+
+    // The same publish once more, its upload then marked given up as the CLI's giving up marks one whose removal of the files stopped short.
+    [files, publishing] = [0, true];
+    const second = await publishPages(reach, `${OWN}-second`, A_ROUND + 1);
+    publishing = false;
+    await install.sql("UPDATE uploads SET state = 'abandoned', manifest = '{}' WHERE state = 'pending'");
+    // The first upload's record stays given up until the install's sweep; the second's is the one marked here.
+    const abandoned = await install.sql("SELECT id FROM uploads WHERE state = 'abandoned' AND json_extract(plan, '$.site.name') = ?", [`${OWN}-second`]);
+
+    expect(["kind" in second, abandoned.length, (await stored()) > 0, await takeBack(client, reach.query, undefined, { upload: undefined }, `${OWN}-second`), await stored(), await allSites(client)]).toEqual([true, 1, true, [], 0, [[], []]]);
+  }, 60_000);
+
   test("a run that made nothing of its own removes nothing: no site of another name is touched, and no removal is sent", async () => {
     const sent: string[] = [];
     const { reach, client } = await opened((install) => (input, init) => {
@@ -526,6 +561,39 @@ describe("taking back what a run made, by its own names", () => {
 
     expect([await takeBack(client, reach.query, undefined, { upload: undefined }, OWN), sent.slice(before).filter((line) => line.startsWith("DELETE")), await allSites(client)]).toEqual([[], [], [["live-other"], []]]);
   }, 60_000);
+});
+
+describe("the run's token", () => {
+  /** The database the fake holds. */
+  const DATABASE = "d".repeat(32);
+
+  // Drift: a seed whose INSERT committed and whose reply was lost ended the run before the token's removal, and the row stayed usable for its hour.
+  test("a seed whose reply is lost after its row is stored still has this run's token removed by its stamped note, another run's kept, and the run ends with the seeding's own failure", async () => {
+    const install = await openSqlInstall();
+    await install.addToken("another run's token");
+    // The fake database is the install's own: every statement runs there, and the INSERT's reply alone is lost after it ran, once; the call is sent again, and the row is there already.
+    let inserted = false;
+    const respond = async (entry: { readonly method: string; readonly path: string; readonly body: unknown }): Promise<Response | undefined> => {
+      if (entry.method !== "POST" || entry.path !== `/accounts/${ACCOUNT}/d1/database/${DATABASE}/query`) return undefined;
+
+      const { sql, params } = entry.body as { sql: string; params?: readonly (string | number | null)[] };
+      if (!sql.startsWith("INSERT")) return reply([{ results: await install.sql(sql, params ?? []), success: true, meta: {} }]);
+
+      if (!inserted) await install.sql(sql, params ?? []);
+
+      inserted = true;
+
+      return new Response("", { status: 502 });
+    };
+
+    await withFake(respond, async (connection) => {
+      const run = { ...openRun({ CLOUDFLARE_API_TOKEN: "test-key", CLOUDFLARE_ACCOUNT_ID: ACCOUNT }), id: "local-1-teststamp", connection, annotate: () => undefined };
+      const ended = await withToken(run, DATABASE, async () => "open");
+      const notes = (await install.sql("SELECT note FROM tokens ORDER BY note")).map((row) => row.note);
+
+      expect([typeof ended === "object" && ended.kind, notes]).toEqual(["failed", ["another run's token"]]);
+    });
+  });
 });
 
 describe("the meters of the run", () => {
