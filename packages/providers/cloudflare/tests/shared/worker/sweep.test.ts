@@ -26,7 +26,7 @@ import { ADMIN, api, ask, BINDINGS, cloudflareOf, countedBindings, done, freePla
 import { publish, refusingDatabase, send, sendFile, shortPages, sweep, tokenOf, type World, wait, world } from "./support/install";
 import { OWN_KEY, ownRelease } from "./support/own-release";
 
-/** The most database and bucket calls one scheduled invocation may make, the start of its instance included: 50 to the database, which is all D1 answers on the Free plan, and 250 to the bucket. */
+/** The most database and bucket calls one scheduled invocation may make, the start of its instance included: 50 to the database and 250 to the bucket, poplin's own lines, together under the 1,000 the Free plan answers one invocation. */
 const INVOCATION_CALLS = 300;
 
 /** The milliseconds of one UTC day. */
@@ -959,9 +959,10 @@ describe("the scheduled run", () => {
     expect([await states(), (await keysUnder("")).length, tally.calls <= INVOCATION_CALLS]).toEqual([{ live: 0, trash: 6 }, 76, true]);
   });
 
-  // Drift: Cloudflare may start a new instance for every cron run, and D1 answers a Free invocation 50 queries. A run that walked the sites to find the due ones spent them on the rest, and an expired site waited a run for every fifty live ones before it.
+  // Drift: Cloudflare may start a new instance for every cron run, and a run is held to 50 queries, its start included.
+  // A run that walked the sites to find the due ones spent them on the rest, and an expired site waited a run for every fifty live ones before it.
   // A run takes fifteen due sites, and the next one, whatever instance makes it, finds the rest as the first ones still due.
-  test("thirty expired sites behind sixty newer live ones reach the trash in two runs, fifteen in the first, each run a new instance that D1 refuses a fifty-first query", async () => {
+  test("thirty expired sites behind sixty newer live ones reach the trash in two runs, fifteen in the first, each run a new instance whose database refuses a fifty-first query, as the run's own line allows for", async () => {
     const tally = { calls: 0 };
     await ask(instance(w), `${ADMIN}/api/whoami`);
     const install = await installOf(w);

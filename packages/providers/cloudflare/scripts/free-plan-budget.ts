@@ -26,8 +26,8 @@ const WORKFLOW = "ci.yml";
 /** What the summary opens with, and the annotation is named. */
 const TITLE = "Free-plan budget";
 
-/** What the summary ends with: how the costs were measured, and what Cloudflare's limit beside a count of bucket calls is a limit on. */
-const LEAD = "Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the bucket calls is on one invocation's calls to all of its own services, the database and the bucket together.";
+/** What the summary ends with: how the costs were measured, and what Cloudflare's limit beside a count of queries or of bucket calls is a limit on. */
+const LEAD = "Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the queries and beside the bucket calls is the same one: an invocation's calls to all of its own services, the database and the bucket together.";
 
 /** The two limits of each ceiling, by the ceiling's name. */
 const LIMITS: ReadonlyMap<string, Ceiling> = new Map(Object.entries(CEILINGS));

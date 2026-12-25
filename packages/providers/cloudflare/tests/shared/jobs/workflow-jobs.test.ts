@@ -11,7 +11,7 @@ import { describe, expect, test } from "vitest";
 import { startRound, workflowJobs } from "../../../src/shared/jobs/workflow-jobs";
 import { roundOf } from "../../../src/shared/jobs/workflow-rounds";
 import { CEILINGS } from "../../../src/shared/limits/budget-ceilings";
-import { CLOUDFLARE_FREE } from "../../../src/shared/limits/free-limits";
+import { CLOUDFLARE_FREE } from "../../../src/shared/limits/cloudflare-free";
 
 /** The job that is stopped: a copy, by an upload id of the shape the records give one. */
 const JOB: Job = { kind: "copy", upload: v.parse(UPLOAD_ID, "0123456789abcdef") };

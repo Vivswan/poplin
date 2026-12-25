@@ -10,13 +10,13 @@ import type { CEILINGS } from "../../src/shared/limits/budget-ceilings";
 
 /** What every summary ends with. */
 const LEAD =
-  "<p>Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the bucket calls is on one invocation's calls to all of its own services, the database and the bucket together.</p>\n";
+  "<p>Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the queries and beside the bucket calls is the same one: an invocation's calls to all of its own services, the database and the bucket together.</p>\n";
 
 /** The head of the table of the ceilings. */
 const HEAD = "<tr><th>Ceiling</th><th>Worst action</th><th>Before (main)</th><th>After</th><th>Change</th><th>Cloudflare's limit</th><th>poplin's own limit</th><th>Used</th></tr>";
 
 /** The cell of Cloudflare's limit on the queries of one invocation, as a row links it to D1's page. */
-const QUERIES = '<td><a href="https://developers.cloudflare.com/d1/platform/limits/">50</a></td>';
+const QUERIES = '<td><a href="https://developers.cloudflare.com/d1/platform/limits/">1,000</a></td>';
 
 /** The cell of Cloudflare's limit on the calls of one invocation to its own services, as a row links it to the Workers page. */
 const SERVICE_CALLS = '<td><a href="https://developers.cloudflare.com/workers/platform/limits/#subrequests">1,000</a></td>';
