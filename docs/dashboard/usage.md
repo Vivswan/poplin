@@ -54,6 +54,10 @@ Both kinds of install, with a domain and without one, show the same lines.
 
 An install with [a bucket of your own](../start/with-your-own-bucket.md) shows no line of the bucket: the five lines below that count the account's R2 buckets are left out, with the key or without. Storage, all sites stands, from the records: the bytes of every kept version, the trash included. An upload under way counts toward the limit, not in the figure.
 
+An install with [a database of your own](../start/with-your-own-database.md) has no Database size line, and Account database size reads `Not read` beside the figures the key brings, since Cloudflare has no figure of it. The two lines of database rows show poplin's count after `about`, which counts the rows of D1 alone and stands at 0 there: your provider's page has the figures.
+
+Nothing of poplin's pauses such an install; its provider's quota decides.
+
 | On the screen | With the key | Without a key |
 | --- | --- | --- |
 | Requests today; Storage, all sites; Files | this install's sites alone, the first two against the settings `requests_per_day` and `max_total_size` | the same |

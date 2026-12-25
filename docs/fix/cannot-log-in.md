@@ -51,15 +51,16 @@ An **account token** is a long password that lets a program change your Cloudfla
    | the login page is missing or broken    | `npx poplin doctor --repair`                            |
    | your email gets no code                | `npx poplin doctor --repair --add-user new@example.com` |
 
-   The first time, it asks whether it may download poplin: answer `y`. Then it asks three things:
+   The first time, it asks whether it may download poplin: answer `y`. Then it asks three things, and a fourth on an install with a database of your own where `POPLIN_DATABASE_TOKEN` is not set:
 
    | It asks                                  | Answer                                                                   |
    | ---------------------------------------- | ------------------------------------------------------------------------ |
    | `Custom domain (Enter for workers.dev):` | the install's domain alone, with no `https://` and no `www`; or press Enter, for an install at `workers.dev` |
    | `Open the form in your browser?`         | press Enter, to open Cloudflare's token form. Or answer `n`              |
    | `Account token (hidden):`                | leave the terminal at this question, and make the token: the next step   |
+   | `Database token (hidden):`, on an install with [a database of your own](../start/with-your-own-database.md) | the database's token: the repair reads the records with it, and writes it nowhere. With `POPLIN_DATABASE_TOKEN` set, the question is not asked, and the variable's token replaces the Worker's |
 
-   Before the last it prints what to do on the form, with the permissions the form's summary must show. The form's address stands above that, unless the terminal made a short link and the browser started. Without a domain:
+   Before `Account token (hidden):` it prints what to do on the form, with the permissions the form's summary must show. The form's address stands above that, unless the terminal made a short link and the browser started. Without a domain:
 
    ```text
    Custom domain (Enter for workers.dev):
@@ -153,6 +154,14 @@ The run itself writes one object with the new key, checks it with a head request
 
 Where the run's probe meets an object poplin cannot read, it names it: move or delete that object, then run the same line again. A repair takes no `--prefix`: the folder is the install's.
 
+On an install with a database of your own, a repair needs the database's token: the Worker's secret cannot be read back. With `POPLIN_DATABASE_TOKEN` set for the run, it tries that token on the server first, one read of the tables and one write rolled back, reads the records with it, and replaces `DATABASE_TOKEN` with it.
+
+Without the variable it asks `Database token (hidden):`, reads the records with what you type, and writes it nowhere.
+
+The row `Database token` says `DATABASE_TOKEN`: `created` where the Worker held none and the variable gave one, `updated` where the variable's replaced the Worker's, and `unchanged` where the Worker holds its secret and the question's token read the records. A Worker that holds none, with the token from the question alone, says `blocked`, with `DATABASE_TOKEN: set POPLIN_DATABASE_TOKEN, and run the repair again`.
+
+A dry run with the variable says `DATABASE_TOKEN: written once the server answers a batch with the token`: [The database token](../about/security.md#the-database-token).
+
 ## The row of the new user
 
 | The row `User` says                                | Means                                                              | Do                                                   |
@@ -178,11 +187,11 @@ The dashboard's Activity lists the new user as `Added a user:` and the email, by
 
 | The run                | Needs                                                                                              |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
-| under a domain         | 9 permissions, on the account and the domain: an install's 10 without Workers R2 Storage: Edit, or the 9 of an install with a bucket of your own |
-| without a domain       | 5 permissions, on the account: an install's 6 without Workers R2 Storage: Edit, or the 5 of an install with a bucket of your own |
-| `--add-user`, on both  | the same token. Of its permissions, Access: Apps and Policies: Edit is the one that lets a person in |
+| under a domain         | 9 permissions, on the account and the domain: an install's 10 without Workers R2 Storage: Edit, or the 9 of an install with a bucket of your own. An install with a database of your own and R2 has the same 9, D1: Edit exchanged for Workers R2 Storage: Edit; one with both stores of your own, 8 |
+| without a domain       | 5 permissions, on the account: an install's 6 without Workers R2 Storage: Edit, or the 5 of an install with a bucket of your own. An install with a database of your own and R2 has the same 5, D1: Edit exchanged for Workers R2 Storage: Edit; one with both stores of your own, 4 |
+| `--add-user`, on both  | the same token. Of its permissions, Access: Apps and Policies: Edit is the one that lets a person in. A token kept from an install with a database of your own lacks D1: Edit, and repairs it all the same |
 
-The form opens with every one of them chosen. A token you kept from the install has one permission more, and works too; one kept from an install with a bucket of your own has the same, since that install uses no R2. The optional permissions are not needed.
+The form opens with every one of them chosen. A token you kept from the install works too, whichever stores the install has: the table has each count. The optional permissions are not needed.
 
 `npx poplin doctor --repair --help` lists the permissions of a repair's token. The run shows the way to the form before its question for the token.
 
@@ -195,8 +204,8 @@ The form opens with every one of them chosen. A token you kept from the install 
 | `This account has no install. Nothing changed.`                     | the token is of an account with no install              | make the token in the account the install is in                 |
 | `This install has no domain. Pass --no-domain.`                     | you named a domain, and the install has none            | run it again, and press Enter at the first question             |
 | `This install is under example.com. Pass --domain example.com.`     | you named no domain, or another one          | run it again, and type that domain at the first question        |
-| `This account has an incomplete install. Nothing changed.`          | the install was never set, so there is no login to mend | finish it with the whole line it prints: `npx poplin install cloudflare` with its place, its storage options, and `--account` where your line gave it |
-| `This account has an incomplete install`, a place, and `Pass` with a line | the same, and it was begun for another place than you named | finish it with the line after `Fix:`: `npx poplin install cloudflare` with everything after `Pass`, the place and `--storage r2`, or the six storage options of a bucket of your own, and `--account` where your line gave it |
+| `This account has an incomplete install. Nothing changed.`          | the install was never set, so there is no login to mend | finish it with the whole line it prints: `npx poplin install cloudflare` with its place, its storage options, its database options, and `--account` where your line gave it |
+| `This account has an incomplete install`, a place, and `Pass` with a line | the same, and it was begun for another place than you named | finish it with the line after `Fix:`: `npx poplin install cloudflare` with everything after `Pass`, the place, `--database` and its options, and `--storage r2`, or the six storage options of a bucket of your own, and `--account` where your line gave it |
 | `Cloudflare refused the account token for this install`             | the token does not reach the install's account, or its domain | on the token's form, choose that account, and that domain |
 | a row `blocked`, saying `Access is off for the account`             | Zero Trust, the part of Cloudflare that holds the login page, is not switched on | pick the Free plan at the address under the rows, then run again |
 | a row `blocked`, saying `The account token lacks` and a name        | the token lacks the permission of that name             | [add it to the token](an-install-step-fails.md#add-a-permission-to-the-token), then run again |
@@ -207,6 +216,14 @@ The form opens with every one of them chosen. A token you kept from the install 
 | `The install changed while it was read.`                            | something changed at Cloudflare during the run          | run it again                                                    |
 | `Fix: set POPLIN_STORAGE_KEY_ID and POPLIN_STORAGE_KEY_SECRET together, for a new key` | on an install with a bucket of your own, the key's id or secret was given as an option. For the secret the line adds `: a secret on the line lands in the shell's history` | set both variables for that one run: [The storage key](../about/security.md#the-storage-key) |
 | a variable's name, `is set and`, the other's, `is not` | one of `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` is set without the other | set both for that one run, or neither |
+| `Fix: set POPLIN_DATABASE_TOKEN, for a new token: a secret on the line lands in the shell's history` | on an install with a database of your own, the token was given as an option | give it in the variable for that one run, or answer the question |
+| `Missing database token`, then `Fix: set POPLIN_DATABASE_TOKEN` | a run that asks nothing, with `--yes` or `--token-stdin`, has no token in its environment: the look stops before any row | set the variable for that run |
+| `Missing database token`, then `Fix: set POPLIN_DATABASE_TOKEN to the token: it holds a space or a character a token cannot` | the variable is set, and holds a text no token can be, a space among it; the look stops before any row. A repair of an install on D1 reads the variable at no point, whatever it holds | set it to the token for that run |
+| `This account's Worker has a DATABASE variable that names no database this install can use: set it right on the Worker's Settings page, or install again`, and why in brackets | the variable was changed by hand, or holds an address the Worker cannot reach | set it back on the Worker's Settings page, or install again |
+| `This account's Worker binds both DB, the database poplin made, and DATABASE, a database of your own: remove one on the Worker's Bindings page, then rerun` | the Worker holds a D1 binding beside the variable of a database of your own | remove the one that is not the install's on the Worker's Bindings page |
+| `The Worker's DATABASE variable names no database this install can use: set it right at Cloudflare, or install again`, and why in brackets; or `The Worker binds both DB, the database poplin made, and DATABASE, a database of your own: remove one at Cloudflare, or install again` | the run read the Worker again after the look, and the variable or the bindings had changed in between | as the two rows above |
+| a row `Database token`, `failed`, saying `DATABASE_TOKEN:`, a host, and `the server refused the token`, `the token can read the database but not write it`, or another of [the server's fixed words](../start/with-your-own-database.md#before-anything-is-made) | the token the run was given did not pass the probe; nothing was written | a token with full access to that database, in the variable or at the question |
+| a row `Database`, `failed`, saying a host, a colon, and `holds tables that are not poplin's` | the server the Worker names holds another database than the install's | set `DATABASE` back on the Worker's Settings page, or install again |
 
 A run that stopped changed only what its rows say. Run the same line again, and it goes on from what stands.
 
