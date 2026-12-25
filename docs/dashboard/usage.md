@@ -52,9 +52,9 @@ Database rows written today                about 310         100,000      0%
 
 Both kinds of install, with a domain and without one, show the same lines.
 
-An install with [a bucket of your own](../start/with-your-own-bucket.md) shows no line of the bucket: the five lines below that count the account's R2 buckets are left out, with the key or without. Storage, all sites stands, from the records: the bytes of every kept version, the trash included. An upload under way counts toward the limit, not in the figure.
+An install with [a bucket of your own](../start/your-own/bucket.md) shows no line of the bucket: the five lines below that count the account's R2 buckets are left out, with the key or without. Storage, all sites stands, from the records: the bytes of every kept version, the trash included. An upload under way counts toward the limit, not in the figure.
 
-An install with [a database of your own](../start/with-your-own-database.md) shows no line of the database: Database size, Account database size, Database rows read today, and Database rows written today are left out, with the key or without. The install counts no rows of such a database, and D1's limits do not bind it.
+An install with [a database of your own](../start/your-own/database.md) shows no line of the database: Database size, Account database size, Database rows read today, and Database rows written today are left out, with the key or without. The install counts no rows of such a database, and D1's limits do not bind it.
 
 Nothing of poplin's pauses such an install; its provider's quota decides.
 

@@ -100,7 +100,7 @@ The row `Key` is the key poplin keeps at Cloudflare. Repair makes one where the 
 
 The row `Upload key` is the key that sends a publish's files straight to the bucket. Repair makes it the same way: [The upload key](../about/security.md#the-upload-key). An install without it still publishes, through the Worker.
 
-On an install with [a bucket of your own](../start/with-your-own-bucket.md) there is no upload key: a row `Storage key`, [the key you gave the install](../about/security.md#the-storage-key), and a row `Bucket` stand in its place.
+On an install with [a bucket of your own](../start/your-own/bucket.md) there is no upload key: a row `Storage key`, [the key you gave the install](../about/security.md#the-storage-key), and a row `Bucket` stand in its place.
 
 | Row           | Says                                                                                                                                 |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -111,7 +111,7 @@ On an install with [a bucket of your own](../start/with-your-own-bucket.md) ther
 
 The `blocked` and `failed` rows are `poplin doctor --repair`'s: a Worker without its key does not start, so the screen itself shows the two rows `unchanged`.
 
-On an install with [a database of your own](../start/with-your-own-database.md) there is no row `D1 database`: a row `Database` and a row `Database token`, [the token you gave the install](../about/security.md#the-database-token), stand in its place.
+On an install with [a database of your own](../start/your-own/database.md) there is no row `D1 database`: a row `Database` and a row `Database token`, [the token you gave the install](../about/security.md#the-database-token), stand in its place.
 
 | Row              | Says                                                                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- |

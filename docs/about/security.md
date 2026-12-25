@@ -147,13 +147,13 @@ an install run with --storage s3  ->  you give the key at two questions  ->  a s
                                             Repair replaces it, from two variables of that one run
 ```
 
-On an install with [a bucket of your own](../start/with-your-own-bucket.md), the key you made at your provider stands where the upload key stands on R2. There is no upload key then, and no row of it on Domain: a row `Storage key` and a row `Bucket` stand in its place.
+On an install with [a bucket of your own](../start/your-own/bucket.md), the key you made at your provider stands where the upload key stands on R2. There is no upload key then, and no row of it on Domain: a row `Storage key` and a row `Bucket` stand in its place.
 
 | Question | Answer |
 | --- | --- |
 | What it is | an id and a secret, which the Worker keeps as a secret, with no place for a session token. A temporary credential, as AWS STS issues, signs wrong, and the bucket refuses it at the install's probe |
 | Where it lives | on the Worker, as an encrypted secret, `STORAGE_KEY`: its id and its secret together. Not on the machine that ran the install, and not in the database, a backup, or an export. The bucket's name, endpoint, region, addressing, and folder, and whether uploads go straight to it, are a plain variable of the Worker, `STORAGE`, beside it |
-| What it reaches | whatever you gave it at your provider. Poplin needs read, write, delete, list, and head on the one bucket, and asks for nothing else: [The key](../start/with-your-own-bucket.md#the-key) has each provider's words for that alone |
+| What it reaches | whatever you gave it at your provider. Poplin needs read, write, delete, list, and head on the one bucket, and asks for nothing else: [The key](../start/your-own/bucket.md#the-key) has each provider's words for that alone |
 | What it may not do | poplin makes no key, and uses this one on no other bucket. What the key itself may do is the policy you gave it |
 | What a publisher sees | the bucket's endpoint and name, and the key's id and region, in the address of each ticket, where files go straight to the bucket. Never the secret |
 | How to end it | delete or disable the key at your provider. A visitor's page and a publish then fail, until the install has a new one |
@@ -168,7 +168,7 @@ an install run with --database libsql  ->  you give the token at one question  -
                                                   Repair replaces it, from one variable of that one run
 ```
 
-On an install with [a database of your own](../start/with-your-own-database.md), the token you made at Turso or for your own libSQL server is what the Worker reads and writes the records with. D1 has no such token: the database is a binding inside Cloudflare.
+On an install with [a database of your own](../start/your-own/database.md), the token you made at Turso or for your own libSQL server is what the Worker reads and writes the records with. D1 has no such token: the database is a binding inside Cloudflare.
 
 | Question | Answer |
 | --- | --- |
