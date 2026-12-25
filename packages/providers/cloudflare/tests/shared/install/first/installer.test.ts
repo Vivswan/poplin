@@ -532,6 +532,52 @@ function ownBucket(key: { readonly id: string; readonly secret: string } = KEY_G
 }
 
 describe("a new install whose files go to a bucket of the person's own", () => {
+  // Drift: the newest published Worker kept its files in R2 alone, and the install uploaded it with STORAGE and no SITES: a Worker that builds its store on SITES as it starts, and fails its first storage
+  // operation. The manifest states what its Worker serves, and the install, new or going on from a standing Worker, holds the release to the bucket before anything is made.
+  test("a newest release of R2 alone stops a new install on a bucket of the person's own before anything is made; a standing Worker's release of R2 alone stops its resume, with the way past it by the newest release", async () => {
+    const own = ownBucket();
+    const block = (why: string): string => `Bucket | block | ${BUCKET_WORDS}: ${why}`;
+    const r2Only = (named: string, way: string): string => block(`${named} keeps its files in the bucket poplin makes alone: ${way}`);
+    const [removeAndRerun, newerRelease] = ["remove the Worker at Cloudflare, then run the install again", "a bucket of your own needs a newer release"];
+    // A new install: the newest release's manifest says what its Worker serves; the account stands as it was, and Cloudflare is sent no change.
+    const fresh1 = fresh();
+    const looked = await worldOf(fresh1, { ...own.meets, r2Only: true });
+    const found = await installer.find(KEY, ON_OWN_BUCKET.where, looked.reach, "install");
+    const before = structuredClone(fresh1);
+    const said: string[] = [];
+    const done = await installer.install(startable(found), ON_OWN_BUCKET.where, LOGIN, APPLY, looked.reach, (row) => said.push(`${row.object} | ${row.state} | ${row.detail}`));
+    const writes = looked.asked.filter((entry) => entry.method !== "GET").length;
+
+    expect([said, done.ok && done.ready, dequal(fresh1, before), writes]).toEqual([[r2Only(`the newest release ${RELEASE}`, newerRelease)], false, true, 0]);
+
+    // A resume: the Worker stood from a run that stopped after its first upload. At the newest release, now of R2 alone, the way is a newer release; at an older release of R2 alone, with a newest that
+    // serves the bucket, the way is to remove the Worker and install again; at an older one that serves it, the resume goes on.
+    const account = fresh({ refuse: SCHEDULING, refuseAs: { status: 400, code: 10001 } });
+    const stopped = await installed(account, "domain", APPLY, own.meets, ON_OWN_BUCKET.where);
+    delete account.refuse;
+    const atNewest = await installed(account, "domain", APPLY, { ...own.meets, r2Only: true }, ON_OWN_BUCKET.where);
+    const release = account.bindings.find((binding) => binding.name === "RELEASE");
+    if (release === undefined || release.type !== "plain_text") throw new Error("the test's Worker states no release");
+
+    release.text = "0.0.9";
+    const older = (page: "whole" | "r2"): Parameters<typeof worldOf>[1] => ({ ...own.meets, older: { "0.0.9": { schema: OWN_SCHEMA, page } } });
+    const olderR2 = await installed(account, "domain", APPLY, older("r2"), ON_OWN_BUCKET.where);
+    const goesOn = await installed(account, "domain", APPLY, older("whole"), ON_OWN_BUCKET.where);
+
+    // The hold comes before anything is read: the blocked resume on D1 lists no D1 database.
+    const d1Reads = atNewest.world.asked.slice(atNewest.calls.find).filter((entry) => entry.path.includes("/d1/")).length;
+
+    expect([stopped.done.ok && stopped.done.ready, atNewest.found.state, atNewest.said, d1Reads, olderR2.said, goesOn.done.ok && goesOn.done.ready, goesOn.done.ok && goesOn.done.release]).toEqual([
+      false,
+      "started",
+      [r2Only(`the standing Worker's release ${RELEASE}`, newerRelease)],
+      0,
+      [r2Only("the standing Worker's release 0.0.9", removeAndRerun)],
+      true,
+      "0.0.9",
+    ]);
+  });
+
   // Drift: the bucket is the person's, so the install makes none at Cloudflare, mints no key for one, and asks the token for no right to one; the Worker is told the bucket and given its key in the one change with the variables.
   // A row, a call, or a binding of the install's own bucket here would make an install that pays for a bucket nobody reads, or a token form that asks for a right nobody uses.
   // The bucket is asked as an S3 bucket answers: a listing by the look and by the probe, the probe's three signed writes and its removal on the run, and nothing on a dry run but the listings.
@@ -1542,6 +1588,42 @@ describe("a new install whose records go to a database of the person's own", () 
       [[d1Only(newest, newerRelease)], false, true],
     ]);
 
+    // With the files in a bucket of the person's own too, a release that lacks both stops on the database's row; one that reads the database and serves no bucket stops on the bucket's.
+    const both = placeOf({ flags: [["domain", "example.com"], ...OWN_BUCKET_FLAGS, ...OWN_DATABASE_FLAGS], env: { ...KEY_ENV, ...TOKEN_ENV } });
+    const bucket = ownBucket();
+    const onBoth = async (meets: Parameters<typeof worldOf>[1]): Promise<string[]> => {
+      const looked = await worldOf(fresh(), { ...own.meets, ...bucket.meets, ...meets });
+      const said: string[] = [];
+      await installer.install(startable(await installer.find(KEY, both, looked.reach, "install")), both, LOGIN, APPLY, looked.reach, (row) => said.push(`${row.object} | ${row.state} | ${row.detail}`));
+
+      return said;
+    };
+
+    expect([await onBoth({ d1Only: true, r2Only: true }), await onBoth({ r2Only: true })]).toEqual([
+      [d1Only(newest, newerRelease)],
+      [`Bucket | block | ${BUCKET_WORDS}: ${newest} keeps its files in the bucket poplin makes alone: a bucket of your own needs a newer release`],
+    ]);
+
+    // A resume with both pieces, where the standing release lacks one and the newest the other: the row is the standing release's lack, and the way names the newest's, since removing the Worker and
+    // installing again would stop on it at once.
+    const standingBoth = fresh({ refuse: SCHEDULING, refuseAs: { status: 400, code: 10001 } });
+    await installed(standingBoth, "domain", APPLY, { ...own.meets, ...bucket.meets }, both);
+    delete standingBoth.refuse;
+    const stated = standingBoth.bindings.find((binding) => binding.name === "RELEASE");
+    if (stated === undefined || stated.type !== "plain_text") throw new Error("the test's Worker states no release");
+
+    stated.text = "0.0.9";
+    const crossed = async (page: "d1" | "r2", newestAlone: "d1Only" | "r2Only"): Promise<string[]> => {
+      const resumed = await installed(standingBoth, "domain", APPLY, { ...own.meets, ...bucket.meets, [newestAlone]: true, older: { "0.0.9": { schema: OWN_SCHEMA, page } } }, both);
+
+      return resumed.said;
+    };
+
+    expect([await crossed("r2", "d1Only"), await crossed("d1", "r2Only")]).toEqual([
+      [`Bucket | block | ${BUCKET_WORDS}: ${standing} keeps its files in the bucket poplin makes alone: the newest release keeps its records in the database poplin makes alone: ${newerRelease}`],
+      [d1Only(standing, "the newest release keeps its files in the bucket poplin makes alone: a bucket of your own needs a newer release")],
+    ]);
+
     // A resume: the Worker stood from a run that stopped after its first upload, and its release is read from its own binding. At the newest release, the manifest the run checked says what its Worker reads;
     // at an older one, the manifest of its own page does, checked against the website's digest, and nothing else of that release is fetched. The steps ran before the Worker stood, so the resume applies none.
     // The way past a standing release of D1 alone is to remove the Worker and install again, unless that install would stop at once: on a newest release of D1 alone too, so the way is then a newer release, or
@@ -1554,8 +1636,8 @@ describe("a new install whose records go to a database of the person's own", () 
     if (release === undefined || release.type !== "plain_text") throw new Error("the test's Worker states no release");
 
     release.text = "0.0.9";
-    const older = (page: "libsql" | "d1" | "changed" | "unread" | undefined, schema = OWN_SCHEMA): Parameters<typeof worldOf>[1] => ({ ...own.meets, older: { "0.0.9": page === undefined ? { schema } : { schema, page } } });
-    const behind = await installed(account, "domain", APPLY, older("libsql", OWN_SCHEMA - 1), ON_OWN_DATABASE.where);
+    const older = (page: "whole" | "d1" | "r2" | "changed" | "unread" | undefined, schema = OWN_SCHEMA): Parameters<typeof worldOf>[1] => ({ ...own.meets, older: { "0.0.9": page === undefined ? { schema } : { schema, page } } });
+    const behind = await installed(account, "domain", APPLY, older("whole", OWN_SCHEMA - 1), ON_OWN_DATABASE.where);
     const olderD1 = await installed(account, "domain", APPLY, older("d1"), ON_OWN_DATABASE.where);
     const bothD1 = await installed(account, "domain", APPLY, { ...older("d1"), d1Only: true }, ON_OWN_DATABASE.where);
     const newestAhead = await installed(account, "domain", APPLY, { ...older("d1"), schema: OWN_SCHEMA + 1 }, ON_OWN_DATABASE.where);
@@ -1568,7 +1650,7 @@ describe("a new install whose records go to a database of the person's own", () 
     account.bindings = account.bindings.filter((binding) => binding.name !== "RELEASE");
     const missing = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
     account.bindings = [...account.bindings, { name: "RELEASE", type: "plain_text", text: "0.0.9" }];
-    const goesOn = await installed(account, "domain", APPLY, older("libsql"), ON_OWN_DATABASE.where);
+    const goesOn = await installed(account, "domain", APPLY, older("whole"), ON_OWN_DATABASE.where);
     const ofOlder = goesOn.world.fetched.filter((address) => address.includes("/v0.0.9/")).map((address) => address.slice(address.lastIndexOf("/") + 1));
 
     expect([stopped.done.ok && stopped.done.ready, behind.found.state, atNewest.said, behind.said, olderD1.said, bothD1.said, newestAhead.said, changed.said, unread.said]).toEqual([
@@ -1585,9 +1667,9 @@ describe("a new install whose records go to a database of the person's own", () 
     expect([silent.said, !silent.done.ok && silent.done.why, unlisted.said, malformed.said, missing.said]).toEqual([
       [],
       "unreachable",
-      [block(`${standing} is one the website lists no schema for: ${removeAndRerun}`)],
-      [block(`the standing Worker states no release, so the schema its code keeps is unknown: ${removeAndRerun}`)],
-      [block(`the standing Worker states no release, so the schema its code keeps is unknown: ${removeAndRerun}`)],
+      [block(`${standing} is one the website does not list: ${removeAndRerun}`)],
+      [block(`the standing Worker states no release, so what its code keeps is unknown: ${removeAndRerun}`)],
+      [block(`the standing Worker states no release, so what its code keeps is unknown: ${removeAndRerun}`)],
     ]);
     expect([goesOn.done.ok && goesOn.done.ready, goesOn.done.ok && goesOn.done.release, ofOlder, goesOn.said.filter((row) => row.startsWith("Database"))]).toEqual([
       true,

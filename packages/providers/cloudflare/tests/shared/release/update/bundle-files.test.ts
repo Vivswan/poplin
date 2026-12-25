@@ -45,7 +45,7 @@ describe("checkedBundle", () => {
     const { answer, asked } = await checked(manifest);
 
     expect<unknown>([answer, asked]).toEqual([
-      { ok: true, bundle: { libsql: true, version: "0.3.0", deploy: (JSON.parse(manifest) as { deploy: unknown }).deploy, module: MODULE, map: MAP } },
+      { ok: true, bundle: { libsql: true, s3: true, version: "0.3.0", deploy: (JSON.parse(manifest) as { deploy: unknown }).deploy, module: MODULE, map: MAP } },
       ["poplin-0.3.0-worker.json", "poplin-0.3.0-worker.js", "poplin-0.3.0-worker.js.map"],
     ]);
   });
@@ -68,12 +68,12 @@ describe("checkedBundle", () => {
   });
 
   // Drift: a Worker that reads a libSQL database of the person's own says so in its manifest, and one of D1 alone says nothing. A reader that took silence for either would stand a D1-only Worker on such a database, or refuse every release before the key.
-  test("a manifest that states no libSQL is a release of D1 alone, and one that states it as anything but true is refused", async () => {
-    const { libsql, ...silent } = JSON.parse(await bundleManifest({ version: "0.3.0", schema: 2, config: CONFIG, files: { [MODULE_FILE]: MODULE, [MAP_FILE]: MAP } })) as { libsql: unknown };
-    const [d1Only, denied] = await Promise.all([checked(JSON.stringify(silent)), checked(JSON.stringify({ ...silent, libsql: false }))]);
+  test("a manifest that states no libSQL and no S3 is a release of D1 and R2 alone, and one that states either as anything but true is refused", async () => {
+    const { libsql, s3, ...silent } = JSON.parse(await bundleManifest({ version: "0.3.0", schema: 2, config: CONFIG, files: { [MODULE_FILE]: MODULE, [MAP_FILE]: MAP } })) as { libsql: unknown; s3: unknown };
+    const [alone, deniedDatabase, deniedBucket] = await Promise.all([checked(JSON.stringify(silent)), checked(JSON.stringify({ ...silent, libsql: false })), checked(JSON.stringify({ ...silent, s3: false }))]);
 
-    expect(d1Only.answer).toMatchObject({ ok: true, bundle: { libsql: false } });
-    expect<unknown>([libsql, denied.answer]).toEqual([true, { ok: false, why: "needs_hand" }]);
+    expect(alone.answer).toMatchObject({ ok: true, bundle: { libsql: false, s3: false } });
+    expect<unknown>([libsql, s3, deniedDatabase.answer, deniedBucket.answer]).toEqual([true, true, { ok: false, why: "needs_hand" }, { ok: false, why: "needs_hand" }]);
   });
 
   // Drift: a manifest whose digest matched is the project's own word. One this code cannot write an upload from must stop the update, never be guessed at.

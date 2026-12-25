@@ -66,6 +66,8 @@ const RELEASE_REASONS = [
   ["other_version", "stays"],
   ["database", "stays"],
   ["needs_hand", "stays"],
+  ["no_own_database", "stays"],
+  ["no_own_bucket", "stays"],
   ["host", "passes"],
 ] as const;
 

@@ -49,6 +49,7 @@ const WORDS = {
   bad_release: "the release files failed validation. Nothing was uploaded",
   newer_release: "this release requires a newer CLI: the newest poplin's repair that updates deploys it",
   d1Only: "keeps its records in the database poplin makes alone: a database of your own needs a newer release",
+  r2Only: "keeps its files in the bucket poplin makes alone: a bucket of your own needs a newer release",
   token: "Cloudflare refused the account token",
   silent: "no answer from Cloudflare. The release may be deployed: rerun this command",
   part: "the Worker's bindings were read incompletely. Rerun this command",
@@ -84,6 +85,9 @@ interface Asked {
 
   /** The install's records, as the steps reach them. */
   readonly records: AskedRecords;
+
+  /** Where the install's files are: the bucket poplin made, or a bucket of the person's own. */
+  readonly files: "r2" | "s3";
 
   /** Whether the run changes anything. */
   readonly mode: Mode;
@@ -166,6 +170,8 @@ async function uploaded(asked: Asked, release: Release, from: string): Promise<E
 
   if (put.refusal === "no_own_database") return { state: "unplaced", rows: [workerRow("block", `${change}: the newest release ${release.bundle.version} ${WORDS.d1Only}`)] };
 
+  if (put.refusal === "no_own_bucket") return { state: "unplaced", rows: [workerRow("block", `${change}: the newest release ${release.bundle.version} ${WORDS.r2Only}`)] };
+
   if (put.refusal === "version_refused") return { state: "unplaced", rows: [workerRow("fail", `${change}: ${put.load ? WORDS.load : `refused with status ${put.status}`}`)] };
 
   const why = { no_key: WORDS.token, key_refused: WORDS.token, unreachable: WORDS.silent, unread: WORDS.part }[put.refusal];
@@ -176,9 +182,11 @@ async function uploaded(asked: Asked, release: Release, from: string): Promise<E
 /** Fetch the newest release and put it in place of an older one, then run the database's steps; a dry run reads what a run would do. */
 async function taken(asked: Asked, from: string): Promise<Settled> {
   const release = await newestRelease(asked.reach);
-  // A release whose Worker reads no database of the person's own could not start on the one the install keeps its records in, whatever its schema, and no poplin's repair places it there: its row says so
-  // before anything is sent, in a dry run as in a run.
+  // A release whose Worker reads no database of the person's own, or serves no bucket of theirs, could not run on the one the install keeps its records or its files in, whatever its schema, and no poplin's
+  // repair places it there: its row says so before anything is sent, in a dry run as in a run.
   if (typeof release !== "string" && asked.records.kind === "libsql" && !release.bundle.libsql) return { state: "unplaced", rows: [workerRow("block", `, runs ${from}: the newest release ${release.bundle.version} ${WORDS.d1Only}`)] };
+
+  if (typeof release !== "string" && asked.files === "s3" && !release.bundle.s3) return { state: "unplaced", rows: [workerRow("block", `, runs ${from}: the newest release ${release.bundle.version} ${WORDS.r2Only}`)] };
 
   // A release this code cannot read as an upload, or of another schema than its own, is one whose steps it cannot run and whose pieces it cannot mend: the newest poplin does both.
   if (release === "newer_release" || (typeof release !== "string" && release.schema !== OWN_SCHEMA)) return { state: "stop", words: "This CLI cannot deploy the latest release: the latest CLI's repair does." };

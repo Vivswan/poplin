@@ -37,6 +37,8 @@ const DEPLOY_PART = v.pipe(
   v.object({
     // Stated, as `true`, by a release whose Worker reads a libSQL database of the person's own beside the one poplin makes; one of D1 alone states nothing.
     libsql: v.optional(v.literal(true)),
+    // Stated, as `true`, by a release whose Worker serves a bucket of the person's own over the S3 API beside the one poplin makes; one of R2 alone states nothing.
+    s3: v.optional(v.literal(true)),
     deploy: v.object({
       main_module: v.literal(MODULE_FILE),
       compatibility_date: v.pipe(v.string(), v.isoDate()),
@@ -61,6 +63,9 @@ export interface CheckedBundle {
 
   /** Whether the Worker of those files reads a libSQL database of the person's own beside the one poplin makes. */
   readonly libsql: boolean;
+
+  /** Whether the Worker of those files serves a bucket of the person's own over the S3 API beside the one poplin makes. */
+  readonly s3: boolean;
 
   /** The built module. */
   readonly module: Uint8Array<ArrayBuffer>;
@@ -153,15 +158,15 @@ async function checkedManifest(reach: Reach, version: string, pin: ReleasePins[s
 }
 
 /**
- * Read what the Worker of one release reads, by its manifest alone: fetched from the release's page and checked against what the website published, as the files are, with no file fetched.
+ * Read what the Worker of one release reads and serves, by its manifest alone: fetched from the release's page and checked against what the website published, as the files are, with no file fetched.
  *
  * @param pin - what the website publishes of that version
- * @returns whether that Worker reads a libSQL database of the person's own, or why the manifest is not taken; nothing but the release's page is asked, and nothing is changed
+ * @returns whether that Worker reads a libSQL database of the person's own, and serves a bucket of theirs, or why the manifest is not taken; nothing but the release's page is asked, and nothing is changed
  */
-export async function releaseReads(reach: Reach, version: string, pin: ReleasePins[string]): Promise<{ readonly ok: true; readonly libsql: boolean } | { readonly ok: false; readonly why: Why }> {
+export async function releaseReads(reach: Reach, version: string, pin: ReleasePins[string]): Promise<{ readonly ok: true; readonly libsql: boolean; readonly s3: boolean } | { readonly ok: false; readonly why: Why }> {
   const manifest = await checkedManifest(reach, version, pin);
 
-  return manifest.ok ? { ok: true, libsql: manifest.stated.libsql === true } : manifest;
+  return manifest.ok ? { ok: true, libsql: manifest.stated.libsql === true, s3: manifest.stated.s3 === true } : manifest;
 }
 
 /**
@@ -181,5 +186,5 @@ export async function checkedBundle(reach: Reach, version: string, pin: ReleaseP
   const map = mapped ? await checkedFile(reach, manifest.bundle, MAP_FILE) : undefined;
   if (typeof map === "string") return { ok: false, why: map };
 
-  return { ok: true, bundle: { version, deploy: manifest.stated.deploy, libsql: manifest.stated.libsql === true, module, map } };
+  return { ok: true, bundle: { version, deploy: manifest.stated.deploy, libsql: manifest.stated.libsql === true, s3: manifest.stated.s3 === true, module, map } };
 }

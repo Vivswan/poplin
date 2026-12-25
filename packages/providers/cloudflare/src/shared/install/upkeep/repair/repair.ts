@@ -415,7 +415,7 @@ export async function repair(found: Whole<Place>, where: Where, mend: Mend, reac
   const { work, install, records, bindings, storage } = begun;
   const { name } = namedOf(records);
   const named = records.kind === "d1" ? ({ kind: "d1", reached: records.reached, databaseId: records.databaseId, name } as const) : ({ kind: "libsql", reached: records.reached, name } as const);
-  const release = await syncRelease({ found, update: mend.update, records: named, mode: work.mode, reach, rights: { lacks: lacksRight, nameOf: rightFor } });
+  const release = await syncRelease({ found, update: mend.update, records: named, files: storage.kind, mode: work.mode, reach, rights: { lacks: lacksRight, nameOf: rightFor } });
   if (release.state === "stop") return { ok: false, why: "another", words: release.words };
 
   const stored = await readStored(records.reached);
