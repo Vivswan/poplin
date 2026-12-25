@@ -232,15 +232,16 @@ export async function published(bench: Bench, name: string, pages: Readonly<Reco
 }
 
 /**
- * Lose stored files at the first finish, as a store that dropped them after their upload would: the install then finds them missing, and the command sends them again.
+ * Lose stored files at a finish, as a store that dropped them after their upload would: the install then finds them missing, and the command sends them again.
  *
+ * @param at - `first` loses them at the first finish alone; `every` at each one, as a store that never keeps them
  * @param endings - the ends of the lost files' keys, such as their names
  */
-export function loseAtFirstFinish(bench: Bench, ...endings: string[]): void {
+export function loseAtFinish(bench: Bench, at: "first" | "every", ...endings: string[]): void {
   let dropped = false;
 
   bench.hook = async (request) => {
-    if (dropped || request.method !== "POST" || !request.url.endsWith("/finish")) return undefined;
+    if ((dropped && at === "first") || request.method !== "POST" || !request.url.endsWith("/finish")) return undefined;
 
     dropped = true;
     const keys = await bench.install.keys();

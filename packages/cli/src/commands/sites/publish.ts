@@ -211,7 +211,8 @@ function refusalOf(failure: Failure): Problem {
  * Send a planned publish to the install.
  *
  * Nothing is sent to an install without a domain when a page of the plan links with a path that starts with `/`.
- * Four files are sent at once, each to the address its ticket names, and one the install fails on is sent again after a pause, up to three times more. A publish the install says lacks files is sent those and finished again, up to three finishes in all.
+ * Four files are sent at once, each to the address its ticket names, and one the install fails on is sent again after a pause, up to three times more.
+ * A publish the install says lacks files is sent those, a page at a time, and finished again while every file it lacks may still go again, twice at most.
  * A first step answered "too many requests" began nothing, and is made again after the rest the answer asks for, as every later step is.
  *
  * @returns the site as the install answered it. After any failure past the first step, a stop by the person included, the upload is given up, and the problem says what became of it
