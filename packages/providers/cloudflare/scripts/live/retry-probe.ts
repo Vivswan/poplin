@@ -551,7 +551,8 @@ async function cancelCopy(client: Client, upload: string): Promise<Stop | undefi
 }
 
 /**
- * Settle the copy on the way out, before its source goes: a site it became is removed, a copy still pending is given up, and one given up already is left.
+ * Settle the copy on the way out, before its source goes: a site it became is removed, a copy still pending is given up, and one given up already is given up once more,
+ * which removes what its giving up left in the bucket: a copy whose rounds all failed is given up by its job, and that give-up may have left files.
  * The copy is asked after only once its job was seen to end; an install that runs the rounds itself would run one with the asking. A copy that ended unseen is found as a site by its giving up.
  *
  * @returns why the copy was not settled, or `undefined` once nothing of it is left
@@ -565,7 +566,7 @@ export async function settleCopy(client: Client, source: string, copy: TrackedCo
   const asked = await client.call(DUPLICATED_SITE, (api) => api.sites[":site"].duplicate.$post({ param: { site: source }, json: { upload } }));
   if (asked.ok) return asked.value.site === null ? cancelCopy(client, upload) : removeSite(client, asked.value.site.id);
 
-  if (asked.failure.kind === "refused" && asked.failure.code === "not_found") return undefined;
+  if (asked.failure.kind === "refused" && asked.failure.code === "not_found") return cancelCopy(client, upload);
 
   return { kind: "failed", what: `the copy could not be asked after (${told(asked.failure)})` };
 }

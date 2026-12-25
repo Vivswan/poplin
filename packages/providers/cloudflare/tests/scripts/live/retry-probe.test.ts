@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { SHOWN_UPLOAD } from "@poplin/core/src/actions/publish/show-upload";
 import { DUPLICATED_SITE } from "@poplin/core/src/actions/sites/duplicate";
 import { LISTED_SITES } from "@poplin/core/src/actions/sites/list";
+import type { UploadId } from "@poplin/core/src/records/upload";
 import type { InstanceGetResponse } from "cloudflare/resources/workflows/instances/instances";
 
 import { createClient, type Fetch } from "../../../../../cli/src/client/client";
@@ -219,7 +220,7 @@ describe("the analytics of the copy's span", () => {
 
 describe("settling the copy, on an install in memory that runs a copy's rounds with each asking", () => {
   /** An install, a client of it, and the requests it was sent. */
-  async function reached(): Promise<{ readonly client: ReturnType<typeof createClient>; readonly reach: { server: string; token: string; fetch: Fetch }; readonly sent: string[] }> {
+  async function reached(): Promise<{ readonly install: Awaited<ReturnType<typeof openSqlInstall>>; readonly client: ReturnType<typeof createClient>; readonly reach: { server: string; token: string; fetch: Fetch }; readonly sent: string[] }> {
     const install = await openSqlInstall();
     const token = await install.addToken("the retry probe");
     const sent: string[] = [];
@@ -230,7 +231,12 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
     };
     const reach = { server: install.server, token, fetch };
 
-    return { client: createClient(reach), reach, sent };
+    return { install, client: createClient(reach), reach, sent };
+  }
+
+  /** How many objects the install's bucket holds. */
+  async function stored(install: Awaited<ReturnType<typeof openSqlInstall>>): Promise<number> {
+    return (await install.store.list({ prefix: "" })).objects.length;
   }
 
   /** The names of the sites outside the trash, or inside it. */
@@ -291,6 +297,33 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
     expect([await settleCopy(client, source, upload), await settleCopy(client, source, upload)]).toEqual([undefined, undefined]);
     expect([await sites(client), await uploadState(client, upload.upload)]).toEqual([["live-probe-source"], "not_found"]);
   }, 60_000);
+
+  // Drift: a copy whose rounds all failed is given up by its job, and the give-up's removal of its files can fail or stop short; the upload then answers nobody, and the files sat in the bucket past a green run.
+  test("a copy given up by its job with files left behind: settling it gives it up once more, which removes them", async () => {
+    const { install, client, reach } = await reached();
+    const { source, upload } = await begun(reach, client, 2 * A_ROUND + 1);
+    await install.sql("UPDATE uploads SET state = 'abandoned', manifest = '{}' WHERE id = ?", [upload.upload]);
+    const before = await stored(install);
+
+    expect([before > 2 * A_ROUND + 1, await settleCopy(client, source, upload)]).toEqual([true, undefined]);
+    expect([await stored(install), await sites(client), await uploadState(client, upload.upload)]).toEqual([2 * A_ROUND + 1, ["live-probe-source"], "not_found"]);
+  }, 60_000);
+
+  // Drift: a removal that answers what it left is no removal; a settling that read only the status would end green over files in the bucket.
+  test("a give-up that leaves files is the settling's own failure", async () => {
+    const sent: string[] = [];
+    const fetch: Fetch = async (input, init) => {
+      const path = new URL(input).pathname;
+      sent.push(`${init.method ?? "GET"} ${path}`);
+      if (init.method === "DELETE") return Response.json({ left: ["uploads/k3f9x2ab71qzw0de/"] });
+
+      return Response.json({ error: { code: "not_found", message: "no such upload" } }, { status: 404 });
+    };
+    const client = createClient({ server: "https://poplin.example.com", token: "example-token-0001", fetch });
+
+    expect(await settleCopy(client, "s1t2e3i4d5x6y7z8", { upload: "k3f9x2ab71qzw0de" as UploadId, ended: true })).toEqual({ kind: "failed", what: "the copy was given up and the install kept some of its files" });
+    expect(sent).toEqual(["POST /api/sites/s1t2e3i4d5x6y7z8/duplicate", "DELETE /api/uploads/k3f9x2ab71qzw0de"]);
+  });
 
   test("a copy whose job did not end is given up without asking after it, and no copy is tracked before one began", async () => {
     const { client, reach, sent } = await reached();
