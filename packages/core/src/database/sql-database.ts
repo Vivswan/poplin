@@ -1241,7 +1241,7 @@ export class SqlDatabase implements Database {
   }
 
   async readSettings(): Promise<SettingValues | undefined> {
-    const [read] = await readBatch(this.#driver, [READ_SETTINGS]);
+    const [read] = await this.#driver.batch([READ_SETTINGS]);
 
     return settingsIn(read);
   }

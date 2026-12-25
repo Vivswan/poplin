@@ -234,9 +234,9 @@ function theDriver(label: string, makeDriver: DriverFactory): void {
 
 function readMarks(label: string, makeDriver: DriverFactory): void {
   describe(`${label}: which batches are marked read-only`, () => {
-    // Drift: a read that lost its mark would take a libSQL server's write lock on every page view or screen. A change that gained the mark is refused by core before the driver is asked.
-    // A read a path writes, copies, deletes, or begins an upload on, and the sweep's, stays unmarked: marked, it would read the rows before an open write, and the path would decide on them.
-    test("the serving path, the token read, who-am-I, the schema's standing, and the dashboard's screens read in marked batches; a read a path writes, copies, deletes, or begins an upload on, the sweep's, a change, and a count are unmarked", async () => {
+    // Drift: a read shown or answered that lost its mark would take a libSQL server's write lock on every page view or screen. A read whose answer decides a change, in SQL or in TypeScript,
+    // that gained the mark would read the rows before an open write, and the change would rest on them.
+    test("the serving path, the token read, who-am-I, the schema's standing, and the screens read in marked batches; a read a path writes, copies, deletes, begins an upload, or judges a change on, the sweep's, and a change are unmarked", async () => {
       const driver = new RecordingDriver(await migrated(makeDriver));
       const database = new SqlDatabase(driver);
       await database.initSettings(SETTINGS, BY_ADA);
@@ -259,7 +259,6 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
         () => database.readFrame(NOW),
         () => database.readTotals(),
         () => database.readDayUse(TODAY),
-        () => database.readSettings(),
         () => database.readVisitorKey(),
         () => database.getSiteNames([site.id]),
         () => database.getLaterSites([site.id]),
@@ -285,6 +284,7 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
         () => database.readSweepPlace(),
         () => database.readSweepStart(),
         () => database.readStorageWrites(TODAY),
+        () => database.readSettings(),
       ];
       const changes: (() => Promise<unknown>)[] = [
         () => database.changeAccess(site.id, { access: "unlisted" }, BY_ADA),

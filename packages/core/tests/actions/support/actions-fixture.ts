@@ -8,6 +8,7 @@ import type { TokenId } from "../../../src/auth/tokens";
 import { publishSite } from "../../../src/actions/publish/publish";
 import { signedBy } from "../../../src/actions/access/reach";
 import type { Install } from "../../../src/actions/records";
+import type { SqlDriver } from "../../../src/database/driver";
 import { openDatabase } from "../../../src/database/open";
 import { defaultSettings, type SettingValues } from "../../../src/records/settings";
 import type { SiteId } from "../../../src/sites/ids";
@@ -103,9 +104,12 @@ function breakStore(store: MemoryStore, faults: Faults): MemoryStore["list"] {
   return list;
 }
 
-/** A fresh install with the default settings, `overrides` laid over them. */
-export async function makeWorld(overrides: Partial<SettingValues> = {}): Promise<World> {
-  const driver = new BunSqliteDriver();
+/**
+ * A fresh install with the default settings, `overrides` laid over them.
+ *
+ * @param driver - the database's driver, bun's in memory unless a case needs another; `written` counts on bun's one connection, and throws under any other driver
+ */
+export async function makeWorld(overrides: Partial<SettingValues> = {}, driver: SqlDriver = new BunSqliteDriver()): Promise<World> {
   const opened = await openDatabase(driver, NOW);
   if (opened.kind !== "open") throw new Error(`the fixture database did not open: ${opened.kind}`);
 
@@ -138,7 +142,11 @@ export async function makeWorld(overrides: Partial<SettingValues> = {}): Promise
     },
     // The first entry is the settings of the new install.
     audit: async () => (await driver.batch([{ sql: "SELECT action FROM audit WHERE seq > 1 ORDER BY seq", params: [] }]))[0]?.rows.map((row) => row.action) ?? [],
-    written: async () => Number((await driver.batch([{ sql: "SELECT total_changes() AS rows", params: [] }]))[0]?.rows[0]?.rows),
+    written: async () => {
+      if (!(driver instanceof BunSqliteDriver)) throw new Error("the rows written are counted on bun's one connection alone");
+
+      return Number((await driver.batch([{ sql: "SELECT total_changes() AS rows", params: [] }]))[0]?.rows[0]?.rows);
+    },
   };
 }
 

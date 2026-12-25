@@ -4,8 +4,14 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 
+import { signedBy } from "../../../src/actions/access/reach";
+import { storeSettings } from "../../../src/actions/install/store-settings";
+import type { Login } from "../../../src/auth/logins";
+import type { Actor } from "../../../src/auth/scopes";
+import { mintToken } from "../../../src/auth/tokens";
 import type { Statement, StatementResult } from "../../../src/database/driver";
 import { LibsqlDriver, type LibsqlPlace } from "../../../src/database/libsql/driver";
+import { ADMIN, makeWorld } from "../../actions/support/actions-fixture";
 import { describeDatabase } from "../support/database-contract";
 import { begunSite, BY_ADA, DOCS, draft, REPORT, SETTINGS } from "../support/database-fixtures";
 import { closeFakes, type FakeLibsql, fakeLibsql } from "./support/fake-libsql";
@@ -150,6 +156,20 @@ describe("LibsqlDriver", () => {
     const [published, found] = await Promise.all([database.publishUploadAsSite(begun.id, begun.site, BY_ADA), database.getSiteByFolder(begun.site.folder)]);
 
     expect([published.kind, found?.folder]).toEqual(["done", begun.site.folder]);
+  });
+
+  // Drift: a change of the users is stored only while it keeps a login that works, judged from the settings as read. Marked, that read beside an open removal of a user would answer the users
+  // before it, and a change keeping the removed user alone would be stored: no login would work.
+  test("a change of the users sent beside the removal of one of them is judged by the users after the removal, and refused where it keeps none that works", async () => {
+    const [ada, bo] = [ADMIN.holder as Login, "bo@example.com" as Login];
+    const world = await makeWorld({ users: [ada, bo] }, fresh());
+    const { record } = await mintToken({ scope: "admin", note: "a test", now: world.clock.now });
+    await world.install.database.addToken(record, signedBy(ADMIN, world.clock.now));
+    const byToken: Actor = { scope: "admin", holder: record.id };
+
+    const [removed, stored] = await Promise.all([world.install.database.removeLogin(bo, signedBy(ADMIN, world.clock.now)), storeSettings(world.install, byToken, { users: [bo] })]);
+
+    expect([removed.kind, stored, (await world.install.database.readSettings())?.users]).toEqual(["done", { ok: false, code: "no_working_user", about: "users" }, [ada]]);
   });
 
   // Drift: no statement of core ends a transaction; one that did would leave the steps after it unrun with no failure named by any, and read as a batch that ran, it would answer rows never read.
