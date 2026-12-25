@@ -6,7 +6,7 @@ import * as v from "valibot";
 import type { Actor } from "../../auth/scopes";
 import { POSITIVE } from "../../records/fields";
 import type { SiteFolder } from "../../records/site";
-import { type CheckedKey, deletePrefix, type ListCursor, MAX_LIST_LIMIT, type ObjectStore, parseObjectKey, sha256Of } from "../../storage/storage";
+import { type CheckedKey, deletePrefix, type ListCursor, MAX_KEY_BYTES, MAX_LIST_LIMIT, type ObjectStore, parseObjectKey, sha256Of } from "../../storage/storage";
 import { reachSite } from "../access/reach";
 import { type Install, type Refused, refuse } from "../records";
 
@@ -66,32 +66,34 @@ export function versionPrefix(folder: SiteFolder, number: number): string {
   return `${folder}/v${number}/`;
 }
 
-function keyUnder(prefix: string, path: string): CheckedFileKey {
+function keyUnder(prefix: string, path: string, keyBytes: number): CheckedFileKey {
   if (path.includes(BACKSLASH)) return { ok: false, refusal: "backslash" };
 
-  return parseObjectKey(`${prefix}${path}`);
+  return parseObjectKey(`${prefix}${path}`, keyBytes);
 }
 
 /**
  * The key of one file of one version: `<folder>/v<number>/<path>`. This is the one place the key form is built.
  *
  * @param path - where the file sits in the site: segments joined by `/`, with none before the first
+ * @param keyBytes - the longest key the store takes, `store.keyBytes`, for a file new to it; the key rule alone, `MAX_KEY_BYTES`, when left out
  * @returns the key, or why the path is none: a backslash in it, or the key rule it breaks
  */
-export function fileKey(folder: SiteFolder, number: number, path: string): CheckedFileKey {
-  return keyUnder(versionPrefix(folder, number), path);
+export function fileKey(folder: SiteFolder, number: number, path: string, keyBytes: number = MAX_KEY_BYTES): CheckedFileKey {
+  return keyUnder(versionPrefix(folder, number), path, keyBytes);
 }
 
 /**
  * Decide whether a publish takes a file at this path. Every publish asks this, and so does whatever lists files for one.
  *
- * The path is measured as the key of the longest prefix a site can have, so a path that passes fits every site at every version.
+ * The path is measured as the key of the longest prefix a site can have, against the store's own `keyBytes`, so a path that passes fits every site at every version in that store.
  *
  * @param path - where the file sits in the site: segments joined by `/`, with none before the first
- * @returns `ok`, or the first rule the path breaks: a backslash in it, or a key rule, of which `too-long` counts the prefix too
+ * @param keyBytes - the longest key the store takes, in UTF-8 bytes: `store.keyBytes`
+ * @returns `ok`, or the first rule the path breaks: a backslash in it, or a key rule, of which `too-long` counts the prefix and the store's folder too
  */
-export function checkFilePath(path: string): CheckedFilePath {
-  const key = keyUnder(WIDEST_PREFIX, path);
+export function checkFilePath(path: string, keyBytes: number): CheckedFilePath {
+  const key = keyUnder(WIDEST_PREFIX, path, keyBytes);
   if (!key.ok) return key;
 
   return { ok: true };
@@ -112,7 +114,7 @@ export function sitePrefix(folder: SiteFolder): string {
 function folderPrefix(top: string, folder: string): string | undefined {
   if (folder === "") return top;
 
-  const key = keyUnder(top, folder);
+  const key = keyUnder(top, folder, MAX_KEY_BYTES);
 
   return key.ok ? `${key.key}${SEPARATOR}` : undefined;
 }

@@ -8,7 +8,7 @@ import type { TokenId } from "../../packages/core/src/auth/tokens";
 import { openDatabase } from "../../packages/core/src/database/open";
 import { mintSiteFolder } from "../../packages/core/src/records/site";
 import { mintUploadId } from "../../packages/core/src/records/upload";
-import { isContentType } from "../../packages/core/src/storage/storage";
+import { isContentType, MAX_KEY_BYTES } from "../../packages/core/src/storage/storage";
 import { BunSqliteDriver } from "../../packages/core/tests/database/support/bun-sqlite-driver";
 import { fuzzTarget } from "./config";
 
@@ -20,7 +20,7 @@ const property = fuzzTarget(import.meta.file);
 
 const signs = fc.constantFrom("2024", "0", "-1", "1e3", "$", "$.a", "$[0]", "[0]", "a.b", '"', "'", "%", "_", "{}", "[]", ":", ",", "__proto__", "constructor", "length", " ", "\u00E9", "\u{1F600}", "x".repeat(240));
 const segments = fc.oneof(signs, fc.string({ unit: "grapheme", minLength: 1, maxLength: 8 }), fc.tuple(signs, signs).map(([one, other]) => `${one}${other}`));
-const paths = fc.array(segments, { minLength: 1, maxLength: 4 }).map((path) => path.join("/")).filter((path) => checkFilePath(path).ok);
+const paths = fc.array(segments, { minLength: 1, maxLength: 4 }).map((path) => path.join("/")).filter((path) => checkFilePath(path, MAX_KEY_BYTES).ok);
 const types = fc.oneof(fc.constantFrom("text/html", 'text/html; charset="utf-8"', "a/b;c=[1,2]"), fc.string({ unit: "grapheme", minLength: 1, maxLength: 20 }).filter(isContentType));
 const hashes = fc.uint8Array({ minLength: 32, maxLength: 32 }).map((bytes) => Buffer.from(bytes).toString("base64"));
 const files = fc.record({ path: paths, size: fc.oneof(fc.nat(), fc.constantFrom(0, 2 ** 40)), content_type: types, sha256: hashes });

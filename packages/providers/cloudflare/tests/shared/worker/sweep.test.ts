@@ -114,6 +114,7 @@ function behindFetch(store: Install["store"]): { readonly outside: Install["stor
   };
   const outside: Install["store"] = {
     budget: declared.budget,
+    keyBytes: declared.keyBytes,
     head: (key) => counted(() => store.head(key)),
     read: (key, options) => counted(() => store.read(key, options)),
     write: (key, body, options) => counted(() => store.write(key, body, options)),

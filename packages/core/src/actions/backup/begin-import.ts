@@ -7,6 +7,7 @@ import { parsePublicName } from "../../names/names";
 import { POSITIVE } from "../../records/fields";
 import { mintSiteFolder, type Site, siteFromRow, siteToRow } from "../../records/site";
 import { MANIFEST_FILE, type ManifestFile, mintUploadId, type Upload, type UploadPlan } from "../../records/upload";
+import type { ObjectStore } from "../../storage/storage";
 import { checkManifest, ENTRY_PAGE, refuseFull, roomUnder, type UploadLimits } from "../publish/begin-publish";
 import { PAGE_TITLE_TEXT, TITLE_TEXT } from "../sites/changes";
 import { BACKUP_FORMAT, type ExportedSite } from "./export";
@@ -87,15 +88,22 @@ function readSite(sent: v.InferOutput<typeof SENT_SITE>, folder: Site["folder"])
 }
 
 /**
- * Check the declared files: each sits under a version the site keeps, every version has its entry page, and each version's files are as many and as long as its record says.
+ * Check the declared files: each sits under a version the site keeps, as a key the store takes, every version has its entry page, and each version's files are as many and as long as its record says.
  *
  * One version may declare as many files as one publish; all of them together are bounded as one upload's manifest is, and by `max_files_per_publish`.
+ *
+ * @param store - where the files go, whose `keyBytes` bounds a path
  */
-function checkFiles(placed: Placed & { readonly site: Site }, files: readonly ManifestFile[], bounds: Parameters<typeof checkManifest>[1]): { readonly ok: true } | Refused<"bad_argument" | "bad_path" | "no_index" | "too_large"> {
+function checkFiles(
+  placed: Placed & { readonly site: Site },
+  files: readonly ManifestFile[],
+  bounds: Parameters<typeof checkManifest>[1],
+  store: Pick<ObjectStore, "keyBytes">,
+): { readonly ok: true } | Refused<"bad_argument" | "bad_path" | "no_index" | "too_large"> {
   const { versions } = placed.site;
   const prefixes = versions.map((version) => `v${version.number}/`);
   const listed = checkManifest(files, { ...bounds, files: UNBOUNDED.files }, {
-    isStorable: (path) => prefixes.some((prefix) => path.startsWith(prefix)) && uploadKey(placed, path).ok,
+    isStorable: (path) => prefixes.some((prefix) => path.startsWith(prefix)) && uploadKey(placed, path, store.keyBytes).ok,
     entries: prefixes.map((prefix) => `${prefix}${ENTRY_PAGE}`),
   });
   if (!listed.ok) return listed;
@@ -155,7 +163,7 @@ export async function beginImport(
 
   const { files } = asked.output;
   const placed: Placed = { folder, number: 1, plan: { kind: "import", site: read.row } };
-  const checked = checkFiles({ ...placed, site: read.site }, files, { ...limits, perPublish: entered.settings.max_files_per_publish });
+  const checked = checkFiles({ ...placed, site: read.site }, files, { ...limits, perPublish: entered.settings.max_files_per_publish }, install.store);
   if (!checked.ok) return checked;
 
   const conflict = await findConflict(install, read.site);

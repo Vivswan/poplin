@@ -8,8 +8,8 @@ import { compareUint8Arrays, uint8ArrayToBase64 } from "uint8array-extras";
 /** The most objects one `list` call may ask for: no store is asked for a longer page. */
 export const MAX_LIST_LIMIT = 1000;
 
-/** The longest key, in UTF-8 bytes: a length every store accepts. */
-const MAX_KEY_BYTES = 1024;
+/** The longest key a bucket takes, in UTF-8 bytes: the `keyBytes` of a store no folder takes a share of. A store's own bound is its `keyBytes`. */
+export const MAX_KEY_BYTES = 1024;
 
 /** What one page of a removal costs the store: a `list` and a `deleteMany`. Whatever reserves calls for a removal counts by it. */
 export const REMOVAL_CALLS_PER_PAGE = 2;
@@ -221,6 +221,9 @@ export interface ObjectStore {
   /** The most calls the store takes from one request, one run, and one removal. */
   readonly budget: CallBudget;
 
+  /** The longest key, in UTF-8 bytes: `MAX_KEY_BYTES` at a bucket, less its folder's prefix under `withPrefix`. Whatever measures a path against the store reads its bound here, and nowhere else. */
+  readonly keyBytes: number;
+
   /** Read what the store keeps about an object, without its bytes. */
   head(key: ObjectKey): Promise<HeadResult>;
 
@@ -279,15 +282,33 @@ function requireWellFormed(text: string, what: string): void {
 }
 
 /**
+ * Measure a text as every store measures a key.
+ *
+ * @returns how many bytes the text takes in UTF-8
+ */
+export function byteLength(text: string): number {
+  return UTF8.encode(text).length;
+}
+
+/**
+ * Decide whether a text fits in so many UTF-8 bytes. A text short enough to fit however its characters encode is not encoded to be measured.
+ *
+ * @returns `true` when `byteLength(text)` is at most `bytes`
+ */
+export function fitsBytes(text: string, bytes: number): boolean {
+  return text.length * MAX_BYTES_PER_UNIT <= bytes || byteLength(text) <= bytes;
+}
+
+/**
  * Decide whether a string is an object key. This is the one place the key rules are enforced.
  *
+ * @param keyBytes - the most bytes the key may have: the store's `keyBytes` for a key new to one store, or `MAX_KEY_BYTES`, the key rule alone, when left out
  * @returns the key, or the first rule it breaks
  */
-export function parseObjectKey(raw: string): CheckedKey {
+export function parseObjectKey(raw: string, keyBytes: number = MAX_KEY_BYTES): CheckedKey {
   if (raw.length === 0) return { ok: false, refusal: "empty" };
 
-  // A key this short fits however its characters encode, so only a longer one is encoded to be measured.
-  if (raw.length * MAX_BYTES_PER_UNIT > MAX_KEY_BYTES && UTF8.encode(raw).length > MAX_KEY_BYTES) return { ok: false, refusal: "too-long" };
+  if (!fitsBytes(raw, keyBytes)) return { ok: false, refusal: "too-long" };
 
   if (UNSTORABLE_CHARACTER.test(raw)) return { ok: false, refusal: "bad-character" };
 
