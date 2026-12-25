@@ -113,7 +113,7 @@ interface Outcome {
 
 /** Read a place from one option a test wrote by hand. */
 function placeOf(flag: string, value: string | true): Where {
-  const read = installer.read({ flags: new Map([[flag, value]]), env: {} });
+  const read = installer.read({ flags: new Map([[flag, value]]), env: {}, work: "install" });
   if (!read.ok) throw new Error(`the test's place was refused: ${JSON.stringify(read)}`);
 
   return read.where;
@@ -122,7 +122,7 @@ function placeOf(flag: string, value: string | true): Where {
 /** The install under the domain whose files are in a bucket of the person's own, as its install names it, with a made-up key. */
 function ownPlace(): Where {
   const flags: readonly (readonly [string, string])[] = [["domain", "example.com"], ["storage", "s3"], ["bucket", "my-bucket"], ["endpoint", "https://s3.example.com"], ["region", "us-east-1"]];
-  const read = installer.read({ flags: new Map(flags), env: { POPLIN_STORAGE_KEY_ID: "AKIAEXAMPLE", POPLIN_STORAGE_KEY_SECRET: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" } });
+  const read = installer.read({ flags: new Map(flags), env: { POPLIN_STORAGE_KEY_ID: "AKIAEXAMPLE", POPLIN_STORAGE_KEY_SECRET: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }, work: "install" });
   if (!read.ok) throw new Error(`the test's place was refused: ${JSON.stringify(read)}`);
 
   return read.where;
@@ -481,10 +481,7 @@ const WHOLE_LEFT = { ...NOTHING, records: 2, routes: 3, rules: 5, rulesets: 3, a
 /** What a listing the token may not read leaves of the bucket poplin made: its row blocked, and the Worker standing as its record with the database behind it. */
 const FILES_HELD = { undone: ["R2 bucket | block", "Worker | not-run", "D1 database | not-run"], ready: false, stays: { buckets: 1, objects: 2, worker: true, databases: 1 } };
 
-/**
- * Each listing the look makes on a whole install under a domain, by the call that answers it, with what a run whose token may not read it comes to:
- * the rows that did not go through or stay for the permission, whether the run is done, and what of the install stands after.
- */
+/** Each listing the look makes on a whole install under a domain, by the call that answers it, and what a run whose token may not read it comes to: the rows that did not go through or stay for the permission, whether the run is done, what stands. */
 const LISTS: readonly { readonly list: string; readonly call: string | undefined; readonly change?: Partial<Account>; readonly undone: readonly string[]; readonly ready: boolean; readonly stays: Partial<typeof WHOLE_LEFT> }[] = [
   { list: "the Worker routes", call: `GET /zones/${ZONE}/workers/routes*`, undone: ["Worker route | block"], ready: false, stays: { routes: 3 } },
   { list: "the DNS records", call: `GET /zones/${ZONE}/dns_records*`, undone: ["DNS record | block"], ready: false, stays: { records: 2 } },
@@ -1515,6 +1512,17 @@ test("an uninstall stopped at its first DNS deletion ends as the cancel it is af
   const value = jsonOf(ran);
 
   expect([ran.code, value.problem, value.run, (value.rows as unknown[]).length >= 1, stoppedAt !== undefined && world.asked.length - stoppedAt]).toEqual([1, "stopped", "apply", true, 1]);
+});
+
+// Drift: a run with `--yes` and no `--confirm` was told the confirmation did not match the word, as if one had been typed; the words say that the plan asks a word, which, and the option that gives it.
+test("an uninstall run with --yes and no --confirm stops before anything goes, in words that name the word the plan asks and the option that gives it", async () => {
+  const account = await installedAccount("domain");
+  const world = await worldOf(account);
+  const before = left(account);
+  const ran = await runLine("uninstall cloudflare --domain example.com --yes --json", cliAccount(), { env: { POPLIN_INSTALL_TOKEN: TOKEN }, providers: [PROVIDER], reach: world.reach });
+  const value = jsonOf(ran);
+
+  expect([ran.code, value.problem, left(account), JSON.stringify(value).includes("This plan asks for a confirmation word: rerun with --confirm poplin.example.com. Nothing changed.")]).toEqual([1, "not_confirmed", before, true]);
 });
 
 // Drift: the settings change that drops the key bindings was tried again by the SDK after the wait Cloudflare named, and a stop during that wait slept it through, twelve seconds past the time a stopped run has:

@@ -4,7 +4,7 @@ import { COMMANDS, PROVIDER_COMMANDS } from "../../../src/commands/command-table
 import { TAKES_VALUE } from "../../../src/commands/line/parse-command";
 import { looksLikePath } from "../../../src/commands/line/util";
 import { FOLDER_PLACEHOLDER } from "../../../src/commands/install/publish-ways";
-import { parse } from "shell-quote";
+import { parse, quote } from "shell-quote";
 
 /**
  * Split a fixture line into the words after `poplin`, as a shell would: the library reads quotes wherever they stand in a word, the shell's `'o'\\''b'` spelling, an escaped space, an escaped quote inside a quoted word,
@@ -23,10 +23,12 @@ export function words(line: string): string[] {
     .slice(1);
 }
 
-/**
- * What stands for an expression a template fills in, in a text of source as its string reads: a character no word is made of, so a word of it alone is an expression, and a word that holds one keeps its own
- * letters beside it.
- */
+/** A value as a fixture line carries it whole, a path with backslashes or spaces among them: the library's own quoting, which `words` reads back as the one word; a plain word stays as it is. */
+export function word(value: string): string {
+  return quote([value]);
+}
+
+/** What stands for an expression a template fills in, in a text of source as its string reads: a character no word is made of, so a word of it alone is an expression, and a word that holds one keeps its own letters beside it. */
 export const FILLED = "\u0000";
 
 /** The names of poplin's commands, as the command table has them, the ones at a provider included. */

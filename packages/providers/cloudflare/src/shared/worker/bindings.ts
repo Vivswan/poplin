@@ -37,10 +37,7 @@ export interface Bindings {
   /** The key poplin keeps for the Cloudflare API, unchecked: a secret of the Worker, which no deploy names and none removes. A Worker without it holds no key. */
   readonly KEPT_KEY: unknown;
 
-  /**
-   * The key that reaches the objects of the bucket poplin made from outside the Worker, unchecked: a second secret, kept as the first is. A Worker without it takes every file of an upload itself; one on a bucket of the
-   * person's own holds none, and issues that bucket's own tickets where `STORAGE` says its uploads go straight.
-   */
+  /** A second secret, kept as the first: the key that reaches the bucket poplin made from outside the Worker, unchecked. Without it the Worker takes every file itself; an own bucket holds none, its tickets issued where `STORAGE` says they go straight. */
   readonly UPLOAD_KEY: unknown;
 
   /** The bucket of the person's own the Worker keeps its files in, as the install wrote it; absent for an install whose files are in `SITES`. */

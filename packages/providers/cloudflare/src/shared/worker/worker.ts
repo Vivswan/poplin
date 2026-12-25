@@ -220,11 +220,12 @@ async function answerFailure(request: Request, env: Bindings, error: unknown, fa
 }
 
 /**
- * What of the bindings an instance's storage is built from, as one text that is compared in memory and never printed, logged, or answered: the variable's value and the key's whole text,
- * so that a key whose secret alone was replaced signs the next request.
+ * What of the bindings an instance's storage is built from, as one text that is compared in memory and never printed, logged, or answered: the variable and the key, each with whether it is set, since
+ * a JSON null is a value too, so that a key whose secret alone was replaced signs the next request; and whether a bucket is bound beside them, so that one bound after the start meets the refusal of two
+ * places at the next request.
  */
 function storagePrint(env: Bindings): string {
-  return JSON.stringify([env.STORAGE ?? null, env.STORAGE_KEY ?? null]);
+  return JSON.stringify([env.STORAGE !== undefined, env.STORAGE ?? null, env.STORAGE_KEY !== undefined, env.STORAGE_KEY ?? null, env.SITES !== undefined]);
 }
 
 /** What the instance is given, with the runtime's own clock and `fetch` wherever a part is left out. */

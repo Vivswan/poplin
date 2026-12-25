@@ -313,14 +313,15 @@ function readKeys(env: Bindings, accountId: string, outside: Outside): Keys {
   return { kept, uploadKey, direct };
 }
 
-/** Where the Worker keeps its files, read once from its bindings: R2 through its binding, or a bucket of the person's own through the variable and the key the install wrote. */
+/**
+ * Where the Worker keeps its files, read once from its bindings: R2 through its binding, or a bucket of the person's own through the variable and the key the install wrote.
+ * `direct` answers the tickets of an upload whose files go to the bucket straight, `undefined` while they pass through the Worker.
+ */
 interface Storage {
   readonly store: ObjectStore;
   readonly fact: StorageFact;
   readonly placed: PlacedStorage;
   readonly limits: FreeLimits;
-
-  /** Answers the tickets of an upload whose files go to the bucket straight; `undefined` while they pass through the Worker. */
   readonly direct: () => Tickets | undefined;
 }
 
@@ -342,7 +343,8 @@ function readStorage(env: Bindings, outside: Outside, direct: () => Tickets | un
   if (env.STORAGE === undefined) {
     if (env.SITES === undefined) return { ok: false, failure: { kind: "unset" } };
 
-    return { store: new R2Store(env.SITES), fact: { kind: "provider-bucket", bucket: INSTALL_OBJECTS.bucket }, placed: { kind: "r2" }, limits: FREE_LIMITS, direct };
+    // The binding carries no bucket name, and a Worker may be bound to a bucket of another name: the fact names none.
+    return { store: new R2Store(env.SITES), fact: { kind: "provider-bucket" }, placed: { kind: "r2" }, limits: FREE_LIMITS, direct };
   }
 
   // Two buckets bound say two places for the files: the install refuses such a Worker, and so does its start, lest it serve one bucket where the other was meant.

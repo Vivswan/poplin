@@ -512,10 +512,7 @@ const CONTRARY_CHOSEN = { POPLIN_ACCOUNT: "fedcba9876543210fedcba9876543210", PO
 /** How a line chose the account and the subdomain: by their options, which every command named next repeats (an install's the subdomain); or not at all, left to the environment, which the next run shares. */
 type Chose = "line" | "environment";
 
-/**
- * The account and the subdomain as a line gives them, or as its environment does, with that environment; and what a run of the command named next reads under the contrary variables: the line's own, which the command
- * carries, or the contrary ones, since the command leaves the environment's out.
- */
+/** The account and the subdomain as a line gives them, or as its environment does, with that environment, and what the command named next reads under contrary variables: the line's own, which it carries, else the contrary ones. */
 const CHOSEN = {
   line: {
     where: { account: { value: ACCOUNT, from: "line" }, subdomain: { value: "chosen", from: "line" } },
@@ -564,7 +561,7 @@ describe("the commands named as next steps", () => {
   // One word the named command does not take, or one left to a default the environment overrides, is a line that fails or installs elsewhere; this would show only when a person ran it.
   for (const [work, storage] of ROWS) {
     test(`the ${work} command for a place whose files go to ${storage} parses with its own options under contrary variables, and reads the place back`, () => {
-      const read = PROVIDER.read({ flags: new Map(PLACES[storage].flags), env: PLACES[storage].env });
+      const read = PROVIDER.read({ flags: new Map(PLACES[storage].flags), env: PLACES[storage].env, work: "install" });
       if (!read.ok) throw new Error(`the place was not read: ${JSON.stringify(read)}`);
 
       const command = render(stepOf(work === "uninstall" ? "remove" : work), lineAt(PROVIDER, read.where)).command;
@@ -755,7 +752,7 @@ describe("the commands named as next steps", () => {
   // A folder name the provider joined as it was, and the writer quoted, would read back as two places.
   test("a held Worker's words name no command line, and the next step made of the place the look resolved parses back to it, with the folder of the person's own in it", async () => {
     const flags = [...PLACES.s3.flags.filter(([flag]) => flag !== "prefix"), ["prefix", "team-notes/"] as const];
-    const read = installer.read({ flags: new Map(flags), env: KEY_ENV });
+    const read = installer.read({ flags: new Map(flags), env: KEY_ENV, work: "install" });
     if (!read.ok) throw new Error(`the place was not read: ${JSON.stringify(read)}`);
 
     const world = await worldOf(fresh({ noWorker: false, bindings: MARKS.slice(3) }));
@@ -783,7 +780,7 @@ describe("the stops a plan reader makes, and the install's block for a release i
 
   /** The place a line names, with the account and the subdomain chosen as said. */
   function placeFor(storage: keyof typeof PLACES, chose: keyof typeof CHOSEN): Where {
-    const read = PROVIDER.read({ flags: new Map(PLACES[storage].flags), env: { ...PLACES[storage].env, ...CHOSEN[chose].env } });
+    const read = PROVIDER.read({ flags: new Map(PLACES[storage].flags), env: { ...PLACES[storage].env, ...CHOSEN[chose].env }, work: "install" });
     if (!read.ok) throw new Error(`the place was not read: ${JSON.stringify(read)}`);
 
     return { ...(read.where as Where), ...CHOSEN[chose].where };
@@ -846,7 +843,7 @@ describe("the stops a plan reader makes, and the install's block for a release i
 
   // Drift: the world's hook sent only path-addressed requests to the bucket in memory; a look at a host-addressed bucket went to the release's files and read the bucket as none at the endpoint.
   test.each(["path", "host"] as const)("a bucket of the person's own reached by its %s is looked at the same way: an empty folder, so an install may start", async (addressing) => {
-    const read = installer.read({ flags: new Map([...PLACES.s3.flags.filter(([flag]) => flag !== "addressing"), ["addressing", addressing]]), env: KEY_ENV });
+    const read = installer.read({ flags: new Map([...PLACES.s3.flags.filter(([flag]) => flag !== "addressing"), ["addressing", addressing]]), env: KEY_ENV, work: "install" });
     if (!read.ok) throw new Error(`the place was not read: ${JSON.stringify(read)}`);
 
     const world = await worldOf(fresh(), bucketOf(read.where));
@@ -857,10 +854,10 @@ describe("the stops a plan reader makes, and the install's block for a release i
 
   // Drift: a question of the key alone, left open by the line, dropped the place from the stop that names the command going on: an agent that followed it was asked everything again, or installed where the environment said.
   test("a line that names a bucket of the person's own and no key is read as that place with the key's question open, so a stop at the question names the place", () => {
-    const whole = installer.read({ flags: new Map(PLACES.s3.flags), env: KEY_ENV });
+    const whole = installer.read({ flags: new Map(PLACES.s3.flags), env: KEY_ENV, work: "install" });
     if (!whole.ok) throw new Error(`the place was not read: ${JSON.stringify(whole)}`);
 
-    const open = installer.read({ flags: new Map(PLACES.s3.flags), env: {} });
+    const open = installer.read({ flags: new Map(PLACES.s3.flags), env: {}, work: "install" });
 
     expect(open).toMatchObject({ ok: false, why: "open", at: { ...whole.where, storageKey: undefined } });
     expect(!open.ok && open.why === "open" ? open.open.map((question) => question.key) : []).toEqual(["storage_key"]);
@@ -869,7 +866,7 @@ describe("the stops a plan reader makes, and the install's block for a release i
   // Drift: a line with the account, the subdomain, and every storage option but no place left the place's question open with nothing beside it: the stop named a bare install, which took R2 by default and the environment's account.
   test("a line that names everything but the place is read with the place's question open and what was said beside it, which the install's words carry without the place", () => {
     const flags = new Map([...PLACES.s3.flags.filter(([flag]) => flag !== "domain"), ["account", ACCOUNT], ["subdomain", "chosen"]] as const);
-    const read = installer.read({ flags, env: KEY_ENV });
+    const read = installer.read({ flags, env: KEY_ENV, work: "install" });
     const words = !read.ok && read.why === "open" && read.at !== undefined ? installer.placeWords(read.at, "install") : [];
 
     expect([!read.ok && read.why === "open" ? read.open.map((question) => question.key) : [], words.slice(0, 4), words.includes("--domain"), words.includes("--no-domain")]).toEqual([
@@ -878,7 +875,7 @@ describe("the stops a plan reader makes, and the install's block for a release i
       false,
       false,
     ]);
-    const whole = installer.read({ flags: new Map(PLACES.s3.flags), env: KEY_ENV });
+    const whole = installer.read({ flags: new Map(PLACES.s3.flags), env: KEY_ENV, work: "install" });
 
     expect(words.slice(4)).toEqual(whole.ok ? installer.placeWords(whole.where, "install").slice(2) : []);
   });
@@ -890,6 +887,11 @@ describe("where a command line of poplin's is written in source", () => {
 
   /** The source of every package and every provider. */
   const SOURCES = ["packages/*/src/**/*.ts", "packages/*/src/**/*.tsx", "packages/providers/*/src/**/*.ts"];
+
+  /** Every file of the repository a pattern names, as the repository names it, with slashes: the glob walks on the platform's own separator. */
+  async function* sources(pattern: string): AsyncGenerator<string> {
+    for await (const file of new Bun.Glob(pattern).scan({ cwd: ROOT })) yield file.replaceAll("\\", "/");
+  }
 
   /** The words a written command line starts with: the program as `npx` runs it, or at its newest version. */
   const COMMAND_LINE = /npx poplin|poplin@latest/;
@@ -917,7 +919,7 @@ describe("where a command line of poplin's is written in source", () => {
   test("every line of code that writes a command of poplin's is listed by its file, comments aside, so that a new one is read for the place it carries before it is taken", async () => {
     const found: Record<string, number> = {};
     for (const pattern of SOURCES) {
-      for await (const file of new Bun.Glob(pattern).scan({ cwd: ROOT })) {
+      for await (const file of sources(pattern)) {
         const lines = readFileSync(join(ROOT, file), "utf8").split("\n").filter((line) => !COMMENT_LINE.test(line) && COMMAND_LINE.test(line)).length;
         if (lines > 0) found[file] = lines;
       }
@@ -1250,7 +1252,7 @@ describe("where a command line of poplin's is written in source", () => {
   test("no file of the install family or of the provider writes a command line of poplin's but the one module, the help pages, and the Worker's answers: every printed command is that module's rendering of the line", async () => {
     const found: string[] = [];
     for (const pattern of ["packages/cli/src/install/**/*.ts", "packages/providers/cloudflare/src/**/*.ts"]) {
-      for await (const file of new Bun.Glob(pattern).scan({ cwd: ROOT })) {
+      for await (const file of sources(pattern)) {
         if (!WRITES_COMMANDS.has(file)) found.push(...commandLinesOf(readFileSync(join(ROOT, file), "utf8"), file));
       }
     }
@@ -1261,7 +1263,7 @@ describe("where a command line of poplin's is written in source", () => {
   test("every call of the one function that words a place is listed by its file, so that a new emitter is read for the place it is given", async () => {
     const found: Record<string, number> = {};
     for (const [pattern, call] of [["packages/cli/src/**/*.ts", EMITTER_CALL.cli], ["packages/providers/*/src/**/*.ts", EMITTER_CALL.provider]] as const) {
-      for await (const file of new Bun.Glob(pattern).scan({ cwd: ROOT })) {
+      for await (const file of sources(pattern)) {
         const lines = readFileSync(join(ROOT, file), "utf8").split("\n").filter((line) => !COMMENT_LINE.test(line) && !line.includes("function ") && call.test(line)).length;
         if (lines > 0) found[file] = lines;
       }

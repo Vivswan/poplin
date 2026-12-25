@@ -3,10 +3,7 @@
 /** What a row says of a bucket or a database that no Worker is bound to: neither carries a mark, so its name is all that matched it. */
 export const BY_NAME = "matched by its name alone";
 
-/**
- * Every value an install and a repair write. A record with a comment starting `recordMark` and a rule with one of the refs are poplin's.
- * The last rows are the Worker's own: its Workflow, its log, its variables, its two keys, and the bucket of the person's own with its key.
- */
+/** Every value an install and a repair write: a record whose comment starts `recordMark` and a rule with one of the refs are poplin's; the last rows are the Worker's own: its Workflow, log, variables, two keys, and the person's own bucket with its key. */
 export const INSTALL_OBJECTS = {
   recordMark: "poplin: ",
   wildcardComment: "poplin: every site",

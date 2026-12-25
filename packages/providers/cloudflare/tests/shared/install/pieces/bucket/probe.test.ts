@@ -6,8 +6,10 @@ import { AFTER_STOP_MS, LAST_WORDS_MS } from "@poplin/core/src/install/installer
 import { folderOf, probeOwnBucket } from "../../../../../src/shared/install/pieces/bucket/probe";
 import { laxTaken } from "../../support/fake-reach";
 
-/** The bucket the probe is told of, and the key it signs with. */
+/** The bucket the probe is told of. */
 const BUCKET = { bucket: "my-bucket", endpoint: "https://s3.example.com", region: "us-east-1", addressing: "path", prefix: "poplin/" } as const;
+
+/** The key it signs with. */
 const KEY = { id: "AKIAEXAMPLE", secret: "example-secret-of-the-probe-test" } as const;
 
 /**
@@ -17,6 +19,9 @@ const KEY = { id: "AKIAEXAMPLE", secret: "example-secret-of-the-probe-test" } as
 function reachOf(fetch: (request: Request) => Promise<Response>, despite: (request: Request) => Promise<Response> = fetch, stopped: AbortSignal = new AbortController().signal): Reach {
   return { fetch: (input, init) => fetch(new Request(input, init)), fetchDespiteStop: (input, init) => despite(new Request(input, init)), stopped, now: () => 0, sleep: async () => undefined };
 }
+
+/** The words of a write the bucket, or a gateway before it, failed, which it may have taken all the same. */
+const UNSURE = "the bucket, or a gateway before it, failed a signed write, which it may have taken";
 
 /** The error a fetch rejects with once the run was stopped. */
 const CANCEL = new DOMException("The operation was aborted.", "AbortError");
@@ -74,35 +79,25 @@ describe("what the probe tells of a bucket", () => {
     expect([probed.ok, !probed.ok && probed.why.startsWith(why), probed.ok ? undefined : probed.why.includes(KEY.id)]).toEqual([false, true, false]);
   });
 
-  // Drift: an upload's files go to the bucket straight only where the bucket checks what the Worker would: the hash, and that a key is written once. A lax bucket would otherwise take a corrupt or a doubled file in silence.
-  // The lax bucket answers as the strict one does, but for the one check it skips: it takes any hash, or it writes a key it holds again.
-  test.each([
-    ["takes a signed write with the wrong hash", async (request: Request, _strict: () => Promise<Response>, fake: ReturnType<typeof fakeS3>): Promise<Response> => (request.method === "PUT" ? laxTaken(fake, BUCKET.bucket, request) : _strict())],
-    [
-      "writes a key twice",
-      async (request: Request, strict: () => Promise<Response>, fake: ReturnType<typeof fakeS3>): Promise<Response> => {
-        const answer = await strict();
-
-        return request.method === "PUT" && answer.status === 412 ? laxTaken(fake, BUCKET.bucket, request) : answer;
-      },
-    ],
-  ])("a bucket that %s keeps the uploads with the Worker, and says so", async (_name, lax) => {
+  // Drift: an upload's files go to the bucket straight only where the bucket writes a key once; one that writes a key it holds again would take a doubled file in silence, so its uploads pass through the Worker.
+  // The lax bucket answers as the strict one does, but for the one check it skips: it writes a key it holds again.
+  test("a bucket that writes a key twice keeps the uploads with the Worker, and says so", async () => {
     const fake = bucketOf();
-    const bucket = async (request: Request): Promise<Response> => lax(request, () => fake.fetch(request.clone()), fake);
+    const bucket = async (request: Request): Promise<Response> => {
+      const answer = await fake.fetch(request.clone());
 
-    expect([await probeOwnBucket(BUCKET, KEY, reachOf(bucket), "apply"), [...fake.objects.keys()]]).toEqual([{ ok: true, direct: false, why: "the bucket took a signed upload with the wrong hash, or a second one for the same key" }, []]);
-  });
-
-  // Drift: a lax bucket's first write is taken, and the probe once asked nothing more of it: a key that may write and not read passed as one whose uploads go through the Worker, which serves every page by a read.
-  test("a lax bucket that takes the wrong hash is read back all the same: a key the bucket refuses to read with fails it, and the probe's object is removed", async () => {
-    const fake = bucketOf();
-    const unreadable = async (request: Request): Promise<Response> => {
-      if (request.method === "PUT") return laxTaken(fake, BUCKET.bucket, request);
-
-      return request.method === "HEAD" ? new Response(null, { status: 403 }) : fake.fetch(request);
+      return request.method === "PUT" && answer.status === 412 ? laxTaken(fake, BUCKET.bucket, request) : answer;
     };
 
-    expect([await probeOwnBucket(BUCKET, KEY, reachOf(unreadable), "apply"), [...fake.objects.keys()]]).toEqual([{ ok: false, why: "the key may write to the bucket and not read from it" }, []]);
+    expect([await probeOwnBucket(BUCKET, KEY, reachOf(bucket), "apply"), [...fake.objects.keys()]]).toEqual([{ ok: true, direct: false, why: "the bucket took a second signed upload for the same key" }, []]);
+  });
+
+  // Drift: a bucket that took the wrong hash passed as one whose uploads go through the Worker. The Worker trusts a bucket's check of a write's hash, so such a bucket kept wrong bytes unseen, straight or through it.
+  test("a bucket that takes a signed write with the wrong hash is refused, in words that say to pick one that checks, and the write it took is removed", async () => {
+    const fake = bucketOf();
+    const lax = async (request: Request): Promise<Response> => (request.method === "PUT" ? laxTaken(fake, BUCKET.bucket, request) : fake.fetch(request));
+
+    expect([await probeOwnBucket(BUCKET, KEY, reachOf(lax), "apply"), [...fake.objects.keys()], fake.asked]).toEqual([{ ok: false, why: "the bucket does not check the hash of a write: pick one that does" }, [], ["list", "delete"]]);
   });
 
   test("a dry run lists once and writes nothing; the run writes the probe's object under the folder and removes it", async () => {
@@ -250,7 +245,7 @@ describe("what the probe tells of a bucket", () => {
     expect([await probeOwnBucket(BUCKET, KEY, reachOf(unreadable), "apply"), [...fake.objects.keys()]]).toEqual([{ ok: false, why: "the key may write to the bucket and not read from it" }, []]);
   });
 
-  test("a third write the bucket answers with neither 412 nor a success fails the probe, and nothing the probe wrote is left behind", async () => {
+  test("a third write the bucket answers with neither 412 nor a success fails the probe as a write it may have taken, and nothing the probe wrote is left behind", async () => {
     const fake = bucketOf();
     let puts = 0;
     const flaky = async (request: Request): Promise<Response> => {
@@ -261,7 +256,7 @@ describe("what the probe tells of a bucket", () => {
       return puts === 3 ? new Response(null, { status: 503 }) : fake.fetch(request);
     };
 
-    expect([await probeOwnBucket(BUCKET, KEY, reachOf(flaky), "apply"), [...fake.objects.keys()]]).toEqual([{ ok: false, why: "the bucket gave no usable answer" }, []]);
+    expect([await probeOwnBucket(BUCKET, KEY, reachOf(flaky), "apply"), [...fake.objects.keys()]]).toEqual([{ ok: false, why: UNSURE }, []]);
   });
 
   // Drift: the probe dropped each answer's body before it read the status, so a body that would not be dropped lost a taken write: the probe said the endpoint did not answer, and left its object behind.
@@ -277,10 +272,52 @@ describe("what the probe tells of a bucket", () => {
     expect([await probeOwnBucket(BUCKET, KEY, reachOf(stuck), "apply"), [...fake.objects.keys()], fake.asked]).toEqual([{ ok: true, direct: true }, [], ["list", "put", "put", "head", "put", "delete"]]);
   });
 
-  test("a network failure before any write was taken removes nothing and says the endpoint did not answer", async () => {
+  // Drift: a write whose answer was lost, or came back as a failure of the bucket's own, counted as not taken, so the probe removed nothing; where the bucket had committed it, the next install found a leftover
+  // and asked for --adopt. The first write carries the wrong hash and is refused as usual; the second is the one the bucket takes before its answer goes astray.
+  test.each([
+    ["the first write's answer lost before it reached the bucket", 1, () => Promise.reject(new TypeError("fetch failed")), "no answer from the endpoint", ["list", "delete"], 0],
+    ["the second write's answer lost after the bucket took it", 2, () => Promise.reject(new TypeError("fetch failed")), "no answer from the endpoint", ["list", "put", "put", "delete"], 1],
+    ["the second write's answer replaced by a gateway's 502 after the bucket took it", 2, () => Promise.resolve(new Response(null, { status: 502 })), UNSURE, ["list", "put", "put", "delete"], 1],
+  ])("%s: the write is removed all the same, and the probe says what it saw", async (_what, lost, answer, why, asked, held) => {
     const fake = bucketOf();
-    const dropped = async (request: Request): Promise<Response> => (request.method === "PUT" ? Promise.reject(new TypeError("fetch failed")) : fake.fetch(request));
+    let puts = 0;
+    let heldAtLoss = -1;
+    const dropped = async (request: Request): Promise<Response> => {
+      if (request.method !== "PUT") return fake.fetch(request);
+      puts += 1;
+      if (puts !== lost) return fake.fetch(request);
+      if (lost > 1) await fake.fetch(request);
+      heldAtLoss = fake.objects.size;
 
-    expect([await probeOwnBucket(BUCKET, KEY, reachOf(dropped), "apply"), fake.asked]).toEqual([{ ok: false, why: "no answer from the endpoint" }, ["list"]]);
+      return answer();
+    };
+
+    expect([await probeOwnBucket(BUCKET, KEY, reachOf(dropped), "apply"), fake.asked, heldAtLoss, [...fake.objects.keys()]]).toEqual([{ ok: false, why }, asked, held, []]);
+  });
+
+  // Drift: a refused cleanup of a write the bucket may not have taken said the key may write and not delete, where the refusal alone was known; the object is named as one that may remain.
+  test("a refused cleanup of a write whose answer was lost before the bucket says the bucket refused it, and names the object that may remain, claiming nothing of the key's writing", async () => {
+    const fake = bucketOf();
+    const refusing = async (request: Request): Promise<Response> => {
+      if (request.method === "PUT") throw new TypeError("fetch failed");
+
+      return request.method === "DELETE" ? new Response(null, { status: 403 }) : fake.fetch(request);
+    };
+    const probed = await probeOwnBucket(BUCKET, KEY, reachOf(refusing), "apply");
+
+    expect([probed.ok, !probed.ok && /^the bucket refused the probe's cleanup; its object, if the bucket took the write, is left under the folder as poplin-probe-[\w-]+$/.test(probed.why), fake.asked]).toEqual([false, true, ["list"]]);
+  });
+
+  // Drift: the probe waited for each answer's body to be dropped, so a body whose cancel never settles held the probe, and the run, past a stop.
+  test("a taken write whose answer's body is never dropped still counts as taken, and the probe goes on without waiting for it", async () => {
+    const fake = bucketOf();
+    const stuck = async (request: Request): Promise<Response> => {
+      const answer = await fake.fetch(request);
+      if (request.method !== "PUT" || answer.status >= 300) return answer;
+
+      return new Response(new ReadableStream({ cancel: () => new Promise<void>(() => undefined) }), { status: answer.status, headers: answer.headers });
+    };
+
+    expect([await probeOwnBucket(BUCKET, KEY, reachOf(stuck), "apply"), [...fake.objects.keys()], fake.asked]).toEqual([{ ok: true, direct: true }, [], ["list", "put", "put", "head", "put", "delete"]]);
   });
 });

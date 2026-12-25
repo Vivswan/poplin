@@ -92,10 +92,7 @@ export interface Account {
   /** What each call of `repair` was handed. */
   readonly repairs: { readonly found: Whole<Place>; readonly where: Where; readonly mend: Mend }[];
 
-  /**
-   * A wait the host asks for, which the call waits through its reach with the line that says so; no wait unless given: in which call, for how many seconds, and whether after the rows the call said, which is before them unless said.
-   * In `find` it is each look after the first, as a token that shows two accounts is looked with again at the one chosen.
-   */
+  /** A wait the host asks for, waited through the call's reach with the line that says so; none unless given: in which call (in `find`, each look after the first), for how many seconds, and whether after the rows the call said, before them unless said. */
   rests: { readonly in: "find" | "install" | "repair" | "remove"; readonly seconds: number; readonly afterRows?: true } | undefined;
 }
 

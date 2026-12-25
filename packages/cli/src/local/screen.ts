@@ -207,6 +207,7 @@ interface Said {
 
 /** A piece of work that the spinner draws on one row of the terminal. */
 interface Drawn {
+  /** Tells a drawn piece from a said one. */
   readonly draws: true;
 
   /** Whether a line took the row in this turn, and the work has not said since that it goes on. */
@@ -236,8 +237,10 @@ interface Spinning {
  * So a piece that is one of the first two, whoever wrote it, is held until the next piece comes.
  */
 class Joined extends Writable {
+  /** The terminal's stream the pieces go to. */
   readonly #to: NodeJS.WriteStream;
 
+  /** The pieces held back until the next one comes. */
   #held = "";
 
   constructor(to: NodeJS.WriteStream) {

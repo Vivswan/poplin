@@ -12,8 +12,13 @@ import { ACCOUNT, type Account, answer, emptyAccount, KEPT, KEY_VALUE_START, OTH
 import { LAYOUT, layoutOf } from "../shared/install/support/layouts";
 import { type Page, readPage } from "../../../../../tests/support/markdown-page";
 
+/** The settings every install here is checked against. */
 const STORED: DomainSettings = { users: ["owner@example.com" as Login], alert_users: [], outside_pages: "blocked", search_engines_allowed: false, block_bots: "auto", provider_logs: true };
+
+/** Answers those settings, as a plug reads them. */
 const SETTINGS = async (): Promise<DomainSettings> => STORED;
+
+/** What a plug answers a token it refuses. */
 const REFUSED = { ok: false, refusal: "token" } as const;
 
 /** The files of every install here are in the bucket the install made. */

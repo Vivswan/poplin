@@ -6,6 +6,7 @@ import type { SiteObject } from "../../../core/src/actions/sites/site-object";
 import type { Login } from "../../../core/src/auth/logins";
 import { defaultSettings } from "../../../core/src/records/settings";
 import { columns, GAP, OLD_ADDRESS } from "../../src/commands/text";
+import { word } from "./support/command-line";
 import { type Bench, cleanUp, folderOf, jsonOf, openBench } from "./support/harness";
 
 /** A file name of three letters that each take two cells of a terminal. */
@@ -71,8 +72,8 @@ describe("oldAddressRows", () => {
   // Drift: a row would say an old address redirects where the install serves the site there, or name no address that stopped working: the row is a promise about a link somebody holds.
   test.each(CHANGES)("after %s each old address does what its row says", async (_why, flag, change, rows) => {
     const bench = await openBench();
-    const before = jsonOf(await bench.run(`${folderOf("report", { "index.html": HOME })} ${flag} --json`)).site as SiteObject;
-    const ran = await bench.run(change.replace("SITE", before.label).replace("FOLDER", folderOf("second", { "index.html": HOME })));
+    const before = jsonOf(await bench.run(`${word(folderOf("report", { "index.html": HOME }))} ${flag} --json`)).site as SiteObject;
+    const ran = await bench.run(change.replace("SITE", before.label).replace("FOLDER", word(folderOf("second", { "index.html": HOME }))));
     const said = ran.out.map((line) => line.split(GAP).flatMap((cell) => (cell.trim() === "" ? [] : [cell.trim()])));
     const words = new Map<string, string>(Object.entries(OLD_ADDRESS).map(([says, word]) => [word.apply, says]));
     const claims = said.flatMap(([done = "", ...rest]) => (words.has(done) ? [[words.get(done) ?? "", (rest.at(-1) ?? "").replace(/^from /, "")]] : []));
@@ -84,7 +85,7 @@ describe("oldAddressRows", () => {
   // Drift: a dry run would say in the words of a run what an address does, as if the change were made.
   test("a dry run says what each old address would do", async () => {
     const bench = await openBench();
-    const { label, addresses } = jsonOf(await bench.run(`${folderOf("report", { "index.html": HOME })} --public --json`)).site as SiteObject;
+    const { label, addresses } = jsonOf(await bench.run(`${word(folderOf("report", { "index.html": HOME }))} --public --json`)).site as SiteObject;
 
     expect((await bench.run(`set ${label} --name notes --dry-run`)).out[2]).toBe(`would still serve  ${addresses.site}`);
     expect((await bench.run(`set ${label} --private --dry-run`)).out.slice(1, 3)).toEqual([`would redirect  from ${addresses.site}`, `would revoke    ${addresses.public}`]);

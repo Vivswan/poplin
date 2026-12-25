@@ -40,10 +40,7 @@ export interface CommandWords {
   /** The options a person may reach for that belong elsewhere, each with the line that says where. */
   readonly elsewhere: Readonly<Record<string, string>>;
 
-  /**
-   * The options of another command a person may reach for, each with the fix that names that command: the line is read whole first, so the fix carries the line's place and choices.
-   * An option whose fix names no command, or a fixed one, goes in `elsewhere`.
-   */
+  /** The options of another command a person may reach for, each with the fix that names that command, carrying the line's place and choices, since the line is read whole first; one whose fix names no command, or a fixed one, goes in `elsewhere`. */
   readonly strays?: Readonly<Record<string, (line: Line) => string>>;
 
   /** Set on a command whose line may leave the provider out where the package carries one: that provider's options are then the line's own. */
@@ -111,7 +108,7 @@ function givenTo(provider: Provider, work: CommandWords["work"], typed: Typed, e
   const taken = optionsOf(provider, work);
   const others = provider.options.flatMap((row) => (taken.includes(row) || row.variable === null ? [] : [row.variable]));
 
-  return { flags: typed, env: Object.fromEntries(Object.entries(env).filter(([name]) => !others.includes(name))) };
+  return { flags: typed, env: Object.fromEntries(Object.entries(env).filter(([name]) => !others.includes(name))), work };
 }
 
 /** The place a provider reads off a line, whole or as far as the line gave it, a reading it refused included; `undefined` where it gave none. */
@@ -490,9 +487,7 @@ function withoutProvider<Plan extends object>(read: Read, canAsk: boolean, comma
 }
 
 /**
- * Read the words after an install command into what they ask for.
- *
- * A run asks nothing when `--yes` or `--token-stdin` is given, or when no person can be asked.
+ * Read the words after an install command into what they ask for. A run asks nothing when `--yes` or `--token-stdin` is given, or when no person can be asked.
  *
  * @param providers - the providers the built package carries: the first word before the terminator that names one is the provider, and each declares the options the line then takes
  * @param machine - the machine the line is read on: whether a person is there to answer a question; its `process.platform`, which says how a user on a command named next is written;

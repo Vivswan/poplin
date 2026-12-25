@@ -41,8 +41,10 @@ const OWN_BUCKET_FLAGS = [
 /** That bucket as the install reads it. */
 const OWN_BUCKET = { bucket: "my-bucket", endpoint: "https://s3.example.com", region: "us-east-1", addressing: "path", prefix: "poplin/" } as const;
 
-/** A key of that bucket, made up, and the variables that give it. */
+/** A key of that bucket, made up. */
 const KEY_GIVEN = { id: "AKIAEXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" } as const;
+
+/** The variables that give it. */
 const KEY_ENV = { POPLIN_STORAGE_KEY_ID: KEY_GIVEN.id, POPLIN_STORAGE_KEY_SECRET: KEY_GIVEN.secret } as const;
 
 /** An install under the domain whose files go to that bucket. */
@@ -173,7 +175,7 @@ function tokenOf(text: string): Token {
 
 /** Read a place from options and variables a test wrote by hand; a refusal is a mistake in the test. */
 function placeOf(given: { readonly flags?: readonly (readonly [string, string | true])[]; readonly env?: Readonly<Record<string, string>> }): Where {
-  const read = installer.read({ flags: new Map(given.flags ?? []), env: given.env ?? {} });
+  const read = installer.read({ flags: new Map(given.flags ?? []), env: given.env ?? {}, work: "install" });
   if (!read.ok) throw new Error(`the test's place was refused: ${JSON.stringify(read)}`);
 
   return read.where;
@@ -488,7 +490,7 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("a new install, %s",
 
 /** What the Direct uploads row says: on a dry run, that the run decides; on the run, what the probe found. */
 const DIRECT = {
-  planned: "decided by the install: on where the bucket checks a signed upload's hash and writes a key once, off otherwise",
+  planned: "decided by the install: on where the bucket writes a key once, off where it writes one twice; one that takes a signed upload with the wrong hash is refused",
   on: "on: an upload's files go to the bucket straight",
 } as const;
 
@@ -991,11 +993,11 @@ describe("the provider's own answers", () => {
   // Drift: the key is asked for at the terminal and named to a program, by the same questions. One left out of the list a program sees stops that program one answer at a time; one asked with the place's own question would be the place's answer.
   test("with a bucket of the person's own and no key, the key's question is open beside the place's, is asked once the place is answered, and asks the secret after the id", () => {
     const open = (given: Parameters<typeof placeOf>[0]): string[] => {
-      const read = installer.read({ flags: new Map(given.flags ?? []), env: given.env ?? {} });
+      const read = installer.read({ flags: new Map(given.flags ?? []), env: given.env ?? {}, work: "install" });
 
       return read.ok || read.why !== "open" ? [] : read.open.map((question) => `${question.key}: ${question.give}`);
     };
-    const read = installer.read({ flags: new Map(OWN_BUCKET_FLAGS), env: {} });
+    const read = installer.read({ flags: new Map(OWN_BUCKET_FLAGS), env: {}, work: "install" });
     const [place] = read.ok || read.why !== "open" ? [] : read.open;
     const asked = place?.answer("example.com");
     const [id] = asked === undefined || asked.ok || asked.why !== "open" ? [] : asked.open;
@@ -1014,14 +1016,16 @@ describe("the provider's own answers", () => {
   });
 
   // Drift: a repair's line names no bucket, so no question can ask for the other half of the key; dropped, a half would leave the Worker's key as it was with the run saying nothing.
+  // A removal reads no key at all: half a key in the environment stopped an uninstall's dry run on a usage error about a key it never uses.
   test.each([
     ["the id alone", { POPLIN_STORAGE_KEY_ID: KEY_GIVEN.id }, "POPLIN_STORAGE_KEY_ID is set and POPLIN_STORAGE_KEY_SECRET is not: the key's two variables are set together"],
     ["the secret alone", { POPLIN_STORAGE_KEY_SECRET: KEY_GIVEN.secret }, "POPLIN_STORAGE_KEY_SECRET is set and POPLIN_STORAGE_KEY_ID is not: the key's two variables are set together"],
-  ])("refuses %s of the key where no bucket is named, in one line that quotes no value, with the place the line named kept beside the refusal", (_name, env, refused) => {
-    const read = installer.read({ flags: new Map([["domain", "example.com"]]), env });
-    const kept = !read.ok && read.why === "refused" && read.at !== undefined && "kind" in read.at ? { ...read, at: read.at.kind } : read;
+  ])("refuses %s of the key where no bucket is named, for an install and a repair, in one line that quotes no value, with the place kept beside the refusal; a removal reads past it", (_name, env, refused) => {
+    const readFor = (work: "install" | "repair" | "remove"): ReturnType<typeof installer.read> => installer.read({ flags: new Map([["domain", "example.com"]]), env, work });
+    const [install, repair, remove] = [readFor("install"), readFor("repair"), readFor("remove")];
+    const kept = (read: ReturnType<typeof installer.read>): unknown => (!read.ok && read.why === "refused" && read.at !== undefined && "kind" in read.at ? { ...read, at: read.at.kind } : read);
 
-    expect([kept, JSON.stringify(read).includes(KEY_GIVEN.secret)]).toEqual([{ ok: false, why: "refused", refused, at: "domain" }, false]);
+    expect([kept(install), kept(repair), remove.ok, JSON.stringify([install, repair, remove]).includes(KEY_GIVEN.secret)]).toEqual([{ ok: false, why: "refused", refused, at: "domain" }, { ok: false, why: "refused", refused, at: "domain" }, true, false]);
   });
 
   test.each([
@@ -1032,7 +1036,7 @@ describe("the provider's own answers", () => {
     ["an account that is no id", { flags: [["no-domain", true], ["account", "mine"]] }, "--account requires an account id: 32 lowercase hex characters"],
     ["a subdomain option with an empty name", { flags: [["no-domain", true], ["subdomain", ""]] }, "A workers.dev subdomain needs a name, such as your-name"],
   ] as const)("refuses %s", (_, given, refused) => {
-    expect(installer.read({ flags: new Map<string, string | true>(given.flags), env: {} })).toMatchObject({ ok: false, why: "refused", refused });
+    expect(installer.read({ flags: new Map<string, string | true>(given.flags), env: {}, work: "install" })).toMatchObject({ ok: false, why: "refused", refused });
   });
 
   // Drift: a refusal of the place itself, a domain that is none or both forms of one answer, dropped the account and the storage from the step the refusal named.
@@ -1041,14 +1045,14 @@ describe("the provider's own answers", () => {
     ["both forms of the place", [["domain", "example.com"], ["no-domain", true]], "--domain and --no-domain are mutually exclusive"],
     ["a domain with no name", [["domain", true]], "--domain requires a domain name, such as example.com"],
   ] as const)("a refusal of %s keeps the answers beside the place, the key excluded", (_name, flags, refused) => {
-    const read = installer.read({ flags: new Map<string, string | true>([...flags, ["account", "0123456789abcdef0123456789abcdef"], ...OWN_BUCKET_FLAGS]), env: KEY_ENV });
+    const read = installer.read({ flags: new Map<string, string | true>([...flags, ["account", "0123456789abcdef0123456789abcdef"], ...OWN_BUCKET_FLAGS]), env: KEY_ENV, work: "install" });
 
     expect(read).toMatchObject({ ok: false, why: "refused", refused, at: { account: { value: "0123456789abcdef0123456789abcdef", from: "line" }, storage: { kind: "s3", bucket: { bucket: "my-bucket" } }, storageKey: undefined } });
   });
 
   // Drift: a refusal of one answer beside the place dropped the place and the other answers from the step the refusal named, and a person who ran that step landed where the environment said.
   test("a refusal of one answer beside the place keeps the place and every other answer the rules take beside it", () => {
-    const read = installer.read({ flags: new Map<string, string | true>([["no-domain", true], ["account", "mine"], ["subdomain", "team"]]), env: {} });
+    const read = installer.read({ flags: new Map<string, string | true>([["no-domain", true], ["account", "mine"], ["subdomain", "team"]]), env: {}, work: "install" });
 
     expect(read).toEqual({
       ok: false,
@@ -1060,14 +1064,14 @@ describe("the provider's own answers", () => {
 
   // Drift: the provider asks nothing itself. A run that may not ask must be able to name the option, and one that may must get a place from what was typed.
   test("with neither option the one open question names its option and its variable, and takes a domain, or nothing for none", () => {
-    const read = installer.read({ flags: new Map(), env: {} });
+    const read = installer.read({ flags: new Map(), env: {}, work: "install" });
     const [question] = read.ok || read.why !== "open" ? [] : read.open;
 
     expect([question?.key, question?.name, question?.give]).toEqual(["where", "domain", "pass --domain <name> or --no-domain, or set POPLIN_DOMAIN"]);
     expect([question?.answer(""), question?.answer(" example.com ")]).toMatchObject([{ ok: true, where: { kind: "no-domain" } }, { ok: true, where: { kind: "domain", layout: { domain: "example.com" } } }]);
     expect(question?.answer("no domain")).toEqual({ ok: false, why: "refused", refused: "no domain is not a domain name" });
     // A variable set to nothing must not read as the word for none: a run would then install at another kind of address than the person meant.
-    expect(installer.read({ flags: new Map(), env: { POPLIN_DOMAIN: "" } })).toMatchObject({ ok: false, why: "open" });
+    expect(installer.read({ flags: new Map(), env: { POPLIN_DOMAIN: "" }, work: "install" })).toMatchObject({ ok: false, why: "open" });
   });
 
   // Drift: an install makes the bucket, which no repair does, so its token needs one permission more than the Domain screen's: ten with a domain, six without.

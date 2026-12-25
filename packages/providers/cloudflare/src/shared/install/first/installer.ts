@@ -106,7 +106,7 @@ const WORDS = {
   unreadUsers: "its schema does not match this CLI, so its users were not read and --user is used",
   directOff: "off: an upload's files pass through the Worker",
   directOn: "on: an upload's files go to the bucket straight",
-  directPlanned: "decided by the install: on where the bucket checks a signed upload's hash and writes a key once, off otherwise",
+  directPlanned: "decided by the install: on where the bucket writes a key once, off where it writes one twice; one that takes a signed upload with the wrong hash is refused",
   folderHeld: "holds objects that are no install's. Pick an empty folder with --prefix, or rerun with --adopt to take the folder as it is: the install writes beside them and removes only what it wrote.",
   folderHeldRecords: "holds objects under the folder, where the records left behind say the install's files are: rerun with --adopt to take the records and the folder together.",
   boundMissing: "the Worker binds a bucket the account does not have",
@@ -181,15 +181,15 @@ interface Stood {
   readonly after?: Then;
 }
 
-/** The question still open for the key of a bucket of the person's own, where the files go to one and the line gave no whole key; none otherwise. */
-function keyOpen(where: Where, given: PartialKey): Question<Where> | undefined {
-  if (where.storage.kind === "r2" || where.storageKey !== undefined) return undefined;
+/** The question still open for the key of a bucket of the person's own, where the files go to one and the line gave no whole key; none otherwise, and none for a command that reads no key, a removal. */
+function keyOpen(where: Where, given: PartialKey | undefined): Question<Where> | undefined {
+  if (given === undefined || where.storage.kind === "r2" || where.storageKey !== undefined) return undefined;
 
   return keyQuestion(given, (key) => ({ ok: true, where: { ...where, storageKey: key } }));
 }
 
 /** A place, or the question for the key it still lacks, with the place beside it: a run that stops at the question names the place in the command that goes on. */
-function placed(where: Where, given: PartialKey): Read<Where> {
+function placed(where: Where, given: PartialKey | undefined): Read<Where> {
   const open = keyOpen(where, given);
 
   return open === undefined ? { ok: true, where } : { ok: false, why: "open", open: [open], at: where };
@@ -198,9 +198,9 @@ function placed(where: Where, given: PartialKey): Read<Where> {
 /**
  * Read where an install goes from what a person typed for it: a domain, or the word for none.
  *
- * @param given - what the two variables of the key hold, which the question for the rest goes on from
+ * @param given - what the two variables of the key hold, which the question for the rest goes on from; `undefined` for a command that reads no key
  */
-function whereOf(text: string, said: Said, given: PartialKey): Read<Where> {
+function whereOf(text: string, said: Said, given: PartialKey | undefined): Read<Where> {
   const typed = text.trim().toLowerCase();
   if (typed === "" || typed === NO_DOMAIN) return placed({ kind: "no-domain", ...said }, given);
 
@@ -210,7 +210,7 @@ function whereOf(text: string, said: Said, given: PartialKey): Read<Where> {
 }
 
 /** The question of where the install answers, for a run that was given neither option. */
-function whichPlace(said: Said, given: PartialKey): Question<Where> {
+function whichPlace(said: Said, given: PartialKey | undefined): Question<Where> {
   return {
     key: "where",
     name: "domain",
@@ -295,8 +295,9 @@ function placedBeside(typed: string | undefined, at: Partly): Partly {
  * Read what a person said beside the place, each answer once: the account, the subdomain, where the files go, and the key's two variables; or the first answer that is refused, with every other the rules take beside it,
  * so the line that goes on keeps them.
  */
-function saidBy(given: Given): { readonly said: Said; readonly key: PartialKey } | Extract<Read<Where, Partly>, { readonly why: "refused" }> {
-  const [account, subdomain, storage, key] = [accountChosen(given), saidSubdomain(given), readStorageAnswer(given), readGivenKey(given.env)];
+function saidBy(given: Given): { readonly said: Said; readonly key: PartialKey | undefined } | Extract<Read<Where, Partly>, { readonly why: "refused" }> {
+  // A removal reads no key and asks for none: the key's variables, whole or half, are an install's and a repair's.
+  const [account, subdomain, storage, key] = [accountChosen(given), saidSubdomain(given), readStorageAnswer(given), given.work === "remove" ? undefined : readGivenKey(given.env)];
   const at = acceptedBeside(account, subdomain, storage);
   if (account !== undefined && "ok" in account) return { ...account, at };
 
@@ -304,17 +305,17 @@ function saidBy(given: Given): { readonly said: Said; readonly key: PartialKey }
 
   if ("refused" in storage) return { ok: false, why: "refused", refused: storage.refused, at };
 
-  if ("refused" in key) return { ok: false, why: "refused", refused: key.refused, at };
+  if (key !== undefined && "refused" in key) return { ok: false, why: "refused", refused: key.refused, at };
 
   // With the bucket named, the question for the other half follows; with none named, as at a repair, nothing asks, so a half is refused rather than dropped.
-  const half = (key.id === undefined) !== (key.secret === undefined);
+  const half = key !== undefined && (key.id === undefined) !== (key.secret === undefined);
   if (half && storage.kind === "r2") {
     const [set, unset] = key.id === undefined ? [KEY_VARIABLES.secret, KEY_VARIABLES.id] : [KEY_VARIABLES.id, KEY_VARIABLES.secret];
 
     return { ok: false, why: "refused", refused: `${set} is set and ${unset} is not: ${WORDS.halfKey}`, at };
   }
 
-  const storageKey = key.id !== undefined && key.secret !== undefined ? { id: key.id, secret: key.secret } : undefined;
+  const storageKey = key?.id !== undefined && key.secret !== undefined ? { id: key.id, secret: key.secret } : undefined;
 
   return { said: { account, subdomain, storage, storageKey }, key };
 }
@@ -325,7 +326,7 @@ function besideOf(beside: ReturnType<typeof saidBy>): Partly | undefined {
 }
 
 /** The place the line names, read whole, or refused with what the line gave beside it; the question's own answer, asked again on a refusal, keeps nothing. */
-function whereTyped(typed: string, beside: { readonly said: Said; readonly key: PartialKey }, at: Partly | undefined): Read<Where, Partly> {
+function whereTyped(typed: string, beside: { readonly said: Said; readonly key: PartialKey | undefined }, at: Partly | undefined): Read<Where, Partly> {
   const where = whereOf(typed, beside.said, beside.key);
 
   return !where.ok && where.why === "refused" ? { ...where, at } : where;

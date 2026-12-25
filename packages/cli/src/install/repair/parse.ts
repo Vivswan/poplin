@@ -87,9 +87,7 @@ function planned(read: Named, env: Variables, asking: boolean): { readonly plan:
 }
 
 /**
- * Read the words after `poplin doctor`, of a line that carries `--repair`, into what they ask for.
- *
- * A package that carries one provider needs no word for it: the line is read as that provider's.
+ * Read the words after `poplin doctor`, of a line that carries `--repair`, into what they ask for. A package that carries one provider needs no word for it: the line is read as that provider's.
  * A run asks nothing when `--yes` or `--token-stdin` is given, or when no person can be asked: each answer it lacks is then named.
  *
  * @param providers - the providers the built package carries: the first word before the terminator that names one is the provider, and each declares the options the line then takes

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { readZip } from "./support/zips";
+import { word } from "../commands/support/command-line";
 import { type Bench, cleanUp, folderOf, jsonOf, openBench, scratch } from "../commands/support/harness";
 
 /** A JSON answer in the install's place. */
@@ -13,9 +14,9 @@ function answer(status: number, body: unknown): Response {
 /** Publish a site of two versions; answers its label. */
 async function publishedTwice(bench: Bench, name: string): Promise<string> {
   const folder = folderOf(name, { "index.html": "<title>First</title>", "css/site.css": "body{}" });
-  const label = (jsonOf(await bench.run(`${folder} --json`)).site as { label: string }).label;
+  const label = (jsonOf(await bench.run(`${word(folder)} --json`)).site as { label: string }).label;
   writeFileSync(join(folder, "index.html"), "<title>Second</title>");
-  await bench.run(`${folder} --site ${label}`);
+  await bench.run(`${word(folder)} --site ${label}`);
 
   return label;
 }
@@ -50,13 +51,13 @@ describe("export", () => {
   test("an export holds each site's live version, --all-versions every kept one, and a named site that site alone without the settings: without this a flag or the argument is read and dropped", async () => {
     const bench = await openBench();
     const notes = await publishedTwice(bench, "notes");
-    const docs = (jsonOf(await bench.run(`${folderOf("docs", { "index.html": "<title>Docs</title>" })} --public --json`)).site as { label: string }).label;
+    const docs = (jsonOf(await bench.run(`${word(folderOf("docs", { "index.html": "<title>Docs</title>" }))} --public --json`)).site as { label: string }).label;
     const folder = scratch();
     const namesIn = async (zip: string): Promise<string[]> => (await readZip(join(folder, zip))).map(([name]) => name.replace(/^sites\/([a-z]+)--[a-z0-9]+/, "sites/$1"));
 
-    const live = await bench.run(`export --out ${join(folder, "live.zip")}`);
-    const all = jsonOf(await bench.run(`export --all-versions --out ${join(folder, "all.zip")} --json`));
-    const one = await bench.run(`export docs --out ${join(folder, "one.zip")}`);
+    const live = await bench.run(`export --out ${word(join(folder, "live.zip"))}`);
+    const all = jsonOf(await bench.run(`export --all-versions --out ${word(join(folder, "all.zip"))} --json`));
+    const one = await bench.run(`export docs --out ${word(join(folder, "one.zip"))}`);
 
     expect(live).toMatchObject({ code: 0, err: [] });
     expect(live.out.map((line) => line.replace(/ {2,}/g, "  ").replace(/, [\d.]+ k?B$/, ", <size>")).sort()).toEqual([
@@ -75,7 +76,7 @@ describe("export", () => {
     const bench = await openBench();
     await publishedTwice(bench, "notes");
     const folder = scratch();
-    const whole = await bench.run(`export --all-versions --out ${join(folder, "whole.zip")}`);
+    const whole = await bench.run(`export --all-versions --out ${word(join(folder, "whole.zip"))}`);
     bench.hook = async (request) => {
       if (!isFileRequest(request)) return undefined;
 
@@ -86,7 +87,7 @@ describe("export", () => {
       return new Response(answered.body, { status: answered.status, headers });
     };
 
-    const streamed = await bench.run(`export --all-versions --out ${join(folder, "streamed.zip")}`);
+    const streamed = await bench.run(`export --all-versions --out ${word(join(folder, "streamed.zip"))}`);
     const entries = async (zip: string): Promise<unknown> => (await readZip(join(folder, zip))).filter(([name]) => name !== "manifest.json");
 
     expect([streamed.code, streamed.err, streamed.out.at(-1)?.split(": ")[1]]).toEqual([0, [], whole.out.at(-1)?.split(": ")[1]]);
@@ -100,9 +101,9 @@ describe("export", () => {
     writeFileSync(zip, "an older backup");
     bench.sent.length = 0;
 
-    const refused = await bench.run(`export --out ${zip}`);
+    const refused = await bench.run(`export --out ${word(zip)}`);
     const asked = [...bench.sent];
-    const replaced = await bench.run(`export --out ${zip} --overwrite`);
+    const replaced = await bench.run(`export --out ${word(zip)} --overwrite`);
 
     expect([refused.code, refused.err, asked, readdirSync(dirname(zip))]).toEqual([1, [`File already exists: ${zip}`, "Fix: pass --overwrite, or another --out <file>"], [], ["backup.zip"]]);
     expect([replaced.code, (await readZip(zip)).at(-1)?.[0]]).toEqual([0, "manifest.json"]);
@@ -115,8 +116,8 @@ describe("export", () => {
     const folder = scratch();
     bench.sent.length = 0;
 
-    const onto = [await bench.run(`export --out ${folder}`), await bench.run(`export --out ${folder} --overwrite`)];
-    const nowhere = await bench.run(`export --out ${join(folder, "none", "backup.zip")}`);
+    const onto = [await bench.run(`export --out ${word(folder)}`), await bench.run(`export --out ${word(folder)} --overwrite`)];
+    const nowhere = await bench.run(`export --out ${word(join(folder, "none", "backup.zip"))}`);
 
     expect(onto.map((ran) => [ran.code, ran.err])).toEqual(Array(2).fill([1, [`Cannot write the backup: "${folder}" is a folder, and --out requires a file`]]));
     expect([nowhere.code, nowhere.err]).toEqual([1, [`Cannot write the backup: folder "${join(folder, "none")}" does not exist`]]);
@@ -143,11 +144,11 @@ describe("export", () => {
       return files === 3 ? respond() : undefined;
     };
 
-    const fresh = await bench.run(`export --all-versions --out ${zip}`);
+    const fresh = await bench.run(`export --all-versions --out ${word(zip)}`);
     const left = readdirSync(folder);
     writeFileSync(zip, "an older backup");
     files = 0;
-    const over = await bench.run(`export --all-versions --out ${zip} --overwrite`);
+    const over = await bench.run(`export --all-versions --out ${word(zip)} --overwrite`);
 
     expect([fresh.code, fresh.out, left]).toEqual([code, [], []]);
     expect(fresh.err[0]).toMatch(said);
@@ -173,11 +174,11 @@ describe("export", () => {
       return respond(bench, request, files);
     };
 
-    const fresh = await bench.run(`export --out ${zip}`);
+    const fresh = await bench.run(`export --out ${word(zip)}`);
     const left = readdirSync(folder);
     writeFileSync(zip, "an older backup");
     files = 0;
-    const over = await bench.run(`export --out ${zip} --overwrite`);
+    const over = await bench.run(`export --out ${word(zip)} --overwrite`);
 
     expect([[fresh.code, fresh.err, fresh.out], left]).toEqual([stopped, []]);
     expect([[over.code, over.err, over.out], readdirSync(folder), readFileSync(zip, "utf8")]).toEqual([stopped, ["backup.zip"], "an older backup"]);

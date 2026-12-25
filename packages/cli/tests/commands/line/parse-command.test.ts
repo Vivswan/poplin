@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { COMMANDS } from "../../../src/commands/command-table";
 import { parseCommand } from "../../../src/commands/line/parse-command";
-import { words } from "../support/command-line";
+import { word, words } from "../support/command-line";
 
 const ID = "k3f9x2ab71qz";
 const LABEL = `report--${ID}`;
@@ -350,4 +350,12 @@ describe("parseCommand", () => {
     expect(kinds).toEqual(COMMANDS.map((spec) => spec.name));
     expect(kinds.filter((kind) => !KINDS.has(kind))).toEqual([]);
   });
+});
+
+// Drift: a Windows path written bare on a fixture line lost its backslashes to the reader, which reads a line as a POSIX shell does, and the command was told a folder of one word with no separators.
+// A fixture spells a path as `word` does: every test that puts one on a line goes through it, so the suite passes on Windows only with them.
+test("a path with backslashes reaches the command whole when the line spells it as word does, and loses them written bare", () => {
+  const path = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\poplin-cli-2372rZ\\guide";
+
+  expect([words(`poplin publish ${word(path)}`), words(`poplin publish ${path}`)]).toEqual([["publish", path], ["publish", path.replaceAll("\\", "")]]);
 });

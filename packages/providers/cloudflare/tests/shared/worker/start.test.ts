@@ -283,6 +283,16 @@ describe("an install whose files are in a bucket of the person's own", () => {
     expect([first.status, fake.asked.includes("put"), fake.objects.size > 0, second.storage?.text]).toEqual([200, true, true, "my-bucket at s3.example.com, under poplin/, uploads through the install"]);
   });
 
+  // Drift: the fingerprint an instance is kept by read the variable and the key alone, so a bucket bound beside the variable after the start left the old instance serving, where a new one refuses the two places.
+  test("a bucket bound beside the variable after the start is met at the next request: an instance starts anew, and refuses the two places", async () => {
+    const fake = bucketOf();
+    const worker = instance(w, undefined, undefined, (request) => fake.fetch(request));
+    const first = await ask(worker, `${ADMIN}/api/whoami`, {}, ownEnv());
+    const second = await ask(worker, `${ADMIN}/api/whoami`, {}, ownEnv({ SITES: BINDINGS.SITES }));
+
+    expect([first.status, second.status, (await second.text()).includes("STORAGE: beside-SITES")]).toEqual([401, 503, true]);
+  });
+
   // Drift: an install writes the variable with the Worker and the key in the settings change after it; the variable without the key is an install that stopped between the two, and either in a shape the install
   // never writes is no install's: each is a Worker that cannot start, and the start says which.
   test.each([

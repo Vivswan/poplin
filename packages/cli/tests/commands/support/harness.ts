@@ -10,7 +10,10 @@ import type { ObjectKey } from "../../../../core/src/storage/storage";
 import type { Io } from "../../../src/commands/records";
 import { run } from "../../../src/commands/run";
 import { plainScreen } from "../../../src/local/screen";
-import { words } from "./command-line";
+import { word, words } from "./command-line";
+
+/** What every scratch folder's name starts with: a space and, where a name may hold one, a backslash, so a path a test writes bare on a fixture line breaks the reader here as it does on Windows. */
+const SCRATCH_PREFIX = process.platform === "win32" ? "poplin cli-" : "poplin cli\\odd-";
 
 /** The scratch folders the tests made, removed by `cleanUp`. */
 const SCRATCH: string[] = [];
@@ -66,7 +69,7 @@ export interface Bench {
 
 /** Make an empty folder that `cleanUp` removes; answers its path. */
 export function scratch(): string {
-  const folder = mkdtempSync(join(tmpdir(), "poplin-cli-"));
+  const folder = mkdtempSync(join(tmpdir(), SCRATCH_PREFIX));
   SCRATCH.push(folder);
 
   return folder;
@@ -226,7 +229,7 @@ export function jsonOf(ran: Pick<Ran, "out">): Record<string, unknown> {
  * @returns the site's label
  */
 export async function published(bench: Bench, name: string, pages: Readonly<Record<string, string>>, flags = ""): Promise<string> {
-  const made = jsonOf(await bench.run(`${folderOf(name, pages)} ${flags} --json`));
+  const made = jsonOf(await bench.run(`${word(folderOf(name, pages))} ${flags} --json`));
 
   return (made.site as { label: string }).label;
 }

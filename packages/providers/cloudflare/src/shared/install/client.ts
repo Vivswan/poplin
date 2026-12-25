@@ -242,13 +242,10 @@ function clientOf(connection: Connection, sending: Sending): BaseCloudflare {
 
 /**
  * Make one call to the Cloudflare API with the key the caller holds.
- *
  * A dropped connection, a timeout (408), a conflict (409), a busy answer (429), and a failure of Cloudflare's own (5xx) are tried again by the SDK, twice at most, after up to half a second and then up to one.
  * An answer from Cloudflare that names a wait is waited out as a rate limit is, up to the same bound: a connection with a rider leaves the busy answer, and every answer the SDK would try again that names a
  * wait, in `retry-after-ms` or in `retry-after` as seconds or as a time of day, to the rider, which makes the whole call again after each wait, on the command's clock, so that Ctrl-C ends the wait at once.
- * Two answers are waited out by nobody: one of the status a connection made with `unretriedOn` handles, which is the caller's as it is, and a failure that names a wait on a call sent `once`, whose busy
- * answer alone the rider waits out.
- *
+ * Two answers are waited out by nobody: one of the status a connection made with `unretriedOn` handles, which is the caller's as it is, and a failure that names a wait on a call sent `once`, whose busy answer alone the rider waits out.
  * @param call - builds an SDK resource on the given client and awaits one request
  * @param sending - how often the call may be sent: `again` unless said
  * @returns the reply's `result`, or the failure of the last try; a refusal by Cloudflare is a value, never an exception

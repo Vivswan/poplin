@@ -30,8 +30,11 @@ const MAIN_FILES = ["bin.mjs", "poplin.mjs", "core.mjs"];
 /** The file of a provider's package that its built file is made from. */
 const INSTALLER = join("src", "shared", "install", "first", "installer.ts");
 
-/** The most bytes a provider's built file may have; Cloudflare's is about 520,400. It is loaded by the commands that take an account token alone, so no other command starts slower for it. */
-const MOST_PROVIDER_BYTES = 560_000;
+/**
+ * The most bytes a provider's built file may have. Cloudflare's carries Cloudflare's SDK; for a bucket of the person's own, the S3 client and its signer (about 643,700 bytes with them); and for a database
+ * of the person's own as well, the libSQL driver and its pieces (about 674,300). It is loaded by the commands that take an account token alone, so no other command starts slower for it.
+ */
+const MOST_PROVIDER_BYTES = 700_000;
 
 /** Run under node: a provider's built file loads, gives the provider it is named after, and none of its own words is in a main file. */
 const PROVIDER_PROBE = `

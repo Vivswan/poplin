@@ -15,6 +15,7 @@ import { isLoopback } from "@poplin/core/src/api/loopback";
 import type { Given, OptionRow, Question, Read, VariableOnly } from "@poplin/core/src/install/installer";
 import { parseHostname } from "@poplin/core/src/names/hostname";
 import { checkFolderPrefix } from "@poplin/core/src/storage/prefixed";
+import { byteLength, MAX_KEY_BYTES } from "@poplin/core/src/storage/storage";
 import { checkPlace, type S3Place } from "@poplin/core/src/storage/s3/store";
 import * as v from "valibot";
 import type { Bucket } from "../../key/rights";
@@ -22,14 +23,17 @@ import type { Bucket } from "../../key/rights";
 /** The two variables the key is read from. */
 export const KEY_VARIABLES = { id: "POPLIN_STORAGE_KEY_ID", secret: "POPLIN_STORAGE_KEY_SECRET" } as const;
 
+/** The most bytes a folder's prefix may take of the bytes a key may have: half, so that the probe's key and every site's keys keep their room under it. */
+const MOST_PREFIX_BYTES = MAX_KEY_BYTES / 2;
+
 /** What ends a folder's prefix. */
 const FOLDER_END = "/";
 
 /** The two places a request can name the bucket in, and the one a person gets when they say neither. */
-const ADDRESSINGS = ["path", "host"] as const;
+const ADDRESSING_KINDS = ["path", "host"] as const;
 
 /** What a person gets who says nothing of the addressing and the folder: the bucket named in the path, and poplin's own folder. */
-const DEFAULT_BUCKET = { addressing: ADDRESSINGS[0], prefix: "poplin/" } as const;
+const DEFAULT_BUCKET = { addressing: ADDRESSING_KINDS[0], prefix: "poplin/" } as const;
 
 /** The two places the files can be kept. */
 const STORAGES = ["r2", "s3"] as const;
@@ -90,7 +94,7 @@ const WORDS = {
   endpoint: `${ANSWERS.endpoint.flag} takes an origin, such as https://s3.us-east-1.amazonaws.com: a scheme and a host, with no path`,
   region: `${ANSWERS.region.flag} takes a region name, such as us-east-1`,
   addressing: `${ANSWERS.addressing.flag} takes path or host`,
-  prefix: `${ANSWERS.prefix.flag} takes a folder name of letters, digits, dots, dashes, underscores, and slashes: the install writes only under it, so a shared bucket's other data stays apart`,
+  prefix: `${ANSWERS.prefix.flag} takes a folder name of letters, digits, dots, dashes, underscores, and slashes, of 512 bytes at most: the install writes only under it, so a shared bucket's other data stays apart`,
   ip: `${ANSWERS.endpoint.flag} names an IP address, which the Worker cannot reach: name the endpoint by its hostname`,
   local: `${ANSWERS.endpoint.flag} names this machine, which the Worker cannot reach: name the endpoint by a hostname the internet resolves`,
   place: `${ANSWERS.bucket.flag}, ${ANSWERS.endpoint.flag}, and ${ANSWERS.addressing.flag} make no address together`,
@@ -107,9 +111,9 @@ export const FOREIGN_FOLDER_WORDS = "holds an object named in a way the install 
 /** The variable's value: the bucket, where and how it is reached, the folder, and whether uploads go to it straight. */
 const OWN_BUCKET = v.strictObject({
   bucket: v.pipe(v.string(), v.regex(BUCKET)),
-  endpoint: v.pipe(v.string(), v.check((text) => endpointRefusal(text) === undefined)),
+  endpoint: v.pipe(v.string(), v.check((text) => endpointRefusal(text) === undefined), v.transform(originOf)),
   region: v.pipe(v.string(), v.regex(REGION)),
-  addressing: v.picklist(ADDRESSINGS),
+  addressing: v.picklist(ADDRESSING_KINDS),
   prefix: v.pipe(v.string(), v.check(isPrefix)),
   direct_uploads: v.boolean(),
 });
@@ -160,13 +164,21 @@ interface Refused {
   readonly refused: string;
 }
 
-/** Whether a text is an origin: a scheme and a host, a port where it has one, and nothing else. A slash at its end, a path, or a login before the host makes it another text than its own origin. */
+/**
+ * Whether a text is an origin: a scheme and a host, a port where it has one, and nothing else, in any case, since the parser lowercases both. A slash at its end, a path, or a login before the host makes it
+ * another text than its own origin.
+ */
 function isOrigin(text: string): boolean {
   if (!URL.canParse(text)) return false;
 
   const url = new URL(text);
 
-  return (url.protocol === "https:" || url.protocol === "http:") && url.origin === text;
+  return (url.protocol === "https:" || url.protocol === "http:") && url.origin === text.toLowerCase();
+}
+
+/** An origin as the parser spells it, the scheme and the host in lowercase, for a text that is one; any other text as it is, for the refusal to name. */
+function originOf(text: string): string {
+  return isOrigin(text) ? new URL(text).origin : text;
 }
 
 /** Whether a host is an IP address; a URL keeps an IPv6 address in brackets, which are no part of it. */
@@ -195,9 +207,9 @@ function endpointRefusal(text: string): "endpoint" | "ip" | "local" | undefined 
   return parseHostname(hostname).ok ? undefined : "endpoint";
 }
 
-/** Whether a text is a folder's prefix: a key by core's rules with a slash after it, of the plain characters alone, and never empty, since the folder is poplin's alone. */
+/** Whether a text is a folder's prefix: a key by core's rules with a slash after it, of the plain characters alone, within its share of a key's bytes, and never empty, since the folder is poplin's alone. */
 function isPrefix(text: string): boolean {
-  if (!PREFIX.test(text)) return false;
+  if (!PREFIX.test(text) || byteLength(text) > MOST_PREFIX_BYTES) return false;
 
   try {
     checkFolderPrefix(text);
@@ -292,9 +304,9 @@ function saidOf(given: Given, answer: (typeof ANSWERS)[keyof typeof ANSWERS]): s
   return held === "" ? undefined : held;
 }
 
-/** An endpoint as a person typed it, with one slash at its end taken off: the one form of an origin that is read as it was meant. */
+/** An endpoint as a person typed it, with one slash at its end taken off, the one form of an origin that is read as it was meant, and spelled as the parser spells an origin, in lowercase. */
 function endpointOf(typed: string): string {
-  return typed.endsWith(FOLDER_END) ? typed.slice(0, -FOLDER_END.length) : typed;
+  return originOf(typed.endsWith(FOLDER_END) ? typed.slice(0, -FOLDER_END.length) : typed);
 }
 
 /** A folder as a person typed it, with its slash at the end put on where it was left off. */
@@ -378,7 +390,7 @@ function namedBucket(fields: Fields): NamedBucket | RefusedBucket {
     bucket: taken(fields.bucket) ?? "",
     endpoint: taken(fields.endpoint) ?? "",
     region: taken(fields.region) ?? "",
-    addressing: ADDRESSINGS.find((one) => one === addressing) ?? DEFAULT_BUCKET.addressing,
+    addressing: ADDRESSING_KINDS.find((one) => one === addressing) ?? DEFAULT_BUCKET.addressing,
     prefix: taken(fields.prefix) ?? prefixOf(undefined),
   };
 
@@ -386,8 +398,8 @@ function namedBucket(fields: Fields): NamedBucket | RefusedBucket {
 }
 
 /** The addressing a person named, the first where none was; `undefined` for a word that is neither. */
-function addressingOf(said: string | undefined): (typeof ADDRESSINGS)[number] | undefined {
-  return said === undefined ? DEFAULT_BUCKET.addressing : ADDRESSINGS.find((one) => one === said);
+function addressingOf(said: string | undefined): (typeof ADDRESSING_KINDS)[number] | undefined {
+  return said === undefined ? DEFAULT_BUCKET.addressing : ADDRESSING_KINDS.find((one) => one === said);
 }
 
 /**

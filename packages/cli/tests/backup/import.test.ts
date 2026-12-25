@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 
 import { type ApiInstall, answered, bytes } from "../../../app/tests/api/support/install";
 import { backupEntries, readZip, writeZip, type ZipEntry } from "./support/zips";
+import { word } from "../commands/support/command-line";
 import { type Bench, cleanUp, folderOf, jsonOf, loseAtFirstFinish, openBench, published, scratch } from "../commands/support/harness";
 
 /** A site as an install stores it, as far as these tests read it. */
@@ -44,9 +45,9 @@ async function publishedTyped(install: ApiInstall, name: string, files: readonly
  */
 async function filled(bench: Bench): Promise<{ readonly notes: string; readonly docs: string }> {
   const folder = folderOf("notes", { "index.html": "<title>Notes</title>", "css/site.css": "body{}", LICENSE: "free to read" });
-  const notes = (jsonOf(await bench.run(`${folder} --json`)).site as { label: string }).label;
+  const notes = (jsonOf(await bench.run(`${word(folder)} --json`)).site as { label: string }).label;
   writeFileSync(join(folder, "index.html"), "<title>Second</title>");
-  await bench.run(`${folder} --site ${notes}`);
+  await bench.run(`${word(folder)} --site ${notes}`);
 
   await published(bench, "demo", { "index.html": "<title>Demo</title>" }, "--unlisted --embeddable off");
   const docs = await published(bench, "docs", { "index.html": "<title>Docs</title>" }, '--public --title "The docs" --search-engines on');
@@ -82,7 +83,7 @@ async function held(install: ApiInstall): Promise<{ readonly sites: readonly Sto
 /** Export an install into a zip in a folder of its own; answers the zip's path. */
 async function exportedZip(bench: Bench, flags = "--all-versions"): Promise<string> {
   const zip = join(scratch(), "backup.zip");
-  expect((await bench.run(`export ${flags} --out ${zip}`)).code).toBe(0);
+  expect((await bench.run(`export ${flags} --out ${word(zip)}`)).code).toBe(0);
 
   return zip;
 }
@@ -107,7 +108,7 @@ describe("import", () => {
     await filled(from);
 
     const zip = await exportedZip(from);
-    const ran = await into.run(`import ${zip}`);
+    const ran = await into.run(`import ${word(zip)}`);
 
     expect([ran.code, ran.err, ran.out.at(-1)]).toEqual([0, [], "5 imported, 0 skipped, 0 failed"]);
     expect(ran.out.filter((line) => line.startsWith("imported")).map((line) => line.split("  ").slice(2).join(", ")).sort()).toEqual([
@@ -154,11 +155,11 @@ describe("import", () => {
 
     // Every file after the first finished site meets a dead connection.
     into.hook = (request) => (request.method === "PUT" && into.sent.some((sent) => sent.endsWith("/finish")) ? Promise.reject(new Error("reset")) : undefined);
-    const cut = await into.run(`import ${zip} --json`);
+    const cut = await into.run(`import ${word(zip)} --json`);
     const broken = jsonOf(cut);
     into.hook = undefined;
     const made = (await answered(into.install.routes.export.sites.$get())).body.sites;
-    const again = await into.run(`import ${zip} --json`);
+    const again = await into.run(`import ${word(zip)} --json`);
 
     expect([broken.imported, broken.failed, broken.stopped, (broken.sites as Line[]).at(-1)?.code]).toEqual([1, 1, true, "unreachable"]);
     // Drift: an install that stopped answering in the middle of an import exited 1, where every other command exits 5 for the same cause.
@@ -177,7 +178,7 @@ describe("import", () => {
     const zip = await exportedZip(from);
     into.hook = (request) => (request.method === "POST" && request.url.endsWith("/api/import/sites") ? answer(503, { error: { code: "allowance_spent", message: "no", about: "writing" } }) : undefined);
 
-    const said = jsonOf(await into.run(`import ${zip} --json`));
+    const said = jsonOf(await into.run(`import ${word(zip)} --json`));
 
     expect([said.imported, said.failed, said.stopped, into.sent.filter((line) => line === "POST /api/import/sites").length]).toEqual([0, 1, true, 1]);
     expect(said.sites).toMatchObject([{ code: "allowance_spent", message: "The install's daily quota is exhausted (writing)" }]);
@@ -193,7 +194,7 @@ describe("import", () => {
     const refusals = [answer(429, { error: { code: "too_many_requests", message: "no" } })];
     into.hook = (request) => (request.method === "POST" && request.url.endsWith("/api/import/sites") ? refusals.shift() : undefined);
 
-    const ran = await into.run(`import ${zip} --json`);
+    const ran = await into.run(`import ${word(zip)} --json`);
     const said = jsonOf(ran);
     const names = async (bench: Bench): Promise<string[]> => ((await answered(bench.install.routes.export.sites.$get())).body.sites as { name: string }[]).map((site) => site.name).sort();
     const backed = await names(from);
@@ -211,7 +212,7 @@ describe("import", () => {
     into.hook = (request) => (request.method === "PUT" ? answer(429, { error: { code: "too_many_requests", message: "no" } }) : undefined);
     into.paused = async () => "interrupted";
 
-    const stopped = await into.run(`import ${zip} --json`);
+    const stopped = await into.run(`import ${word(zip)} --json`);
     const said = jsonOf(stopped);
 
     expect([said.imported, said.failed, said.stopped, stopped.waits, into.sent.filter((line) => line === "POST /api/import/sites").length]).toEqual([0, 1, true, [2000], 1]);
@@ -238,7 +239,7 @@ describe("import", () => {
     // The stop comes only once the other file has been refused.
     into.paused = () => new Promise((resolve) => setTimeout(() => resolve("interrupted"), 20));
 
-    const said = jsonOf(await into.run(`import ${zip} --json`));
+    const said = jsonOf(await into.run(`import ${word(zip)} --json`));
 
     expect([said.imported, said.stopped, (said.sites as Line[]).map((site) => site.code), into.sent.filter((line) => line === "POST /api/import/sites").length]).toEqual([0, true, ["stopped"], 1]);
   });
@@ -258,7 +259,7 @@ describe("import", () => {
       return new Promise<Response>(() => undefined);
     };
 
-    const stopped = await into.run(`import ${zip} --json`);
+    const stopped = await into.run(`import ${word(zip)} --json`);
     const said = jsonOf(stopped);
     const sent = (start: string): number => into.sent.filter((line) => line.startsWith(start)).length;
 
@@ -280,10 +281,10 @@ describe("import", () => {
     older.hook = (request) => (new URL(request.url).pathname === "/api/import/sites" ? answer(409, { error: { code: "backup_too_new", message: "newer", about: "format" } }) : undefined);
 
     const runs = {
-      name_taken: await taken.run(`import ${zip} --json`),
-      too_many_sites: await full.run(`import ${zip} --json`),
-      bad_argument: await (await openBench()).run(`import ${malformed} --json`),
-      backup_too_new: await older.run(`import ${zip} --json`),
+      name_taken: await taken.run(`import ${word(zip)} --json`),
+      too_many_sites: await full.run(`import ${word(zip)} --json`),
+      bad_argument: await (await openBench()).run(`import ${word(malformed)} --json`),
+      backup_too_new: await older.run(`import ${word(zip)} --json`),
     };
 
     expect(Object.fromEntries(Object.entries(runs).map(([code, ran]) => [code, ran.code]))).toEqual({ name_taken: 1, too_many_sites: 1, bad_argument: 1, backup_too_new: 1 });
@@ -302,16 +303,16 @@ describe("import", () => {
   test("an install without a domain refuses a site whose live pages link from the root as a publish there is refused, sends nothing of it, and imports the next; an install with a domain takes both", async () => {
     const from = await openBench();
     const rooted = folderOf("rooted", { "index.html": '<link href="/css/site.css">', "css/site.css": "body{}" });
-    const mended = (jsonOf(await from.run(`${rooted} --json`)).site as { label: string }).label;
+    const mended = (jsonOf(await from.run(`${word(rooted)} --json`)).site as { label: string }).label;
     await published(from, "linked", { "index.html": '<a href="/about.html">about</a>', "about.html": "<title>About</title>" });
     writeFileSync(join(rooted, "index.html"), '<link href="css/site.css">');
-    await from.run(`${rooted} --site ${mended}`);
+    await from.run(`${word(rooted)} --site ${mended}`);
     const zip = await exportedZip(from);
     const under = await openBench({ kind: "path", sites_host: "sites.example.net", private_host: "private.example.net" });
     const beside = await openBench();
 
-    const refused = await under.run(`import ${zip} --json`);
-    const taken = await beside.run(`import ${zip} --json`);
+    const refused = await under.run(`import ${word(zip)} --json`);
+    const taken = await beside.run(`import ${word(zip)} --json`);
     const failed = (jsonOf(refused).sites as (Line & { readonly message?: string })[]).find((site) => site.result === "failed");
 
     expect([refused.code, linesOf(jsonOf(refused)), taken.code, linesOf(jsonOf(taken))]).toEqual([1, { linked: "root_links", rooted: "imported" }, 0, { linked: "imported", rooted: "imported" }]);
@@ -327,11 +328,11 @@ describe("import", () => {
     const into = await openBench();
     await into.run("config max_site_size 45B");
 
-    const human = await into.run(`import ${zip} --site ${notes}`);
+    const human = await into.run(`import ${word(zip)} --site ${notes}`);
     const stored = (await answered(into.install.routes.export.sites[":site"].$get({ param: { site: notes }, query: { all_versions: "true" } }))).body.site as Stored;
     const tight = await openBench();
     await tight.run("config max_site_size 10B");
-    const failed = jsonOf(await tight.run(`import ${zip} --site ${notes} --json`));
+    const failed = jsonOf(await tight.run(`import ${word(zip)} --site ${notes} --json`));
 
     expect(human).toMatchObject({ code: 0, out: [`imported  ${notes}  live version only  3 files  39 B`, "1 imported, 0 skipped, 0 failed"] });
     expect(stored.versions.map((version) => version.number)).toEqual([2]);
@@ -346,7 +347,7 @@ describe("import", () => {
     const zip = await exportedZip(from);
     loseAtFirstFinish(into, "a.css");
 
-    const ran = await into.run(`import ${zip}`, { terminal: { asks: false, progress: true } });
+    const ran = await into.run(`import ${word(zip)}`, { terminal: { asks: false, progress: true } });
     const counted = ran.status.filter((line) => line.startsWith("Importing "));
 
     expect([ran.code, ran.out.at(-1), into.sent.filter((line) => line.endsWith("/finish")).length]).toEqual([0, "1 imported, 0 skipped, 0 failed", 2]);
@@ -360,11 +361,11 @@ describe("import", () => {
 
     const wide = await published(from, "wide", { "index.html": "<title>Wide</title>" }, "--public --name abcdefghijkl");
     const zip = await exportedZip(from);
-    const dry = await into.run(`import ${zip} --dry-run --settings`, { env: {} });
-    const byWideName = jsonOf(await into.run(`import ${zip} --dry-run --site abcdefghijkl --json`, { env: {} }));
-    const one = jsonOf(await into.run(`import ${zip} --dry-run --site docs --json`, { env: {} }));
-    const byId = jsonOf(await into.run(`import ${zip} --site ${notes.split("--")[1]} --json`));
-    const absent = await into.run(`import ${zip} --site zzzzzzzzzzzz`);
+    const dry = await into.run(`import ${word(zip)} --dry-run --settings`, { env: {} });
+    const byWideName = jsonOf(await into.run(`import ${word(zip)} --dry-run --site abcdefghijkl --json`, { env: {} }));
+    const one = jsonOf(await into.run(`import ${word(zip)} --dry-run --site docs --json`, { env: {} }));
+    const byId = jsonOf(await into.run(`import ${word(zip)} --site ${notes.split("--")[1]} --json`));
+    const absent = await into.run(`import ${word(zip)} --site zzzzzzzzzzzz`);
 
     expect([dry.code, dry.out.length, dry.out[0], dry.out.slice(-2)]).toEqual([0, 9, "would restore  settings  without users", ["The backup passed every check", "Dry run: no request was sent"]]);
     // Drift: a dry run that "passed every check" was read as a promise that the import would go through, and a public name the install held then failed it.
@@ -389,12 +390,12 @@ describe("import", () => {
       return [values.trash_days, values.users];
     };
 
-    const [before] = [await settings(), await into.run(`import ${zip}`)];
+    const [before] = [await settings(), await into.run(`import ${word(zip)}`)];
     const bare = await settings();
-    const restored = await into.run(`import ${zip} --settings`);
+    const restored = await into.run(`import ${word(zip)} --settings`);
     const kept = await settings();
-    await into.run(`import ${zip} --settings --users`);
-    const refused = await into.run(`import ${one} --settings`);
+    await into.run(`import ${word(zip)} --settings --users`);
+    const refused = await into.run(`import ${word(one)} --settings`);
 
     expect([bare, kept[0], kept[1]]).toEqual([before, 9, before[1]]);
     expect([(await settings())[1], restored.out[0]]).toEqual([["ada@example.com", "grace@example.com"], "restored  settings  without users"]);
@@ -412,7 +413,7 @@ describe("import", () => {
     ];
 
     const runs = [];
-    for (const zip of zips) runs.push(await bench.run(`import '${zip}'`));
+    for (const zip of zips) runs.push(await bench.run(`import ${word(zip)}`));
 
     expect(runs.map((ran) => [ran.code, ran.out, ran.err.length])).toEqual(Array(4).fill([1, [], 1]));
     expect(runs.map((ran) => ran.err[0])).toEqual([

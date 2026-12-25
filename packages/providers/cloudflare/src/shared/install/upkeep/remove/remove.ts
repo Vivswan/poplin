@@ -89,8 +89,10 @@ const OWN_KEYS: readonly OwnKey[] = KEY_KINDS.map((kind) => INSTALL_KEYS[kind]);
 /** The states of a row that leave a removal not done. */
 const UNDONE: ReadonlySet<RemovalState> = new Set(["block", "fail", "not-run"]);
 
-/** The two questions the database is asked: how many sites it holds, and every folder of the bucket that is the install's: a site's, a pending upload's, or a removed site's until its files are gone. */
+/** The question of how many sites the database holds. */
 const SITES_COUNT = "SELECT count(*) AS sites FROM sites";
+
+/** The question of every folder of the bucket that is the install's: a site's, a pending upload's, or a removed site's until its files are gone. */
 const INSTALL_FOLDERS = "SELECT folder FROM sites UNION SELECT folder FROM uploads UNION SELECT folder FROM leftovers ORDER BY folder";
 
 /** The only answer to the folders' question that is read: one statement the database says it ran, with a folder of the shape the install writes in every row. */
@@ -139,6 +141,7 @@ const WORDS = {
   unreachable: "Cloudflare gave no valid response. Nothing changed.",
   notConfirmed: "The confirmation does not match",
   noWordAsked: "The confirmation does not match: this plan asks for none.",
+  noWordGiven: "This plan asks for a confirmation word: rerun with --confirm",
   changed: "The account changed after it was checked. Rerun this command. Nothing changed.",
 } as const;
 
@@ -1159,7 +1162,10 @@ export async function removeInstall(found: Removable<Place>, where: Where, remov
   const worker = { stands, bound, bindings };
   const confirm = await wordFor(found, work, looked, worker);
   if (removal.run === "apply" && typedOf(removal.confirmed) !== confirm) {
-    return { ok: false, why: "not_confirmed", words: confirm === undefined ? `${WORDS.noWordAsked} Nothing changed.` : `${WORDS.notConfirmed} ${confirm}. Nothing changed.` };
+    // Three stops in one: a word for a plan that asks none, no word for a plan that asks one, and a word that is not the plan's.
+    const mismatch = removal.confirmed === undefined ? `${WORDS.noWordGiven} ${confirm}.` : `${WORDS.notConfirmed} ${confirm}.`;
+
+    return { ok: false, why: "not_confirmed", words: `${confirm === undefined ? WORDS.noWordAsked : mismatch} Nothing changed.` };
   }
 
   await removeAll(work, looked, worker);

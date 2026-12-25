@@ -104,6 +104,14 @@ export interface Place {
   readonly toJSON: () => undefined;
 }
 
+/**
+ * Reads the folder of a bucket of the person's own before an install: empty, held with the line that says so, or unread with the line that says why.
+ *
+ * @param resumed - whether the install was started before, so its own objects hold the folder, and an object it cannot read is moved out, not left for another folder
+ * @param records - whether a database of poplin's name is left in the account: the records it keeps name the install's files, so a held folder beside them is the files', to take with them
+ */
+type HeldFolderLook = (resumed: boolean, records: Records) => Promise<FolderLook>;
+
 /** How a refusal is read, and a permission named, by the table of rights both kinds of install share: the caller hands it over, so this file loads no kind's code. */
 export interface Rights {
   /** Whether the provider refused a read for a permission the token lacks, and for nothing else. */
@@ -112,25 +120,20 @@ export interface Rights {
   /** The permission a token needs first for one object, as the token form names it. */
   readonly nameOf: (object: "D1 database" | "R2 bucket" | "Access application" | "Worker variable") => string;
 
-  /**
-   * Whether the look reads the account's buckets: `needed` where the run cannot go on without them, an install on the bucket poplin makes; `wanted` for a removal, whose own plan decides what a refused listing means,
-   * with the data choice in hand, so the look reads a denial as no bucket of poplin's; `none` for a token never asked for the storage permission.
-   */
+  /** Whether the look reads the account's buckets, and how it reads a refused listing: `needed`, `wanted`, or `none`, as `Buckets` says. */
   readonly buckets: Buckets;
 
-  /**
-   * Reads the folder of a bucket of the person's own before an install: empty, held with the line that says so, or unread with the line that says why. Absent where the install goes to R2 or has no key yet.
-   *
-   * @param resumed - whether the install was started before, so its own objects hold the folder, and an object it cannot read is moved out, not left for another folder
-   * @param records - whether a database of poplin's name is left in the account: the records it keeps name the install's files, so a held folder beside them is the files', to take with them
-   */
-  readonly heldFolder?: (resumed: boolean, records: Records) => Promise<FolderLook>;
+  /** The look at the folder of a bucket of the person's own before an install; absent where the install goes to R2 or has no key yet. */
+  readonly heldFolder?: HeldFolderLook;
 
   /** The work the look is for: an install's line names where the files go, and a run that goes on with an unfinished install is held to its choice; a repair's and a removal's read it from the Worker, and a removal's next step takes no storage option. */
   readonly work: "install" | "repair" | "remove";
 }
 
-/** How a look reads the account's buckets, as `Rights.buckets` says it. */
+/**
+ * How a look reads the account's buckets, as `Rights.buckets` says it: `needed` where the run cannot go on without them, an install on the bucket poplin makes; `wanted` for a removal, whose own plan decides
+ * what a refused listing means, with the data choice in hand, so the look reads a denial as no bucket of poplin's; `none` for a token never asked for the storage permission.
+ */
 export type Buckets = "needed" | "wanted" | "none";
 
 /** Where a Worker's files go, as its bindings say, read once for every reader of the look: a bucket of the person's own, the one poplin made, or `undefined` for a Worker that binds neither. */

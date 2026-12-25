@@ -9,8 +9,7 @@
 // `strict` makes Cloudflare refuse the upload when it cannot keep a binding so named, in place of dropping it.
 // Cloudflare keeps no observability setting across an upload, so every upload states it: the release's, or else the Worker's own, with its logs kept or not as the install's setting of them says.
 // Every upload states the release its code is of, in the binding `RELEASE` and in the tag of the version it makes.
-// Every update states one variable of its own, `LAST_UPDATE`: the version the install ran, the version it takes, the schema its database is at, and when.
-// It comes in with the code or not at all, so the new code reads which version it can go back to.
+// Every update states one variable of its own, `LAST_UPDATE`: the version the install ran, the version it takes, the schema its database is at, and when; it comes in with the code or not at all, so the new code reads which version it can go back to.
 // A release never states the key's own binding, nor either of those: one that does is refused, as one that names a binding the Worker lacks.
 // One binding a Worker lacks by design: `SITES`, on an install that keeps its files in a bucket of the person's own, which `STORAGE` names. Such a Worker inherits what it has, `STORAGE` and its key among them, and gains no bucket.
 // A read of the bindings that lacks the Worker's own name is a read in part, and an upload after it would drop every binding it did not list: nothing is sent, and the update can be asked for again.

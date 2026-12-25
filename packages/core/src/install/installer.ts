@@ -74,10 +74,11 @@ export interface VariableOnly {
   readonly fix: string;
 }
 
-/** What a person gave the provider's own options: each option typed, by its name without the dashes, with its value or `true`, and the environment. */
+/** What a person gave the provider's own options: each option typed, by its name without the dashes, with its value or `true`, and the environment. `work` is the command that reads, so the reading takes what that command uses: a removal reads no key. */
 export interface Given {
   readonly flags: ReadonlyMap<string, string | true>;
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly work: "install" | "repair" | "remove";
 }
 
 /** The questions a reading leaves open, in the order they are asked: at least one, since a reading with none open is an answer. */
@@ -108,6 +109,8 @@ export interface Question<Where> {
  * The provider's own answers, read once: where the install goes, or the questions still open, or one line that says what is written wrong.
  *
  * `Partly` is what the line gave beside the place, where the place itself is still open: the selectors the provider's `placeWords` words as well, so a stop at the question repeats them.
+ * `at` is the place as far as the answers go. Open: the place itself where every question still open is of something else, such as a key, else what was given beside it; a run that stops at a question
+ * names it in the command that goes on. Refused: what the line gave beside the refusal, as far as it was read, where one answer is missing among its siblings, so the line that goes on keeps the others.
  */
 export type Read<Where, Partly = Where> =
   | { readonly ok: true; readonly where: Where }
@@ -115,16 +118,12 @@ export type Read<Where, Partly = Where> =
       readonly ok: false;
       readonly why: "open";
       readonly open: Questions<Where>;
-
-      /** The place as far as the answers go: the place itself where every question still open is of something else, such as a key; else what was given beside it. A run that stops at a question names it in the command that goes on. */
       readonly at?: Where | Partly;
     }
   | {
       readonly ok: false;
       readonly why: "refused";
       readonly refused: string;
-
-      /** What the line gave beside the refusal, as far as it was read, where one answer is missing among its siblings: the line that goes on keeps the others. */
       readonly at?: Where | Partly;
     };
 
@@ -154,13 +153,11 @@ export type Blocked =
 
 /**
  * What `find` read with a token, as one value. `place` is the provider's own: the command hands it back and never reads or prints it, since it holds the token.
- *
- * `none` is nothing of the product; `leftover` is data of the product's names and no install, which a run takes only once a person said to.
+ * `none` is nothing of the product; `leftover` is data of the product's names and no install, which a run takes only once a person said to; `notes`, on a state a run can go on from, are what is switched off that a run does not stop for.
  * `started` is an install begun and not finished, which a run goes on with: `where` is the place it goes on at, as the provider read it off what was begun, which the command named next carries.
  * `whole` is an install that is set: its version where it can be read, its dashboard's address, and the newest release where the project's website answered.
  * `held` is a name the install needs, held by something that is not the product's, or by an install the provider cannot take as one, which its words say; `blocked` is a person having to act first.
  * `after` is the command its words name for once a person did what they say: the one that ran, `again`, or an install or a repair; `where` is the place that command carries, as for `started`.
- * `notes` are on a state a run can go on from: what is switched off that a run does not stop for.
  * `choice` is a token that shows more than one place: the question's answer is a `Where` to find with again; `refused` is a token that is refused or shows no such domain, or a provider that gave no answer.
  * A `refused` of `other_place` is an install begun and not finished, for another place than the one named: `where` is the place it was started for, which the command that goes on names in its own words.
  */
@@ -196,6 +193,7 @@ export type RowState = "make" | "change" | "remove" | "leave" | "leave-out" | "b
  * One object of an install, in the order of the work. `detail` names it and says why it was left out, blocked, or failed; `right` is on a row that lacks one right of the token, and names it.
  *
  * A row left out with a `right` is a piece the install works without, which the token could not read for want of that right. `extra` says what such a piece is for, in a few words, for the one line that speaks of all of them.
+ * `after` is what the row says to run after, where it says to run something: the command words it at the place of the run, with the choices of its line, so the row's text names no command line.
  */
 export interface Row {
   readonly object: string;
@@ -203,8 +201,6 @@ export interface Row {
   readonly detail: string;
   readonly right?: string;
   readonly extra?: string;
-
-  /** What the row says to run after, where it says to run something: the command words it at the place of the run, with the choices of its line, so the row's text names no command line. */
   readonly after?: Then;
 }
 
@@ -294,7 +290,10 @@ export function optionWords(flag: string, value: string): readonly string[] {
  */
 export type RemovalState = "remove" | "gone" | "keep" | "stay" | "skip" | "block" | "fail" | "not-run";
 
-/** One kind of object of an install, in the order removed. `detail` names what is there; `count` and `bytes` are how much it holds, where that was read; `right` is on a row that lacks one right of the token. */
+/**
+ * One kind of object of an install, in the order removed. `detail` names what is there; `count` and `bytes` are how much it holds, where that was read; `right` is on a row that lacks one right of the token.
+ * `byHand` is on a row that names something only a person can do, which a run that found nothing else still reports.
+ */
 export interface RemovalRow {
   readonly object: string;
   readonly state: RemovalState;
@@ -302,7 +301,6 @@ export interface RemovalRow {
   readonly count?: number;
   readonly bytes?: number;
   readonly right?: string;
-  /** On a row that names something only a person can do, which a run that found nothing else still reports. */
   readonly byHand?: true;
 }
 

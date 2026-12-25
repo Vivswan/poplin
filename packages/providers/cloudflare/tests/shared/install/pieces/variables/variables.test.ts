@@ -5,9 +5,13 @@ import { withFake } from "../../support/fake-cloudflare";
 import { answer, emptyAccount, TOKEN } from "../../support/fake-install";
 import { refusal } from "../../support/replies";
 
+/** The value the Access variable is wanted at. */
 const WANTED = { team_domain: "team.cloudflareaccess.com", audience: "a".repeat(64) };
+
+/** The one binding every plan here asks for: that variable at that value. */
 const DESIRED = [{ name: "ACCESS", value: WANTED }];
 
+/** Each Worker's bindings beside the change the plan makes for them. */
 const cases: readonly { readonly name: string; readonly bindings: Parameters<typeof planVariables>[1]; readonly kind: string }[] = [
   { name: "a Worker without the variable", bindings: [{ name: "SITES", type: "r2_bucket" }], kind: "create" },
   { name: "the same value as an object", bindings: [{ name: "ACCESS", type: "json", json: WANTED }], kind: "leave" },

@@ -110,10 +110,8 @@ function askingPlan(read: Named, env: Variables): Planned | Unsettled {
 }
 
 /**
- * Read the words after `poplin uninstall` into what they ask for.
- *
- * A run asks nothing when `--yes` or `--token-stdin` is given, or when no person can be asked. Then every answer comes from an option or a variable, and each missing one is named; the proof may be absent,
- * which the provider judges against its plan: a plan that asks for no word runs, one that names a word refuses it.
+ * Read the words after `poplin uninstall` into what they ask for. A run asks nothing when `--yes` or `--token-stdin` is given, or when no person can be asked: then every answer comes from an option or a
+ * variable, and each missing one is named. The proof may be absent, which the provider judges against its plan: a plan that asks for no word runs, one that names a word refuses it.
  *
  * @param providers - the providers the built package carries: the first word before the terminator that names one is the provider, and each declares the options the line then takes
  * @param env - the environment the variables are read from; an empty variable is one that is not set

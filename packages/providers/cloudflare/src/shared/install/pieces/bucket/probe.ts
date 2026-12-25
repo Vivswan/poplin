@@ -1,11 +1,11 @@
 // The probe of a bucket of the person's own, at the install: whether the bucket answers the key, and whether it takes an upload's files straight.
 //
 //   1  a listing of one key under the folder                   missing: the endpoint, the region, the addressing, and the key hold; a head would answer 404 to no bucket and to no key alike
-//   2  a ticket's PUT with the wrong hash                       refused by the bucket, which checks the hash itself; one taken makes a lax bucket, whose object is read back and nothing more
+//   2  a ticket's PUT with the wrong hash                       refused by the bucket, which checks the hash itself; one taken fails the bucket, which checks nothing the Worker trusts it to
 //   3  a ticket's PUT, read back, then the same PUT again       the first taken and read, the second refused: the bucket writes a key once
-//   4  the probe's object deleted                               only where one of its writes was taken: an object it did not write is not its to remove; a stop of the run does not abort the delete, time alone bounds it
+//   4  the probe's object deleted                               where one of its writes was taken, or may have been: an object it did not write is not its to remove; a stop of the run does not abort the delete, time alone bounds it
 //
-// 2 and 3 both refused: an upload's files go to the bucket straight. Either taken: they pass through the Worker, which checks what the bucket does not. A dry run does 1 alone, and writes nothing.
+// 2 refused and 3's second write refused: an upload's files go to the bucket straight. That write taken: they pass through the Worker, which writes a key once itself. A dry run does 1 alone, and writes nothing.
 // A key that may list and not write, write and not read, or write and not delete, is no key for the Worker: the bucket's row fails and says so. A status that answers none of the questions fails it too.
 // A folder with an object named in a way no store of poplin's reads is refused: an install beside it would fail its every sweep. The look walks a folder that holds anything to its end for one; the probe reads its first key.
 // The bucket's own words are never passed on: an error of the S3 API quotes the request, the key's id among them. Each failure is told in fixed words, by its status.
@@ -44,6 +44,9 @@ const FORBIDDEN = 403;
 /** The first status that is no success. */
 const NOT_TAKEN = 300;
 
+/** The first status of a failure of the bucket's own, or of a gateway before it, which may come after the write was committed. */
+const SERVER_FAILURE = 500;
+
 /** How the store's error names the status the bucket answered. */
 const ANSWERED = /^the bucket answered (\d{3})\b/;
 
@@ -55,11 +58,14 @@ const WORDS = {
   "404": "no bucket of that name answers at the endpoint",
   network: "no answer from the endpoint",
   other: "the bucket gave no usable answer",
-  notStrict: "the bucket took a signed upload with the wrong hash, or a second one for the same key",
+  notStrict: "the bucket took a second signed upload for the same key",
+  noHashCheck: "the bucket does not check the hash of a write: pick one that does",
   writeRefused: "the key may list the bucket and not write to it",
   readRefused: "the key may write to the bucket and not read from it",
   writeFailed: "the bucket did not take a signed write",
+  writeUnsure: "the bucket, or a gateway before it, failed a signed write, which it may have taken",
   deleteRefused: "the key may write to the bucket and not delete from it; the probe's object is left under the folder as",
+  deleteRefusedMaybe: "the bucket refused the probe's cleanup; its object, if the bucket took the write, is left under the folder as",
   deleteUnsure: "the probe's object may be left under the folder as",
   foreign: `the folder ${FOREIGN_FOLDER_WORDS}`,
 } as const;
@@ -116,23 +122,38 @@ function cleanupStoreOf(bucket: NamedBucket, key: StorageKey, reach: Reach): Obj
 async function put(reach: Reach, ticket: Ticket): Promise<number> {
   const response = await reach.fetch(ticket.url, { method: ticket.method, headers: ticket.headers, body: PROBE_BYTES });
   const { status } = response;
-  // The status is the answer, read before the body is dropped; a drop that fails says nothing of it.
-  await response.body?.cancel().catch(() => undefined);
+  // The status is the answer, read before the body is dropped; the drop is not waited for, since a body whose cancel never settles would hold the probe past a stop, and a drop that fails says nothing of it.
+  response.body?.cancel().catch(() => undefined);
 
   return status;
 }
 
-/** Whether any of the probe's writes was taken, set as each one answers: what was taken is the probe's to remove, and nothing else is. */
+/**
+ * How far the probe's writes went, set as each one answers: `none` taken; `possible`, one whose answer was lost or was a failure of the bucket's own, which it may have committed first; `confirmed`, one the
+ * bucket said it took. What was taken or may have been is the probe's to remove, and nothing else is.
+ */
 interface Writes {
-  wrote: boolean;
+  wrote: "none" | "possible" | "confirmed";
 }
 
-/** Send one ticket's write and note whether the bucket took it. */
-async function written(reach: Reach, ticket: Ticket, writes: Writes): Promise<number> {
-  const status = await put(reach, ticket);
-  if (status < NOT_TAKEN) writes.wrote = true;
+/** The words of a write the bucket did not take: a refusal, or a failure of the bucket's own or a gateway's, after which the write may have been taken all the same. */
+function failedWrite(status: number): string {
+  return status >= SERVER_FAILURE ? WORDS.writeUnsure : WORDS.writeFailed;
+}
 
-  return status;
+/** Send one ticket's write and note how far it went: taken on a success; possibly taken on a failure of the bucket's own, a gateway's, or an answer that was lost, since the bucket may have committed it first. */
+async function written(reach: Reach, ticket: Ticket, writes: Writes): Promise<number> {
+  try {
+    const status = await put(reach, ticket);
+    if (status < NOT_TAKEN) writes.wrote = "confirmed";
+    else if (status >= SERVER_FAILURE && writes.wrote === "none") writes.wrote = "possible";
+
+    return status;
+  } catch (error) {
+    if (writes.wrote === "none") writes.wrote = "possible";
+
+    throw error;
+  }
 }
 
 /** Read the probe's object back: a key that may write and not read serves nothing. A stop of the run is passed on. */
@@ -149,9 +170,10 @@ async function readBack(store: ObjectStore, object: ObjectKey): Promise<Probed |
 }
 
 /**
- * Try the bucket as an upload's files reach it: one ticket's PUT with the wrong hash, one with the right one, read back, and that one again. Whichever PUT the bucket took first, its object is read back.
+ * Try the bucket as an upload's files reach it: one ticket's PUT with the wrong hash, one with the right one, read back, and that one again.
  *
- * @returns whether the bucket refused the wrong hash and the second write, which is what lets a file go to it straight; a key that may not write or read, or a status that answers no question, fails the bucket
+ * @returns whether the bucket refused the second write, which is what lets a file go to it straight; one that took the wrong hash fails the bucket, since the Worker trusts a bucket's check of a write's hash and
+ *   such a bucket would keep wrong bytes unseen; a key that may not write or read, or a status that answers no question, fails the bucket too
  */
 async function triedDirect(bucket: NamedBucket, key: StorageKey, reach: Reach, object: ObjectKey, store: ObjectStore, writes: Writes): Promise<Probed> {
   const tickets = createS3Tickets(placeOf(bucket), key, { now: reach.now, prefix: bucket.prefix });
@@ -165,14 +187,14 @@ async function triedDirect(bucket: NamedBucket, key: StorageKey, reach: Reach, o
   const wrongHash = await written(reach, wrong, writes);
   if (wrongHash === FORBIDDEN) return { ok: false, why: WORDS.writeRefused };
 
-  if (wrongHash < NOT_TAKEN) return (await readBack(store, object)) ?? { ok: true, direct: false, why: WORDS.notStrict };
+  if (wrongHash < NOT_TAKEN) return { ok: false, why: WORDS.noHashCheck };
 
-  if (wrongHash !== BAD_HASH) return { ok: false, why: WORDS.writeFailed };
+  if (wrongHash !== BAD_HASH) return { ok: false, why: failedWrite(wrongHash) };
 
   const taken = await written(reach, right, writes);
   if (taken === FORBIDDEN) return { ok: false, why: WORDS.writeRefused };
 
-  if (taken >= NOT_TAKEN) return { ok: false, why: WORDS.writeFailed };
+  if (taken >= NOT_TAKEN) return { ok: false, why: failedWrite(taken) };
 
   const unread = await readBack(store, object);
   if (unread !== undefined) return unread;
@@ -180,7 +202,7 @@ async function triedDirect(bucket: NamedBucket, key: StorageKey, reach: Reach, o
   const again = await written(reach, right, writes);
   if (again === ALREADY_THERE) return { ok: true, direct: true };
 
-  return again < NOT_TAKEN ? { ok: true, direct: false, why: WORDS.notStrict } : { ok: false, why: WORDS.other };
+  return again < NOT_TAKEN ? { ok: true, direct: false, why: WORDS.notStrict } : { ok: false, why: again >= SERVER_FAILURE ? WORDS.writeUnsure : WORDS.other };
 }
 
 /** A listed key as the bucket holds it: a store under a folder lists its keys, the foreign ones too, without the folder, and a person finds the object in the bucket under the whole key. */
@@ -191,17 +213,19 @@ function underFolder(bucket: NamedBucket, key: string): string {
 /**
  * Remove the probe's own object.
  *
+ * @param wrote - how far the write went: a refused delete of a write the bucket said it took leaves the object for sure, and says the key may not delete; of one it may have taken, the refusal alone is known
  * @returns nothing once it is gone; a delete the bucket refused or did not answer fails the bucket, and names the object that may be left behind: only a refusal says the key may not delete
  */
-async function removed(store: ObjectStore, object: ObjectKey): Promise<Probed | undefined> {
+async function removed(store: ObjectStore, object: ObjectKey, wrote: "possible" | "confirmed"): Promise<Probed | undefined> {
   try {
     await store.delete(object);
 
     return undefined;
   } catch (error) {
     const why = wordsOf(error);
+    if (why !== WORDS["403"]) return { ok: false, why: `${WORDS.deleteUnsure} ${object}: ${why}` };
 
-    return { ok: false, why: why === WORDS["403"] ? `${WORDS.deleteRefused} ${object}` : `${WORDS.deleteUnsure} ${object}: ${why}` };
+    return { ok: false, why: `${wrote === "confirmed" ? WORDS.deleteRefused : WORDS.deleteRefusedMaybe} ${object}` };
   }
 }
 
@@ -231,7 +255,7 @@ export async function probeOwnBucket(bucket: NamedBucket, key: StorageKey, reach
   if (mode === "plan") return { ok: true, direct: false, why: undefined };
 
   const object = probeKey();
-  const writes: Writes = { wrote: false };
+  const writes: Writes = { wrote: "none" };
   let ended: Probed | { readonly cancelled: unknown };
 
   try {
@@ -241,7 +265,7 @@ export async function probeOwnBucket(bucket: NamedBucket, key: StorageKey, reach
   }
 
   // What the probe wrote is removed whatever ended its writes, a cancel included: the cleanup's request is its own, which the stop does not abort.
-  const left = writes.wrote ? await removed(cleanupStoreOf(bucket, key, reach), object) : undefined;
+  const left = writes.wrote === "none" ? undefined : await removed(cleanupStoreOf(bucket, key, reach), object, writes.wrote);
   if (left !== undefined) return left;
 
   if ("cancelled" in ended) throw ended.cancelled;

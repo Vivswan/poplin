@@ -19,10 +19,7 @@ const AFTER = [...[...COMMANDS, ...PROVIDER_COMMANDS].map((spec) => `${spec.name
 /** The colour sequences a painted text may hold between two of its words. */
 const PAINT = "(?:\\x1b\\[[\\d;]*m)*";
 
-/**
- * A command as a text names it, with `npx` before it or without, painted or not: the word `poplin` at a command's start, before one of its commands or a path.
- * `poplin@latest` is not one: it names a version on purpose. Nor is the word as the value of an option (`--bucket poplin --endpoint ...`), or a part of a longer name (`my-poplin`, `my.poplin`).
- */
+/** A command as a text names it, `npx` before it or not, painted or not: `poplin` at a command's start, before one of its commands or a path; not `poplin@latest`, a version named on purpose, nor the word as an option's value or in a longer name. */
 const NAMED = new RegExp(`(?<=^|[^\\w=.-]|\\x1b\\[[\\d;]*m)(?<!--[\\w-]+ )(?:npx )?poplin(${PAINT}) (?=${PAINT}(?:${AFTER}))`, "g");
 
 /** The buttons of the dashboard a text may name, each with the command that does the same. The longer wording stands first. */

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { ORIGIN } from "../../../../app/tests/api/support/install";
 import type { Io } from "../../../src/commands/records";
 import { thrownBy } from "../../client/support/thrown-by";
+import { word } from "../support/command-line";
 import { type Bench, cleanUp, folderOf, jsonOf, openBench, stateOf } from "../support/harness";
 
 /** A site of one file, so that one lane sends and no call is on its way while that file waits to be sent again. */
@@ -233,12 +234,12 @@ describe("upload", () => {
     ],
   ])("a stop of %s", async (_name, stop) => {
     const bench = await openBench();
-    const label = stop.command === "duplicate" ? (jsonOf(await bench.run(`${folderOf("report", MANY)} --json`)).site as { label: string }).label : "";
+    const label = stop.command === "duplicate" ? (jsonOf(await bench.run(`${word(folderOf("report", MANY))} --json`)).site as { label: string }).label : "";
     const before = await stateOf(bench);
     bench.sent.length = 0;
     stopAt(bench, stop.moment);
 
-    const stopped = await bench.run(stop.command === "duplicate" ? `duplicate ${label}` : folderOf("notes", SIX));
+    const stopped = await bench.run(stop.command === "duplicate" ? `duplicate ${label}` : word(folderOf("notes", SIX)));
     const ids = new Set(bench.sent.flatMap((line) => UPLOAD_ID.exec(line)?.[1] ?? []));
     const open = await unfinished(bench);
 
@@ -255,7 +256,7 @@ describe("upload", () => {
     const hold = bench.hook;
     bench.hook = (request) => (request.method === "DELETE" ? new Response("{}", { status: 500, headers: { "Content-Type": "application/json" } }) : hold?.(request));
 
-    const stopped = await bench.run(folderOf("notes", SIX));
+    const stopped = await bench.run(word(folderOf("notes", SIX)));
 
     expect([stopped.code, stopped.err]).toEqual([1, ["Cancelled: the abort is unconfirmed, and an upload left open expires within 24 h. See: poplin list"]]);
     expect(bench.sent.filter((line) => line.startsWith("DELETE"))).toHaveLength(1);
@@ -269,7 +270,7 @@ describe("upload", () => {
     const hold = bench.hook;
     bench.hook = (request) => (isPut(request) ? new Response(JSON.stringify({ error: { code: "size_mismatch", message: "no" } }), { status: 400, headers: { "Content-Type": "application/json" } }) : hold?.(request));
 
-    const stopped = await bench.run(folderOf("notes", SIX));
+    const stopped = await bench.run(word(folderOf("notes", SIX)));
 
     expect([stopped.code, stopped.err]).toEqual([1, ["A file changed during the upload", "Nothing changed. Fix: publish again once the files stop changing"]]);
     expect([(await unfinished(bench)).said, bench.sent.filter((line) => line.startsWith("DELETE")).length]).toEqual([["create abandoned"], 2]);
@@ -297,7 +298,7 @@ describe("upload", () => {
     ],
   ])("the start of %s is waited out and made again only when its answer is 429", async (_name, row) => {
     const bench = await openBench();
-    const label = row.command === "duplicate" ? (jsonOf(await bench.run(`${folderOf("report", MANY)} --json`)).site as { label: string }).label : "";
+    const label = row.command === "duplicate" ? (jsonOf(await bench.run(`${word(folderOf("report", MANY))} --json`)).site as { label: string }).label : "";
     const refusals = [...row.refusals];
     const starts = pathEnds(row.start);
     let seen = 0;
@@ -311,7 +312,7 @@ describe("upload", () => {
       return seen > (row.answered ?? 0) ? refusals.shift() : undefined;
     };
 
-    const ran = await bench.run(row.command === "duplicate" ? `duplicate ${label}` : folderOf("notes", SIX));
+    const ran = await bench.run(row.command === "duplicate" ? `duplicate ${label}` : word(folderOf("notes", SIX)));
     const { uploads } = await bench.install.database.listUploads({ before: Number.MAX_SAFE_INTEGER, limit: 10 });
 
     expect([ran.code, ran.waits, refusals.length]).toEqual([row.code, [...row.waits], 0]);
@@ -332,7 +333,7 @@ describe("upload", () => {
     const sent = faulty(bench, row.faults);
     const began = performance.now();
 
-    const ran = await bench.run(folderOf("notes", ONE));
+    const ran = await bench.run(word(folderOf("notes", ONE)));
     const took = performance.now() - began;
     const { uploads } = await bench.install.database.listUploads({ before: Number.MAX_SAFE_INTEGER, limit: 10 });
 
@@ -367,7 +368,7 @@ describe("upload", () => {
     faulty(bench, row.faults);
     using _half = spyOn(Math, "random").mockReturnValue(0.5);
 
-    const ran = await bench.run(`${folderOf("notes", ONE)}${row.line}`, { terminal: row.terminal });
+    const ran = await bench.run(`${word(folderOf("notes", ONE))}${row.line}`, { terminal: row.terminal });
 
     expect([ran.code, ran.waits, ran.status, ran.err, ran.out.length]).toEqual([row.code, [...row.waits], [...row.status], [...row.err], row.out]);
   });
@@ -389,7 +390,7 @@ describe("upload", () => {
     bench.paused = async () => "interrupted";
     using _half = spyOn(Math, "random").mockReturnValue(0.5);
 
-    const stopped = await bench.run(folderOf("notes", pages));
+    const stopped = await bench.run(word(folderOf("notes", pages)));
 
     expect([stopped.code, stopped.err, sent, stopped.waits]).toEqual([1, [againPiped(2, 2), "Cancelled. Nothing changed."], puts, [1500]]);
     expect((await unfinished(bench)).said).toEqual(["create abandoned"]);
@@ -409,7 +410,7 @@ describe("upload", () => {
     };
     using _half = spyOn(Math, "random").mockReturnValue(0.5);
 
-    const ran = await bench.run(folderOf("notes", { ...ONE, [named]: "x" }));
+    const ran = await bench.run(word(folderOf("notes", { ...ONE, [named]: "x" })));
 
     expect([ran.code, ran.err]).toEqual([0, ["Retrying [token].txt in 2 s, attempt 2 of 4"]]);
   });
@@ -420,7 +421,7 @@ describe("upload", () => {
     const refusals = [refusal(429, "too_many_requests", "3")];
     bench.hook = (request) => (isPut(request) ? refusals.shift() : undefined);
 
-    const ran = await bench.run(`${folderOf("notes", SIX)} --json`);
+    const ran = await bench.run(`${word(folderOf("notes", SIX))} --json`);
 
     expect([ran.code, ran.waits, ran.status, ran.err, ran.out.length]).toEqual([0, [3000], [], ["Rate limited by the install: resuming in 3 s"], 1]);
   });
@@ -431,7 +432,7 @@ describe("upload", () => {
     const refusals = [refusal(429, "too_many_requests", "1"), refusal(400, "bad_name", "1")];
     bench.hook = (request) => (pathEnds("/uploads")(request) ? refusals.shift() : undefined);
 
-    const ran = await bench.run(folderOf("notes", SIX), { terminal: { asks: false, progress: true } });
+    const ran = await bench.run(word(folderOf("notes", SIX)), { terminal: { asks: false, progress: true } });
 
     expect([ran.code === 0, ran.waits, ran.status]).toEqual([false, [1000], ["Rate limited by the install: resuming in 1 s (Ctrl-C cancels)", ""]]);
   });
@@ -439,7 +440,7 @@ describe("upload", () => {
   // Drift: a copy's progress line that is never cleared has "copied ..." printed onto its end, and a pipe is sent a line no one watches.
   test("a duplicate clears its progress line before it says the copy is done, and writes none where no progress is shown", async () => {
     const bench = await openBench();
-    const { label } = jsonOf(await bench.run(`${folderOf("report", MANY)} --json`)).site as { label: string };
+    const { label } = jsonOf(await bench.run(`${word(folderOf("report", MANY))} --json`)).site as { label: string };
 
     const watched = await bench.run(`duplicate ${label}`, { terminal: { asks: false, progress: true } });
     const piped = await bench.run(`duplicate ${label}`);
@@ -472,7 +473,7 @@ describe("upload", () => {
       return bench.install.api.fetch(new Request(`https://poplin.example.com/api/uploads/${upload}/file?path=a.css`, { method: "PUT", headers: { ...headers, Authorization: `Bearer ${bench.install.tokens.admin}` }, body }));
     };
 
-    const made = await bench.run(folderOf("notes", { "index.html": "<h1>notes</h1>", "a.css": "a{}" }));
+    const made = await bench.run(word(folderOf("notes", { "index.html": "<h1>notes</h1>", "a.css": "a{}" })));
 
     expect([made.code, elsewhere]).toEqual([0, [{ url: "https://files.example.net/drop/a.css?leave=1", headers: { "content-length": "3", "content-type": "application/octet-stream", "x-leave": "once" }, body: "a{}" }]]);
     expect(bench.sent.map((line) => line.replace(UPLOAD_ID, "/api/uploads/:upload"))).toEqual([
@@ -539,7 +540,7 @@ describe("upload", () => {
     const bench = await openBench();
     const { asked } = elsewhere(bench, (sentBefore) => (sentBefore === 0 ? refusedElsewhere(403) : undefined));
 
-    const made = await bench.run(folderOf("notes", ONE));
+    const made = await bench.run(word(folderOf("notes", ONE)));
 
     expect([made.code, made.err, made.waits, asked, await notedBy(bench)]).toEqual([0, [], [], [{ paths: ["index.html"] }], []]);
     expect(callsOf(bench)).toEqual(["GET /api/whoami", "POST /api/uploads", "PUT /:upload?path=index.html", "POST /api/uploads/:upload/tickets", "PUT /:upload?path=index.html", "POST /api/uploads/:upload/finish"]);
@@ -550,7 +551,7 @@ describe("upload", () => {
     const bench = await openBench();
     const { asked } = elsewhere(bench, () => refusedElsewhere(403));
 
-    const made = await bench.run(folderOf("notes", ONE));
+    const made = await bench.run(word(folderOf("notes", ONE)));
 
     expect([made.code, made.err, made.waits]).toEqual([0, ["Storage rejected a direct upload. Uploading through the install instead."], []]);
     expect([asked, await notedBy(bench)]).toEqual([[{ paths: ["index.html"] }, { paths: ["index.html"], through: "install" }], [["direct_upload_refused", 1]]]);
@@ -571,7 +572,7 @@ describe("upload", () => {
     const bench = await openBench();
     const { asked } = elsewhere(bench, () => refusedElsewhere(403));
 
-    const made = await bench.run(folderOf("notes", SIX));
+    const made = await bench.run(word(folderOf("notes", SIX)));
     const turned = asked.findIndex((body) => body.through !== undefined);
 
     expect([made.code, made.err, await notedBy(bench)]).toEqual([0, ["Storage rejected a direct upload. Uploading through the install instead."], [["direct_upload_refused", 1]]]);
@@ -583,7 +584,7 @@ describe("upload", () => {
     const bench = await openBench();
     const { asked } = elsewhere(bench, (sentBefore) => (sentBefore === 0 ? "lost" : refusedElsewhere(412)));
 
-    const made = await bench.run(folderOf("notes", ONE));
+    const made = await bench.run(word(folderOf("notes", ONE)));
 
     expect([made.code, made.err.filter((line) => line.includes("store")), asked, await notedBy(bench)]).toEqual([0, [], [], []]);
     expect(callsOf(bench)).toEqual(["GET /api/whoami", "POST /api/uploads", "PUT /:upload?path=index.html", "PUT /:upload?path=index.html", "POST /api/uploads/:upload/finish"]);
@@ -611,7 +612,7 @@ describe("upload", () => {
     const before = await stateOf(bench);
     setUp(bench);
 
-    const made = await bench.run(folderOf("notes", ONE));
+    const made = await bench.run(word(folderOf("notes", ONE)));
     const calls = callsOf(bench);
 
     expect([made.code, made.out, made.err, made.waits]).toEqual([1, [], ["The upload is missing a file: index.html", "Nothing changed. Fix: publish again"], []]);
@@ -635,7 +636,7 @@ describe("upload", () => {
       return store?.(request);
     };
 
-    const made = await bench.run(folder);
+    const made = await bench.run(word(folder));
 
     expect([made.code, made.err, made.waits, asked]).toEqual([0, [], [], []]);
     expect(callsOf(bench)).toEqual([
@@ -655,7 +656,7 @@ describe("upload", () => {
     elsewhere(bench, () => refusedElsewhere(502));
     using _half = spyOn(Math, "random").mockReturnValue(0.5);
 
-    const made = await bench.run(folderOf("notes", ONE));
+    const made = await bench.run(word(folderOf("notes", ONE)));
     const calls = callsOf(bench);
 
     expect([made.code, made.err, made.waits]).toEqual([
@@ -671,7 +672,7 @@ describe("upload", () => {
     const bench = await openBench();
     const { asked } = elsewhere(bench, (sentBefore) => (sentBefore === 0 ? new Response("slow down", { status: 429, headers: { "Retry-After": "3" } }) : undefined));
 
-    const made = await bench.run(folderOf("notes", ONE));
+    const made = await bench.run(word(folderOf("notes", ONE)));
 
     expect([made.code, made.waits, made.err, asked]).toEqual([0, [3000], ["Rate limited by the install: resuming in 3 s"], []]);
   });
@@ -692,7 +693,7 @@ describe("upload", () => {
       return new Response("<html>bad gateway</html>", { status: 502 });
     };
 
-    const made = await bench.run(folderOf("report", MANY));
+    const made = await bench.run(word(folderOf("report", MANY)));
     const calls = bench.sent.map((line) => line.split(" ")[1]?.replace(UPLOAD_ID, "").split("?")[0]);
 
     expect([made.code, asked.map((paths) => paths.length), new Set(asked.flat()).size, asked[0]?.[0]]).toEqual([0, [100, 30], 130, "index.html"]);
@@ -711,7 +712,7 @@ describe("upload", () => {
       return undefined;
     };
 
-    const made = await bench.run(folder);
+    const made = await bench.run(word(folder));
 
     expect([made.code, made.out, made.err]).toEqual([
       1,

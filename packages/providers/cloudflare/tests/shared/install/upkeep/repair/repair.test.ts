@@ -91,7 +91,7 @@ function tokenOf(text: string): Token {
 
 /** Read a place from options and variables a test wrote by hand; a refusal is a mistake in the test. */
 function placeOf(flags: readonly (readonly [string, string | true])[], env: Readonly<Record<string, string>> = {}): Where {
-  const read = installer.read({ flags: new Map(flags), env });
+  const read = installer.read({ flags: new Map(flags), env, work: "repair" });
   if (!read.ok) throw new Error(`the test's place was refused: ${JSON.stringify(read)}`);
 
   return read.where;
@@ -292,8 +292,8 @@ describe("a repair of an install whose files are in a bucket of the person's own
     expect([key(kept), kept.done.ok && kept.done.ready, kept.changes, key(planned), planned.done.ok && planned.done.ready, fake.asked]).toEqual([rows, true, [], rows, true, []]);
   });
 
-  // Drift: the run's probe decides anew whether an upload's files go to the bucket straight, and once dropped the decision: a bucket that took the wrong hash kept direct uploads on, and the Worker went on handing out tickets the bucket does not check.
-  test("a replacement key tried against a bucket that takes the wrong hash turns direct uploads off in the one change with the key; a dry run keeps the stored decision", async () => {
+  // Drift: a bucket that took the wrong hash was kept, with direct uploads turned off; the Worker trusts a bucket's check of a write's hash, so such a bucket kept wrong bytes unseen either way.
+  test("a replacement key tried against a bucket that takes the wrong hash fails its row, in words that say to pick a bucket that checks, and changes nothing; a dry run keeps the stored decision", async () => {
     const account = await ownInstall();
     const { fake } = ownBucketOf(OWN_BUCKET, ROTATED_KEY);
     const lax = { bucket: { origins: [OWN_BUCKET.endpoint], fetch: async (request: Request): Promise<Response> => (request.method === "PUT" ? laxTaken(fake, OWN_BUCKET.bucket, request) : fake.fetch(request)) } };
@@ -304,13 +304,14 @@ describe("a repair of an install whose files are in a bucket of the person's own
     const kept = direct();
     const rotated = await repaired(account, "domain", {}, OWN.rotated, lax);
 
-    expect([before, rows(planned), kept, rows(rotated), direct(), rotated.changes]).toEqual([
+    expect([before, rows(planned), kept, rows(rotated), direct(), rotated.changes, [...fake.objects.keys()]]).toEqual([
       true,
       ["Worker variable | leave | STORAGE", `Storage key | change | ${KEY_TRIED}`],
       true,
-      ["Worker variable | change | STORAGE", "Storage key | change | STORAGE_KEY"],
-      false,
-      [`PATCH /accounts/${ACCOUNT}/workers/scripts/poplin/settings`],
+      ["Storage key | fail | STORAGE_KEY: my-bucket at s3.example.com, under poplin/: the bucket does not check the hash of a write: pick one that does"],
+      true,
+      [],
+      [],
     ]);
   });
 

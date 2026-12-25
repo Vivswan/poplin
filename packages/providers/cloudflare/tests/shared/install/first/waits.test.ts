@@ -120,7 +120,7 @@ describe.each([
 ] as const)("an install, %s", (flag, value) => {
   // Drift: an install sends most of its calls through a connection of its own making. One made without the rider would stop at the busy answer the removal rides out.
   test("goes on through a call that is asked to wait, and says each wait", async () => {
-    const read = installer.read({ flags: new Map([[flag, value]]), env: {} });
+    const read = installer.read({ flags: new Map([[flag, value]]), env: {}, work: "install" });
     const login = parseLogin("owner@example.com");
     const account: Account = { ...emptyAccount(), bindings: [], noWorker: true };
     const world = await worldOf(account);
@@ -138,7 +138,7 @@ describe.each([
 
   // Drift: the making of a key takes any error of its call for a key that was not made, and goes on to the next. A wait stopped there would be read as a failed key, and the install would go on.
   test("stopped during the wait of a key's making ends with that error, and sends nothing after the call that was asked to wait", async () => {
-    const read = installer.read({ flags: new Map([[flag, value]]), env: {} });
+    const read = installer.read({ flags: new Map([[flag, value]]), env: {}, work: "install" });
     const login = parseLogin("owner@example.com");
     const account: Account = { ...emptyAccount(), bindings: [], noWorker: true };
     const world = await worldOf(account);
@@ -160,7 +160,7 @@ describe.each([
   // Drift: a key's making is sent once, by the rider too, but for a busy answer. One the rider made again after any wait Cloudflare asked for made a second token, whose id alone came back; the first stayed in
   // the account, held by nothing.
   test("a failure of Cloudflare's own that names a wait, on a key's making, is that key's answer: nothing waits, and no second token is made", async () => {
-    const read = installer.read({ flags: new Map([[flag, value]]), env: {} });
+    const read = installer.read({ flags: new Map([[flag, value]]), env: {}, work: "install" });
     const login = parseLogin("owner@example.com");
     const account: Account = { ...emptyAccount(), bindings: [], noWorker: true };
     const world = await worldOf(account);

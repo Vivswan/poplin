@@ -135,7 +135,7 @@ describe("the rows", () => {
       { kind: "own-bucket", bucket: "my-bucket", endpoint: "https://octocat:hush@s3.example.com:9000", prefix: "sites/poplin/", direct_uploads: false },
       "my-bucket at s3.example.com:9000, under sites/poplin/, uploads through the install",
     ],
-    ["the bucket the install made", { kind: "provider-bucket", bucket: "poplin-sites" }, "poplin-sites, made by the install"],
+    ["the bucket bound to the install, whose name the install cannot read from the binding", { kind: "provider-bucket" }, "the bucket bound to the install"],
   ] as const)("say where the files are kept, %s, worded for the one read-only row", async (_name, storage, text) => {
     const told = await settingsOf(await openConsole("", undefined, { storage }));
 

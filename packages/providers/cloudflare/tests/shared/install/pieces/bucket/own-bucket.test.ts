@@ -20,7 +20,7 @@ import {
 const LOCAL_LINE = "--endpoint names this machine, which the Worker cannot reach: name the endpoint by a hostname the internet resolves";
 
 /** The one line a folder name the install refuses is answered with. */
-const PREFIX_LINE = "--prefix takes a folder name of letters, digits, dots, dashes, underscores, and slashes: the install writes only under it, so a shared bucket's other data stays apart";
+const PREFIX_LINE = "--prefix takes a folder name of letters, digits, dots, dashes, underscores, and slashes, of 512 bytes at most: the install writes only under it, so a shared bucket's other data stays apart";
 
 /** A bucket as a person names it, whole. */
 const NAMED = { bucket: "my-bucket", endpoint: "https://s3.example.com", region: "us-east-1", addressing: "path", prefix: "poplin/" } as const;
@@ -38,7 +38,7 @@ const KEY: StorageKey = { id: "AKIAEXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxR
 
 /** Read the options a test wrote by hand. */
 function answerOf(flags: readonly (readonly [string, string | true])[], env: Readonly<Record<string, string>> = {}): ReturnType<typeof readStorageAnswer> {
-  return readStorageAnswer({ flags: new Map(flags), env });
+  return readStorageAnswer({ flags: new Map(flags), env, work: "install" });
 }
 
 /** What a question's answer comes to, in one word, with the question it opens next. */
@@ -53,7 +53,8 @@ describe("the Worker's variable and secret", () => {
   test("the value the install writes is the value the Worker reads, and its secret reads back from its text", () => {
     const value = storageValue(NAMED, true);
 
-    expect([readStorageBinding(value), readStorageKey(storageKeyText(KEY)), bucketText(value)]).toEqual([
+    expect([readStorageBinding(value), readStorageBinding({ ...value, endpoint: "HTTPS://S3.Example.com" }), readStorageKey(storageKeyText(KEY)), bucketText(value)]).toEqual([
+      { ok: true, value: { ...NAMED, direct_uploads: true } },
       { ok: true, value: { ...NAMED, direct_uploads: true } },
       KEY,
       "my-bucket at s3.example.com, under poplin/",
@@ -105,6 +106,8 @@ describe("the options", () => {
       { kind: "s3", bucket: { ...NAMED, endpoint: "https://s3.example.com:9000" } },
     ],
     ["host addressing", [...S3, ["addressing", "host"]], {}, { kind: "s3", bucket: { ...NAMED, addressing: "host" } }],
+    ["an endpoint in capitals, as the parser spells its origin", [...S3.slice(0, 2), ["endpoint", "HTTPS://S3.Example.com"], S3[3]], {}, { kind: "s3", bucket: NAMED }],
+    ["a prefix that takes its whole share of a key, 512 bytes", [...S3, ["prefix", `${"p".repeat(511)}/`]], {}, { kind: "s3", bucket: { ...NAMED, prefix: `${"p".repeat(511)}/` } }],
     ["a variable set to nothing as none given", [...S3], { POPLIN_PREFIX: "" }, { kind: "s3", bucket: NAMED }],
   ] as const)("reads %s", (_name, flags, env, answer) => {
     expect(answerOf(flags, env)).toEqual(answer);
@@ -135,6 +138,7 @@ describe("the options", () => {
     ["a prefix that is a slash", [...S3, ["prefix", "/"]], {}, PREFIX_LINE],
     ["a prefix with a dot segment", [...S3, ["prefix", "a/../b"]], {}, PREFIX_LINE],
     ["a prefix with a blank, which no command names as one word", [...S3, ["prefix", "team notes/"]], {}, PREFIX_LINE],
+    ["a prefix past its share of a key, 513 bytes against the 512 a folder may take", [...S3, ["prefix", `${"p".repeat(512)}/`]], {}, PREFIX_LINE],
   ] as const)("refuses %s in one line", (_name, flags, env, refused) => {
     expect(answerOf(flags, env)).toMatchObject({ refused });
   });
