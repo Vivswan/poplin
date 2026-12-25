@@ -1,5 +1,5 @@
 // The Settings screen: one page that reads from top to bottom, every setting a row under the heading of its group, and one Save for everything that was changed, in a bar under the page while a change waits.
-// Storage starts with the row of the bucket, and Updates with the row of the version: each is no setting, and takes no Save.
+// Storage starts with the rows of the bucket and of the database, and Updates with the row of the version: each is no setting, and takes no Save.
 
 import { Link, useLocation } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -10,10 +10,10 @@ import { useFocusHome } from "@/lib/focus";
 import { GET_KEY, useFrame } from "@/lib/frame";
 import { useChosenTimeZone } from "@/lib/timezone";
 import { HomeProblems } from "@/problems/home-problems";
-import { BucketRow } from "@/settings/row/bucket-row";
+import { FactRow } from "@/settings/row/fact-row";
 import { controlId, SettingRow } from "@/settings/row/setting-row";
 import { VersionRow } from "@/settings/row/version-row";
-import { BUCKET, settingAnchor, settingOfAnchor, VERSION } from "@/settings/setting-address";
+import { BUCKET, DATABASE, settingAnchor, settingOfAnchor, VERSION } from "@/settings/setting-address";
 import { boundedBy, isOn } from "@/settings/setting-values";
 import { useDraft } from "@/settings/settings-draft";
 import { type Row, type Settings, useSettings } from "@/settings/settings-queries";
@@ -76,7 +76,7 @@ function noteOf(key: string, keyed: boolean): string | undefined {
   return key === PROVIDER_LOGS ? AT_NEXT_UPDATE : undefined;
 }
 
-/** The blocks of the page: every group of settings under its heading, in Storage the bucket over its settings, and in Updates the problems of an update and the version over its settings. */
+/** The blocks of the page: every group of settings under its heading, in Storage the bucket and the database over its settings, and in Updates the problems of an update and the version over its settings. */
 function Groups({
   settings,
   draft,
@@ -94,7 +94,8 @@ function Groups({
         <section key={block.id} aria-label={block.heading} className={GROUP}>
           <h2 className={HEADING}>{block.heading}</h2>
           {block.rows.some((row) => row.repair) ? <RepairNote block={block} /> : null}
-          {block.id === STORAGE && settings.storage !== null ? <BucketRow storage={settings.storage} marked={marked === BUCKET} /> : null}
+          {block.id === STORAGE && settings.storage !== null ? <FactRow fact={BUCKET} text={settings.storage.text} marked={marked === BUCKET} /> : null}
+          {block.id === STORAGE && settings.database !== null ? <FactRow fact={DATABASE} text={settings.database.text} marked={marked === DATABASE} /> : null}
           {block.id === UPDATES ? <HomeProblems home="settings" className="flex flex-col gap-2 pb-2" /> : null}
           {block.id === UPDATES ? <VersionRow marked={marked === VERSION} /> : null}
           {block.rows.map((row) => (
@@ -148,10 +149,10 @@ function focus(id: string, options?: FocusOptions): void {
 }
 
 /**
- * Point out the row the address names, a setting's, the bucket's, or the version's, once its block is drawn: the row comes into view, its control takes the focus, and the row is shaded for a moment.
+ * Point out the row the address names, a setting's or a read-only row's, once its block is drawn: the row comes into view, its control takes the focus, and the row is shaded for a moment.
  *
  * @param drawn - whether the blocks are on the page
- * @returns the key of the setting that is pointed out now, or what an address names the bucket or the version by; none before and after
+ * @returns the key of the setting that is pointed out now, or what an address names a read-only row by; none before and after
  */
 function useNamedSetting(drawn: boolean): string | undefined {
   const named = useLocation({ select: (location) => settingOfAnchor(location.hash) });

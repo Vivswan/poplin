@@ -16,7 +16,7 @@ import type { DomainPlug } from "./domain/records";
 import type { UsageHost } from "./usage/records";
 import { refusalSentence } from "./notices";
 import type { FreeLimits } from "./settings/free-limits";
-import type { StorageFact } from "./settings/storage-fact";
+import type { DatabaseFact, StorageFact } from "./settings/storage-fact";
 import type { UsersFollow } from "./access/users-follow";
 import type { LogsFollow } from "./settings/logs-follow";
 import type { RulesFollow } from "./settings/rules-follow";
@@ -48,6 +48,9 @@ interface Host {
 
   /** Where the install keeps every site's files; `undefined` for a host that says nothing of it, whose Settings screen then has no row for it. */
   readonly storage: StorageFact | undefined;
+
+  /** Where the install keeps its records, the same way: `undefined` for a host that says nothing of it, whose Settings screen then has no row for it, and whose Usage screen shows the database's lines. */
+  readonly database: DatabaseFact | undefined;
 
   /** What updates the install, and where the starts of a minute are counted. */
   readonly updating: Updating;

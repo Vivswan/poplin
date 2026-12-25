@@ -29,6 +29,7 @@ interface Row {
 interface Settings {
   readonly rows: readonly Row[];
   readonly storage: unknown;
+  readonly database: unknown;
 }
 
 async function settingsOf(opened: Awaited<ReturnType<typeof openConsole>>): Promise<Settings> {
@@ -142,8 +143,21 @@ describe("the rows", () => {
     expect(told.storage).toEqual({ ...storage, text });
   });
 
-  test("say null of where the files are kept on a host that says nothing of it", async () => {
-    expect((await settingsOf(await openConsole())).storage).toBeNull();
+  // Drift: the client draws the Database row from this one field the same way, and the pages quote its lines. The database is named by the host of its address alone: a port stays, since it tells one server from another.
+  test.each([
+    ["a libSQL database of the person's own", { kind: "own-database", url: "https://my-database-example.turso.io" }, "the libSQL database at my-database-example.turso.io"],
+    ["a libSQL database of the person's own at a port", { kind: "own-database", url: "https://db.example.com:8080" }, "the libSQL database at db.example.com:8080"],
+    ["the database bound to the install, whose name the install cannot read from the binding", { kind: "provider-database" }, "the database bound to the install"],
+  ] as const)("say where the records are kept, %s, worded for the one read-only row", async (_name, database, text) => {
+    const told = await settingsOf(await openConsole("", undefined, { database }));
+
+    expect(told.database).toEqual({ ...database, text });
+  });
+
+  test("say null of where the files and the records are kept on a host that says nothing of them", async () => {
+    const told = await settingsOf(await openConsole());
+
+    expect([told.storage, told.database]).toEqual([null, null]);
   });
 
   // Drift: the line that sends a person to the Domain screen would show in a dashboard that has none, or be missing where a repair is what carries the change to the domain.
