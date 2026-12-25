@@ -62,7 +62,7 @@ const CEILINGS: readonly (readonly [folder: string, ceiling: number, holds: stri
   ["packages/core/src", 12, "the package's entry and one folder for each concept"],
   ["packages/core/src/actions", 9, "what every action shares, the start of an update, and one folder for each concept"],
   ["packages/core/src/actions/sites", 11, "the site actions but publish, and what they share"],
-  ["packages/core/src/database", 15, "the database: its statements, one file for each table; the sums of page views are a table, so a file more"],
+  ["packages/core/src/database", 16, "the database: its statements, one file for each table; the sums of page views are a table, so a file more; and a folder for the driver on a libSQL server"],
   ["packages/core/src/records", 20, "one file for each kind of record"],
   ["packages/core/tests", 9, "the tests of src/, file for file"],
   ["packages/core/tests/records", 10, "the tests of src/records/, file for file"],
@@ -82,7 +82,7 @@ const CEILINGS: readonly (readonly [folder: string, ceiling: number, holds: stri
   ["packages/providers/cloudflare/tests/shared/worker", 10, "the tests of src/shared/worker/, file for file"],
   ["packages/providers/cloudflare/tests/shared/worker/support", 16, "the helpers of the Worker's tests, the rows of the request budget among them"],
   ["tests", 9, "the guards of the tree, one file for each, and the suites no package owns"],
-  ["tests/fuzz", 20, "one file for each target"],
+  ["tests/fuzz", 21, "one file for each target"],
   ["tests/migrations/support", 9, "the helpers of the upgrade test"],
 ];
 

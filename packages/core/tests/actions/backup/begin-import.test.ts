@@ -11,6 +11,7 @@ import { listFolder } from "../../../src/actions/sites/files";
 import { getSite } from "../../../src/actions/sites/show";
 import { uploadFile } from "../../../src/actions/publish/upload-file";
 import type { SettingValues } from "../../../src/records/settings";
+import { withPrefix } from "../../../src/storage/prefixed";
 import { sha256Of } from "../../../src/storage/storage";
 import { ADMIN, file, made, makeWorld, NOW, OWNER, PAGE_SHA256, pages, type World } from "../support/actions-fixture";
 
@@ -147,6 +148,24 @@ describe("beginImport", () => {
 
     expect(await beginImport(world.install, actor, change(await manual()) as never)).toEqual(refusal);
     expect([await world.keys(), await world.audit(), (await world.install.database.listUploads({ before: NOW + 1, limit: 10 })).uploads]).toEqual([[], [], []]);
+  });
+
+  // Drift: the folder of a shared bucket takes its share of the longest key; an import measured against the whole 1024 bytes would record an upload whose file the bucket refuses as it is sent.
+  test("under a folder, a file whose key is a byte past the store's longest is refused as a bad path and nothing is recorded, and one that fits is taken", async () => {
+    const world = await makeWorld();
+    const install = { ...world.install, store: withPrefix(world.install.store, "installs/one/") };
+    const entry = await manual();
+    // A key is the site's folder, `/v1/`, and the file's own path: 20 bytes before that path, of the 1011 the folder leaves.
+    const [fitting, past] = ["a".repeat(991), "a".repeat(992)].map((name) => `v1/${name}`) as [string, string];
+    const declare = (path: string): object => ({
+      ...entry.request,
+      site: { ...entry.request.site, versions: entry.request.site.versions.map((version) => (version.number === 1 ? { ...version, files: version.files + 1, bytes: version.bytes + 1 } : version)) },
+      files: [...entry.request.files, { path, size: 1, content_type: "text/html", sha256: PAGE_SHA256 }],
+    });
+    const refused = await beginImport(install, ADMIN, declare(past));
+    const taken = await beginImport(install, ADMIN, declare(fitting));
+
+    expect([refused, taken.ok, await world.keys(), (await world.install.database.listUploads({ before: NOW + 1, limit: 10 })).uploads.length]).toEqual([{ ok: false, code: "bad_path", about: past }, true, [], 1]);
   });
 
   // Drift: an import's list of files is read whole as it begins, every version's among them, so the install's own count bounds them together; the refusal is the one a command line answers by sending the live version alone.

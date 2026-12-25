@@ -68,6 +68,14 @@ export function bytesOf(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
 
+/** A key of exactly `bytes` bytes, in segments of at most 200: a bucket on a file system may refuse a segment over 255 bytes. */
+export function keyOfBytes(bytes: number): ObjectKey {
+  const segment = `${"k".repeat(199)}/`;
+  const whole = Math.ceil(bytes / segment.length) - 1;
+
+  return objectKey(`${segment.repeat(whole)}${"k".repeat(bytes - whole * segment.length)}`);
+}
+
 function streamOf(text: string): ReadableStream<Uint8Array> {
   return new Response(text).body as ReadableStream<Uint8Array>;
 }
@@ -126,6 +134,19 @@ function readingAndWriting(label: string, makeStore: StoreFactory): void {
         { ...info, etag: expect.any(String) },
         { kind: "found", info },
         { kind: "found", info, span: { offset: 0, length: 11 }, text: "<h1>hi</h1>" },
+      ]);
+    });
+
+    // Drift: the manifest measures a path against `keyBytes`; a store that declared more bytes than it keeps would take a manifest and refuse a file of it after the upload began.
+    test("a key of exactly keyBytes bytes, the longest the store declares, is written, listed, and read back whole", async () => {
+      const { store } = await makeStore();
+      const key = keyOfBytes(store.keyBytes);
+      const written = await store.write(key, bytesOf("kept"), TEXT);
+      const listed = await store.list({ prefix: "" });
+
+      expect<unknown>([listed.objects.map((object) => object.key), await readText(store, key)]).toEqual([
+        [key],
+        { kind: "found", info: { key, size: 4, etag: written.etag, contentType: "text/plain" }, span: { offset: 0, length: 4 }, text: "kept" },
       ]);
     });
 

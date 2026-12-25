@@ -13,6 +13,7 @@ import {
   type ListCursor,
   type ListOptions,
   type ListPage,
+  MAX_KEY_BYTES,
   type ObjectInfo,
   type ObjectKey,
   type ObjectStore,
@@ -81,6 +82,8 @@ function folderOf(prefix: string): string {
  */
 export class R2Store implements ObjectStore {
   readonly budget = HOST_STORE_BUDGET;
+
+  readonly keyBytes = MAX_KEY_BYTES;
 
   readonly #bucket: R2Bucket;
 

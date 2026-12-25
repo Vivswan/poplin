@@ -27,6 +27,7 @@ import {
   type ListCursor,
   type ListOptions,
   type ListPage,
+  MAX_KEY_BYTES,
   type ObjectInfo,
   type ObjectKey,
   type ObjectStore,
@@ -316,6 +317,8 @@ async function requireNoSuchKey(response: Response): Promise<void> {
  */
 export class S3Store implements ObjectStore {
   readonly budget = OUTSIDE_STORE_BUDGET;
+
+  readonly keyBytes = MAX_KEY_BYTES;
 
   readonly #place: S3Place;
 

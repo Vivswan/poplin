@@ -11,6 +11,7 @@ import { MANIFEST_FILE, type ManifestFile, mintUploadId, type UploadPlan } from 
 import { dayOf } from "../../records/views";
 import type { ProblemKind } from "../../records/problem";
 import type { SiteId } from "../../sites/ids";
+import { fitsBytes, type ObjectStore } from "../../storage/storage";
 import { type CheckedChanges, defaultExpiry, readChanges, readExpires, PAGE_TITLE_TEXT, SITE_CHANGES, type SiteChanges } from "../sites/changes";
 import { checkFilePath } from "../sites/files";
 import { noteProblem } from "../install/problems";
@@ -39,9 +40,6 @@ const FULL = {
 
 /** The problem noted for each bound that is a limit of the day, once the day is used up. */
 const DAY_LIMITS = { day_full: "files_limit_reached", writes_full: "writes_limit_reached" } as const satisfies Partial<Record<keyof typeof FULL, ProblemKind>>;
-
-/** Measures a manifest as the database stores it. */
-const UTF8 = new TextEncoder();
 
 /** A publish bounded by nothing but the install's own limits. */
 const UNBOUNDED: UploadLimits = { fileBytes: Number.MAX_SAFE_INTEGER, files: MOST_FILES_PER_PUBLISH };
@@ -137,16 +135,21 @@ export function checkCount(files: number, bounds: Pick<ManifestBounds, "perPubli
 }
 
 /**
+ * The rules a publish holds its manifest to: a path whose key fits under any version of a site in the store, and the entry page.
+ *
+ * @param store - where the files go, whose `keyBytes` bounds a path
+ */
+export function publishRules(store: Pick<ObjectStore, "keyBytes">): ManifestRules {
+  return { isStorable: (path) => checkFilePath(path, store.keyBytes).ok, entries: [ENTRY_PAGE] };
+}
+
+/**
  * Check the declared files against the path rules, the install's own count, and what one request can carry.
  *
- * @param rules - a publish's by default: a path whose key fits under any version, and the entry page
+ * @param rules - `publishRules` for a publish; an import names its own
  * @returns the sum of the sizes, or the first rule a file or the whole manifest breaks; more files than the setting allows are `too_large` about `max_files_per_publish`
  */
-export function checkManifest(
-  files: readonly ManifestFile[],
-  bounds: ManifestBounds,
-  rules: ManifestRules = { isStorable: (path) => checkFilePath(path).ok, entries: [ENTRY_PAGE] },
-): Listed | Refused<"bad_path" | "no_index" | "too_large"> {
+export function checkManifest(files: readonly ManifestFile[], bounds: ManifestBounds, rules: ManifestRules): Listed | Refused<"bad_path" | "no_index" | "too_large"> {
   const counted = checkCount(files.length, bounds);
   if (counted !== undefined) return counted;
 
@@ -164,7 +167,7 @@ export function checkManifest(
 
   if (rules.entries.some((entry) => !paths.has(entry))) return refuse("no_index");
 
-  if (UTF8.encode(JSON.stringify(files)).length > MAX_MANIFEST_BYTES) return refuse("too_large", "max_manifest_size");
+  if (!fitsBytes(JSON.stringify(files), MAX_MANIFEST_BYTES)) return refuse("too_large", "max_manifest_size");
 
   return { ok: true, bytes };
 }
@@ -288,7 +291,7 @@ async function planSite(
 
   if (isBadExpiry(asked.expires, signed.at)) return refuse("bad_argument", "expires");
 
-  const listed = checkManifest(asked.files, { ...asked.limits, perPublish: settings.max_files_per_publish });
+  const listed = checkManifest(asked.files, { ...asked.limits, perPublish: settings.max_files_per_publish }, publishRules(install.store));
   if (!listed.ok) return listed;
 
   if (await isHeldByAnother(install.database, changes.access)) return refuse("name_taken", "public_name");
@@ -314,7 +317,7 @@ async function planVersion(
 
   if (isBadExpiry(asked.expires, signed.at)) return refuse("bad_argument", "expires");
 
-  const listed = checkManifest(asked.files, { ...asked.limits, perPublish: settings.max_files_per_publish });
+  const listed = checkManifest(asked.files, { ...asked.limits, perPublish: settings.max_files_per_publish }, publishRules(install.store));
   if (!listed.ok) return listed;
 
   if (await isHeldByAnother(install.database, changes.access, site.id)) return refuse("name_taken", "public_name");
