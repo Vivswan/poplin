@@ -39,7 +39,7 @@ async function declared(path: string, bytes: Uint8Array<ArrayBuffer>, type = "te
 /** A bucket that takes the key, the signer over it, and the ticket of one page. */
 async function staged(now: () => number = () => NOW): Promise<{ readonly bucket: ReturnType<typeof fakeS3>; readonly ticket: Ticket }> {
   const bucket = fakeS3({ accessKeyId: KEY.id, secret: KEY.secret, region: "auto" }, KEY.bucket, now);
-  const [ticket] = await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, [await declared("index.html", PAGE)]);
+  const [ticket] = (await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, [await declared("index.html", PAGE)])) ?? [];
   if (ticket === undefined) throw new Error("the signer answered no ticket");
 
   return { bucket, ticket };
@@ -111,9 +111,9 @@ describe("createBucketTickets", () => {
     now = NOW + 600_000;
     const late = await send(bucket, ticket);
     const ending = { ...UPLOAD, expires: NOW + 90_500 };
-    const [short] = await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(ending, [await declared("index.html", PAGE)]);
+    const [short] = (await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(ending, [await declared("index.html", PAGE)])) ?? [];
     // A signature is dated in whole seconds: a ticket signed half a second on ends when the bucket says, not half a second after.
-    const [midSecond] = await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW + 500 }).issue(UPLOAD, [await declared("index.html", PAGE)]);
+    const [midSecond] = (await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW + 500 }).issue(UPLOAD, [await declared("index.html", PAGE)])) ?? [];
 
     expect([inTime.status, late.status]).toEqual([200, 403]);
     expect([short?.expires, new URL(short?.url ?? HOST).searchParams.get("X-Amz-Expires"), midSecond?.expires]).toEqual([NOW + 90_000, "90", NOW + 600_000]);
@@ -124,7 +124,7 @@ describe("createBucketTickets", () => {
   // Drift: an address is written from a key twice, by the signer and by the bucket. A character the two write apart is a file that is refused, or stored under another name than the site serves.
   test.each(paths)("a file named %s is stored under exactly that name", async (path) => {
     const bucket = fakeS3({ accessKeyId: KEY.id, secret: KEY.secret, region: "auto" }, KEY.bucket, () => NOW);
-    const [ticket] = await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, [await declared(path, PAGE, "text/plain")]);
+    const [ticket] = (await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, [await declared(path, PAGE, "text/plain")])) ?? [];
     const answered = ticket === undefined ? undefined : await send(bucket, ticket);
 
     expect([answered?.status, [...bucket.objects.keys()]]).toEqual([200, [`sitefolder/v3/${path}`]]);
@@ -132,14 +132,14 @@ describe("createBucketTickets", () => {
 
   test("a hundred tickets come in the order of their files, each for its own file, and none holds the key's secret", async () => {
     const files = await Promise.all(Array.from({ length: 100 }, (_unused, index) => declared(`pages/${index}.html`, new TextEncoder().encode(`<p>${index}</p>`))));
-    const tickets = await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, files);
+    const tickets = (await createBucketTickets({ key: KEY, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, files)) ?? [];
 
     expect(tickets.map((ticket) => [ticket.path, new URL(ticket.url).pathname])).toEqual(files.map(({ file, key }) => [file.path, `/poplin-sites/${key}`]));
     expect([new Set(tickets.map((ticket) => new URL(ticket.url).searchParams.get("X-Amz-Signature"))).size, JSON.stringify(tickets).includes(KEY.secret)]).toEqual([100, false]);
   });
 
   test("a bucket made in a jurisdiction is signed for at that jurisdiction's own address", async () => {
-    const [ticket] = await createBucketTickets({ key: { ...KEY, jurisdiction: "eu" }, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, [await declared("index.html", PAGE)]);
+    const [ticket] = (await createBucketTickets({ key: { ...KEY, jurisdiction: "eu" }, accountId: EXAMPLE_ACCOUNT, now: () => NOW }).issue(UPLOAD, [await declared("index.html", PAGE)])) ?? [];
 
     expect(new URL(ticket?.url ?? HOST).origin).toBe(`https://${EXAMPLE_ACCOUNT}.eu.r2.cloudflarestorage.com`);
   });

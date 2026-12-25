@@ -106,10 +106,10 @@ export function uploadKey(upload: Placed, path: string): ReturnType<typeof fileK
  * Ask for the tickets of some files of an upload.
  *
  * @param files - files the upload's manifest names
- * @returns one ticket a file, in their order, none living past the upload's own end
+ * @returns one ticket a file, in their order, none living past the upload's own end; `undefined` when the upload ends too soon for any ticket to be signed
  * @throws {Error} a file's path is no key of the upload, which no manifest holds
  */
-export function ticketsOf(tickets: Tickets, upload: Upload, files: readonly ManifestFile[]): Promise<readonly Ticket[]> {
+export function ticketsOf(tickets: Tickets, upload: Upload, files: readonly ManifestFile[]): Promise<readonly Ticket[] | undefined> {
   const ticketed = files.map((file) => {
     const key = uploadKey(upload, file.path);
     if (!key.ok) throw new Error(`${JSON.stringify(file.path)} is no key of upload ${upload.id}: ${key.refusal}`);
@@ -130,7 +130,9 @@ export async function begunUpload(install: Pick<Install, "tickets">, upload: Upl
   const begun = { ok: true, upload: uploadObject(upload) } as const;
   if (install.tickets === undefined || manifest.length > TICKETS_PER_CALL) return begun;
 
-  return { ...begun, tickets: [...(await ticketsOf(install.tickets, upload, manifest))] };
+  const tickets = await ticketsOf(install.tickets, upload, manifest);
+
+  return tickets === undefined ? begun : { ...begun, tickets: [...tickets] };
 }
 
 /**

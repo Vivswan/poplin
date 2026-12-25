@@ -271,7 +271,7 @@ property(
     const key = objectKey(raw);
     const file: ManifestFile = { path: "page.html", size: PAGE.length, content_type: "text/html", sha256: await sha256Of(PAGE) };
     const bucketPath = setup.place.addressing === "path" ? `/${setup.place.bucket}` : "";
-    const [ticket] = await createS3Tickets(setup.place, KEY, { now: () => NOW, prefix: setup.folder }).issue(UPLOAD, [{ file, key }]);
+    const [ticket] = (await createS3Tickets(setup.place, KEY, { now: () => NOW, prefix: setup.folder }).issue(UPLOAD, [{ file, key }])) ?? [];
     if (ticket === undefined) throw new Error("the signer answered no ticket");
 
     const url = new URL(ticket.url);

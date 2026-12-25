@@ -28,7 +28,8 @@ export const ISSUED_TICKETS = v.object({ tickets: v.array(TICKET) });
  * A ticket is asked for again whenever one is lost or has run out: asking changes nothing, and two tickets of one file send the same bytes to the same place.
  *
  * @param request - the upload's id as sent, and the paths a `TICKETS_REQUEST` passed
- * @returns one ticket a path, in the order asked. `not_found` about `upload` for an upload that is gone, given up, run out, another publisher's, or the copy of a site, and about `path` when the manifest does not name one of the paths
+ * @returns one ticket a path, in the order asked. `not_found` about `upload` for an upload that is gone, given up, run out or ending before any ticket could, another publisher's, or the copy of a site,
+ *   and about `path` when the manifest does not name one of the paths
  * @throws {Error} the database failed, or the install hands out no tickets
  */
 export async function issueTickets(
@@ -53,5 +54,8 @@ export async function issueTickets(
 
   if (install.tickets === undefined) throw new Error("this install hands out no tickets");
 
-  return { ok: true, tickets: [...(await ticketsOf(install.tickets, upload, files))] };
+  const tickets = await ticketsOf(install.tickets, upload, files);
+  if (tickets === undefined) return refuse("not_found", "upload");
+
+  return { ok: true, tickets: [...tickets] };
 }

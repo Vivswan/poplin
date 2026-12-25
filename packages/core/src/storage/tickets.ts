@@ -30,9 +30,9 @@ export interface Tickets {
    * Make one ticket for each file.
    *
    * @param upload - the upload the files are of, and the moment it stops taking files: no ticket lives past it
-   * @returns the tickets, in the order of the files
+   * @returns the tickets, in the order of the files; `undefined` when the upload ends before the shortest ticket would, so none can be signed
    */
-  issue(upload: { readonly id: UploadId; readonly expires: number }, files: readonly TicketedFile[]): Promise<readonly Ticket[]>;
+  issue(upload: { readonly id: UploadId; readonly expires: number }, files: readonly TicketedFile[]): Promise<readonly Ticket[] | undefined>;
 }
 
 /**
