@@ -13,7 +13,7 @@
 // It models no queue of writers, no timeout on the one holding the lock, and no baton, so no stream outlives its pipeline. A stream that is busy inside a transaction of its own, or
 // while no other stream is inside one, is answered busy at once.
 //
-// Every server's file sits under one folder of the run, which the test file that makes the servers removes through `closeFakes` from its `afterAll`.
+// Every server's file sits under one folder of the run, which each test file that makes servers removes through `closeFakes` from its `afterAll`: bun runs the files one after another.
 
 import { Database as Sqlite, type SQLQueryBindings } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";

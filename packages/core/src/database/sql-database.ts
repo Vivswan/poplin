@@ -974,7 +974,7 @@ export class SqlDatabase implements Database {
   }
 
   async getToken(id: TokenId): Promise<TokenRecord | undefined> {
-    const [found] = await readBatch(this.#driver, [tokenById(id)]);
+    const [found] = await this.#driver.batch([tokenById(id)]);
     const row = found?.rows[0];
 
     return row === undefined ? undefined : tokenFromRow(row);

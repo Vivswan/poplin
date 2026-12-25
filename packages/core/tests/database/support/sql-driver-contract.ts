@@ -234,9 +234,10 @@ function theDriver(label: string, makeDriver: DriverFactory): void {
 
 function readMarks(label: string, makeDriver: DriverFactory): void {
   describe(`${label}: which batches are marked read-only`, () => {
-    // Drift: a read shown or answered that lost its mark would take a libSQL server's write lock on every page view or screen. A read on whose answer a branch performs or skips a write or a
-    // delete that gained the mark would read the rows before an open write, and the branch would go the wrong way. Request counts stay marked because the limiter already accepts cached, sampled counts.
-    test("the serving path, the token read, who-am-I, the schema's standing, and the screens read in marked batches; a read on whose answer a branch performs or skips a write or a delete, the sweep's, and a change are unmarked", async () => {
+    // Drift: a read shown or answered that lost its mark would take the server's write lock on every screen. One on whose answer a branch performs or skips a write or a delete that gained the
+    // mark would read the rows before an open write. An authenticated request's token read gates writes no SQL rechecks, a site's details included: unmarked. Request counts stay marked:
+    // the limiter accepts cached, sampled counts.
+    test("the serving path, who-am-I, the schema's standing, and the screens read in marked batches; the token read, a read on whose answer a branch performs or skips a write or a delete, the sweep's, and a change are unmarked", async () => {
       const driver = new RecordingDriver(await migrated(makeDriver));
       const database = new SqlDatabase(driver);
       await database.initSettings(SETTINGS, BY_ADA);
@@ -248,7 +249,6 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
         () => database.findServed({ id: site.id }, NOW),
         () => database.findServed({ public_name: DOCS }, NOW),
         () => database.findServedWith({ public_name: DOCS }, NOW, { counts: { day: TODAY, site: site.id }, settingsAndKey: true }),
-        () => database.getToken(token.id),
         () => database.readSettingsAndUpdateCheck(),
         () => database.listShownSites({ trash: false, limit: 10 }, shown),
         () => database.getShownSite(site.id, shown),
@@ -289,6 +289,7 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
         () => database.readUpdateCheck(),
         () => database.hasLoggedIn(),
         () => database.getComputerLogin(login.id),
+        () => database.getToken(token.id),
       ];
       const changes: (() => Promise<unknown>)[] = [
         () => database.changeAccess(site.id, { access: "unlisted" }, BY_ADA),

@@ -1,13 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 
 import { decideLogin } from "@poplin/core/src/actions/access/computer-logins";
 import { publishSite } from "@poplin/core/src/actions/publish/publish";
 import type { Install } from "@poplin/core/src/actions/records";
 import type { Login } from "@poplin/core/src/auth/logins";
-import { mintToken } from "@poplin/core/src/auth/tokens";
-import { AllowanceSpent } from "@poplin/core/src/database/driver";
+import { mintToken, parseToken, type TokenId } from "@poplin/core/src/auth/tokens";
+import { AllowanceSpent, type SqlDriver } from "@poplin/core/src/database/driver";
+import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
 import { OWN_SCHEMA } from "@poplin/core/src/database/open";
+import type { SiteId } from "@poplin/core/src/sites/ids";
+import { closeFakes, fakeLibsql } from "@poplin/core/tests/database/libsql/support/fake-libsql";
 import { dayOf } from "@poplin/core/src/records/views";
 import type { InferRequestType } from "hono/client";
 import type { ExtractSchema } from "hono/types";
@@ -61,6 +64,11 @@ const BACKED_UP = {
 
 /** How a 401 says to authenticate when the token it was sent is not a live one. */
 const TOKEN_REFUSED = 'Bearer error="invalid_token"';
+
+/** Where the libSQL server of the tests is said to be, for the one case that runs the API over its turns. */
+const FAKE_PLACE = { url: "http://127.0.0.1:8080", token: "token-1" };
+
+afterAll(closeFakes);
 
 /** What a browser sends ahead of a script's request from another origin. */
 const PREFLIGHT = { Origin: "https://www.example.com", "Access-Control-Request-Method": "GET" };
@@ -248,6 +256,36 @@ function installOf(install: ApiInstall): Install {
 }
 
 describe("createApi", () => {
+  // Drift: the token a request authenticates on gates its every write, and no SQL of a site change rechecks it. Marked, that read beside an open revocation would answer the token before it,
+  // and the change would land after the revocation; as a batch that may write it waits, and the request is refused. The revocation goes out the moment the request reads its token.
+  test("a request whose token is revoked as it authenticates is refused as a dead token, and writes nothing", async () => {
+    const inner = new LibsqlDriver(FAKE_PLACE, { fetch: fakeLibsql(FAKE_PLACE.token).fetch });
+    let owner: TokenId | undefined;
+    let revoking: Promise<unknown> | undefined;
+    const racing: SqlDriver = {
+      batch: (statements, options) => {
+        const [read] = statements;
+        if (owner !== undefined && revoking === undefined && statements.length === 1 && read?.params[0] === owner && read.sql.includes('from "tokens"')) {
+          revoking = install.database.revokeToken(owner, { as: "person", by: "ada@example.com" as Login, at: NOW });
+        }
+
+        return inner.batch(statements, options);
+      },
+    };
+    const install = await openApi({}, LIMITS, undefined, undefined, racing);
+    const site = (await published(install, { name: "report" })) as SiteId;
+    const parsed = parseToken(install.tokens.owner);
+    if (!parsed.ok) throw new Error("the fixture token does not parse");
+
+    owner = parsed.value;
+    const before = await install.database.getSite(site);
+    const refused = await answered(install.as(install.tokens.owner).sites[":site"].$patch({ param: { site }, json: { title: "Q3 sales" }, query: {} }));
+    if (revoking === undefined) throw new Error("the request read its token in no batch the wrapper matched");
+    await revoking;
+
+    expect([refused.status, refused.response.headers.get("WWW-Authenticate"), (await install.database.getSite(site))?.title]).toEqual([401, TOKEN_REFUSED, before?.title]);
+  });
+
   // Drift: `whoami` is where the CLI and an agent learn that a newer version is out. An answer without the release, or with one on an install that knows none, would leave `poplin doctor` silent or wrong.
   test("whoami carries the newer release once the install has learned of one, and no such key before", async () => {
     const install = await openApi();

@@ -91,12 +91,13 @@ export interface ApiInstall {
 
 /** A driver that counts the batches it passes on. */
 class CountingDriver implements SqlDriver {
-  readonly #inner: SqlDriver = new BunSqliteDriver();
+  readonly #inner: SqlDriver;
 
   readonly #calls: { database: number };
 
-  constructor(calls: { database: number }) {
+  constructor(calls: { database: number }, inner: SqlDriver) {
     this.#calls = calls;
+    this.#inner = inner;
   }
 
   batch(statements: readonly Statement[], options?: BatchOptions): Promise<readonly StatementResult[]> {
@@ -160,11 +161,18 @@ export async function answered(sent: Promise<Pick<Response, "status" | "headers"
  * @param limits - what one request can carry, in place of the small caps of `LIMITS`
  * @param layout - how the install says its site addresses are laid out, in place of hostnames that end in `page`; the addresses it answers stay hostnames
  * @param jobs - the host's background work; left out, a host that has none
+ * @param driver - the database's driver, bun's in memory unless a case needs another
  */
-export async function openApi(overrides: Partial<ReturnType<typeof defaultSettings>> = {}, limits: ApiLimits = LIMITS, layout: LayoutInput = DEFAULT_LAYOUT, jobs?: Jobs): Promise<ApiInstall> {
+export async function openApi(
+  overrides: Partial<ReturnType<typeof defaultSettings>> = {},
+  limits: ApiLimits = LIMITS,
+  layout: LayoutInput = DEFAULT_LAYOUT,
+  jobs?: Jobs,
+  driver: SqlDriver = new BunSqliteDriver(),
+): Promise<ApiInstall> {
   const calls = { database: 0, store: 0 };
-  const driver = new CountingDriver(calls);
-  const opened = await openDatabase(driver, NOW);
+  const counting = new CountingDriver(calls, driver);
+  const opened = await openDatabase(counting, NOW);
   if (opened.kind !== "open") throw new Error(`the test's database did not open: ${opened.kind}`);
 
   const { database } = opened;
@@ -269,7 +277,7 @@ export async function openApi(overrides: Partial<ReturnType<typeof defaultSettin
     tokens: { admin, owner, stranger },
     reported,
     keys: async () => (await store.list({ prefix: "" })).objects.map((object) => object.key),
-    audit: async () => (await driver.batch([{ sql: "SELECT COUNT(*) AS entries FROM audit", params: [] }]))[0]?.rows[0]?.entries as number,
+    audit: async () => (await counting.batch([{ sql: "SELECT COUNT(*) AS entries FROM audit", params: [] }]))[0]?.rows[0]?.entries as number,
     routes: as(admin),
     as,
     ask: (request) => answered(send(request)),
