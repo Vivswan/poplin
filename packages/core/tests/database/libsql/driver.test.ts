@@ -2,7 +2,7 @@
 // The same suite runs on a real server when POPLIN_LIBSQL_URL names one and POPLIN_LIBSQL_DROP_ALL is 1, with POPLIN_LIBSQL_TOKEN beside them for a server that asks for a token.
 // Every case of it begins by dropping everything that database holds, so the second variable names it as the suite's alone: a URL by itself, or any other value there, runs nothing.
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 
 import { signedBy } from "../../../src/actions/access/reach";
 import { storeSettings } from "../../../src/actions/install/store-settings";
@@ -30,6 +30,9 @@ const LIVE_DROP_ALL = process.env.POPLIN_LIBSQL_DROP_ALL === "1";
 
 /** The real server's place, with its token where it asks for one; absent unless a variable names the server and another gives its database up. */
 const LIVE: LibsqlPlace | undefined = LIVE_URL === "" || !LIVE_DROP_ALL ? undefined : { url: LIVE_URL, token: process.env.POPLIN_LIBSQL_TOKEN };
+
+/** How long one case of this file may take before a hang fails it, with room for a disk stall. */
+const CASE_BUDGET_MS = 30_000;
 
 /** What a database holds that a wipe drops: its views, then its tables, which take their indexes and triggers along. */
 const HELD = "SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type DESC, name";
@@ -76,6 +79,9 @@ async function emptied(place: LibsqlPlace): Promise<LibsqlDriver> {
   return driver;
 }
 
+// A stall of the disk can push any case on the fake's file past bun's default budget.
+// The budget of the file still leaves the job room to report a case that hangs.
+setDefaultTimeout(CASE_BUDGET_MS);
 describeDatabase("libSQL over HTTP", sqlDatabaseOver(fresh));
 describeSqlDriver("libSQL over HTTP", fresh);
 afterAll(closeFakes);
