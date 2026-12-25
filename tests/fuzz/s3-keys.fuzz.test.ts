@@ -47,7 +47,7 @@ const TEXT = { contentType: "text/plain" } as const;
 const CANONICAL_SEGMENT = /^(?:[A-Za-z0-9._~-]|%(?!2[DE]|3\d|4[1-9A-F]|5[0-9AF]|6[1-9A-F]|7[0-9AE])[0-9A-F]{2})*$/;
 
 /** The characters a URL, a query string, a signature's canonical form, or an XML document treats specially: each one a character a key may hold. */
-const SPECIALS = ["%", "+", " ", "'", "(", ")", "*", "!", "$", "&", "=", "@", ",", ";", ":", "?", "#", "[", "]", "<", ">", '"', "\\", "{", "}", "|", "^", "`"];
+const SPECIALS = ["%", "+", " ", "'", "(", ")", "*", "!", "$", "&", "=", "@", ",", ";", ":", "?", "#", "[", "]", "<", ">", '"', "{", "}", "|", "^", "`"];
 
 /** Text an XML document reads otherwise than as written unless it is escaped: an entity, a character reference, the listing's own tags, and the marks of a section and a comment. */
 const XML_TOKENS = ["&amp;", "&lt;", "&gt;", "&quot;", "&apos;", "&#60;", "&#x3C;", "<Key>", "</Key>", "]]>", "<!--", "-->"];
@@ -136,6 +136,7 @@ const overlongUnderFolder = padded(shortKeys, fc.integer({ min: MAX_KEY_BYTES - 
 /** A string the rules refuse, one row for each kind, each built so that no earlier rule fires first. */
 const refusedKeys: fc.Arbitrary<RefusedKey> = fc.oneof(
   fc.constant({ raw: "", refusal: "empty" as const }),
+  spliced(shortKeys, ["\\"], "backslash"),
   padded(shortKeys, fc.integer({ min: MAX_KEY_BYTES + PAD_SLACK_BYTES + 1, max: 2 * MAX_KEY_BYTES })).map((raw) => ({ raw, refusal: "too-long" as const })),
   spliced(shortKeys, BAD_CHARACTERS, "bad-character"),
   spliced(shortKeys, ["\ufffe", "\uffff"], "noncharacter"),

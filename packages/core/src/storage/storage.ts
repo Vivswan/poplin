@@ -17,6 +17,9 @@ export const REMOVAL_CALLS_PER_PAGE = 2;
 /** What joins a key's segments, and what ends a folder's prefix. */
 const KEY_SEPARATOR = "/";
 
+/** A URL parser reads a literal backslash in a path as `/`, so no address names a key that holds one as written. */
+const BACKSLASH = "\\";
+
 /** The most UTF-8 bytes one UTF-16 unit of a string becomes. */
 const MAX_BYTES_PER_UNIT = 3;
 
@@ -62,13 +65,12 @@ declare const etagBrand: unique symbol;
 declare const listCursorBrand: unique symbol;
 
 /**
- * A string that passed `parseObjectKey`; no other code can make one.
- *
- * The rules: 1 to 1024 UTF-8 bytes; segments joined by `/`, none empty (so no leading, trailing, or doubled slash) and none `.` or `..`; no control character, lone surrogate, U+FFFE, or U+FFFF, which XML leaves out.
- *
- * A key is also in Unicode NFC: a store may normalise keys to it, which would fold two spellings into one object.
- *
- * `%` is an ordinary character, kept as written. The one escape refused is a segment that percent-decodes to `.` or `..` (`%2e`, `.%2E`): a URL parser resolves it away.
+ * A string that passed `parseObjectKey`; no other code can make one. The rules, one a line:
+ * - 1 to 1024 UTF-8 bytes, in Unicode NFC, since a store may normalise keys to it and fold two spellings into one object.
+ * - Segments joined by `/`, none empty (so no leading, trailing, or doubled slash) and none `.` or `..`.
+ * - No control character, lone surrogate, U+FFFE, or U+FFFF, which XML leaves out.
+ * - No backslash, which no address reaches: a URL parser reads a literal one in a path as `/`, and the serve refuses a path with a decoded one.
+ * - `%` is an ordinary character, kept as written; the one escape refused is a segment that percent-decodes to `.` or `..` (`%2e`, `.%2E`), which a URL parser resolves away.
  * Whatever puts a key in a URL percent-encodes each segment, so no other escape can change the path.
  */
 export type ObjectKey = string & { readonly [objectKeyBrand]: true };
@@ -90,8 +92,8 @@ export type Etag = string & { readonly [etagBrand]: true };
 /** Where a listing stopped. It continues only a `list` call with the same prefix and the same `shallow`, on the store that made it. */
 export type ListCursor = string & { readonly [listCursorBrand]: true };
 
-/** Why a string is not an object key. `bad-character` is a control character or a lone surrogate; `noncharacter` is U+FFFE or U+FFFF. */
-type KeyRefusal = "empty" | "too-long" | "bad-character" | "noncharacter" | "not-normalized" | "empty-segment" | "dot-segment";
+/** Why a string is not an object key: `bad-character` is a control character or a lone surrogate, `noncharacter` is U+FFFE or U+FFFF, and `backslash` is one anywhere in the string. */
+type KeyRefusal = "empty" | "too-long" | "bad-character" | "noncharacter" | "backslash" | "not-normalized" | "empty-segment" | "dot-segment";
 
 /** A parsed key, or the first rule the string breaks. */
 export type CheckedKey = { readonly ok: true; readonly key: ObjectKey } | { readonly ok: false; readonly refusal: KeyRefusal };
@@ -332,6 +334,9 @@ export function fitsBytes(text: string, bytes: number): boolean {
  */
 export function parseObjectKey(raw: string, keyBytes: number = MAX_KEY_BYTES): CheckedKey {
   if (raw.length === 0) return { ok: false, refusal: "empty" };
+
+  // First, so that a path with a backslash among other faults is refused for the backslash, the word the CLI prints.
+  if (raw.includes(BACKSLASH)) return { ok: false, refusal: "backslash" };
 
   if (!fitsBytes(raw, keyBytes)) return { ok: false, refusal: "too-long" };
 

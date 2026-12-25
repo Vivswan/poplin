@@ -10,9 +10,6 @@ import { type CheckedKey, deletePrefix, type ListCursor, MAX_LIST_LIMIT, type Ob
 import { reachSite } from "../access/reach";
 import { type Install, type Refused, refuse } from "../records";
 
-/** A separator no address reaches: a file stored under a path that holds one would never be served. */
-const BACKSLASH = "\\";
-
 /** What joins the segments of a path, and ends the prefix of a folder. */
 const SEPARATOR = "/";
 
@@ -33,11 +30,8 @@ const FOLDER_QUERY = v.strictObject({
   cursor: v.optional(v.string()),
 });
 
-/** A file's key, or why its path is none: the key rule it breaks, or the backslash it holds. */
-type CheckedFileKey = CheckedKey | { readonly ok: false; readonly refusal: "backslash" };
-
-/** A path a publish takes, or the rule it breaks. */
-type CheckedFilePath = { readonly ok: true } | { readonly ok: false; readonly refusal: Extract<CheckedFileKey, { readonly ok: false }>["refusal"] };
+/** A path a publish takes, or the key rule it breaks. */
+type CheckedFilePath = { readonly ok: true } | { readonly ok: false; readonly refusal: Extract<CheckedKey, { readonly ok: false }>["refusal"] };
 
 /** One page of what one folder of a version holds, in the store's order. */
 interface ListedFolder {
@@ -69,9 +63,7 @@ export function versionPrefix(folder: SiteFolder, number: number): string {
   return `${folder}/v${number}/`;
 }
 
-function keyUnder(prefix: string, path: string, keyBytes: number): CheckedFileKey {
-  if (path.includes(BACKSLASH)) return { ok: false, refusal: "backslash" };
-
+function keyUnder(prefix: string, path: string, keyBytes: number): CheckedKey {
   return parseObjectKey(`${prefix}${path}`, keyBytes);
 }
 
@@ -80,9 +72,9 @@ function keyUnder(prefix: string, path: string, keyBytes: number): CheckedFileKe
  *
  * @param path - where the file sits in the site: segments joined by `/`, with none before the first
  * @param keyBytes - the longest key the store takes, `store.keyBytes`, for a path the store has not judged yet; the key rule alone, `MAX_KEY_BYTES`, for one an upload's manifest passed under the widest prefix
- * @returns the key, or why the path is none: a backslash in it, or the key rule it breaks
+ * @returns the key, or the key rule the path breaks
  */
-export function fileKey(folder: SiteFolder, number: number, path: string, keyBytes: number): CheckedFileKey {
+export function fileKey(folder: SiteFolder, number: number, path: string, keyBytes: number): CheckedKey {
   return keyUnder(versionPrefix(folder, number), path, keyBytes);
 }
 
@@ -93,7 +85,7 @@ export function fileKey(folder: SiteFolder, number: number, path: string, keyByt
  *
  * @param path - where the file sits in the site: segments joined by `/`, with none before the first
  * @param keyBytes - the longest key the store takes, in UTF-8 bytes: `store.keyBytes`
- * @returns `ok`, or the first rule the path breaks: a backslash in it, or a key rule, of which `too-long` counts the prefix and the store's folder too
+ * @returns `ok`, or the first key rule the path breaks, of which `too-long` counts the prefix and the store's folder too
  */
 export function checkFilePath(path: string, keyBytes: number): CheckedFilePath {
   const key = keyUnder(WIDEST_PREFIX, path, keyBytes);
