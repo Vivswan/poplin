@@ -252,7 +252,7 @@ property(
     const gone = await store.head(key);
     const kept = [...bucket.objects.keys()];
     await store.write(key, bytes, TEXT);
-    await store.deleteMany([key, objectKey(other)]);
+    await store.deleteMany([key, objectKey(other)], []);
 
     expect<unknown>([written, head, read]).toEqual([info, { kind: "found", info }, { kind: "found", info, span: { offset: 0, length: bytes.length }, bytes }]);
     expect<unknown>([bare.objects, bare.folders, exact.objects]).toEqual([both, [], both.filter((object) => object.key.startsWith(raw))]);

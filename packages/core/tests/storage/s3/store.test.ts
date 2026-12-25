@@ -8,9 +8,9 @@ import { removeFiles } from "../../../src/actions/sites/files";
 import { withPrefix } from "../../../src/storage/prefixed";
 import { objectUrl, type S3Place, S3Store } from "../../../src/storage/s3/store";
 import { escapeXml } from "../../../src/storage/s3/xml";
-import { deletePrefix, HashMismatch, MAX_LIST_LIMIT, type ObjectStore } from "../../../src/storage/storage";
-import { type Asked, fakeS3 } from "../support/fake-s3";
-import { bytesOf, describeObjectStore, objectKey, readText } from "../support/storage-contract";
+import { deletePrefix, HashMismatch, MAX_LIST_LIMIT } from "../../../src/storage/storage";
+import { type Asked, type FakeS3, fakeS3 } from "../support/fake-s3";
+import { bytesOf, describeObjectStore, objectKey, readText, type StagedStore } from "../support/storage-contract";
 
 /** The moment every request here is signed at. */
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5);
@@ -30,6 +30,9 @@ const TEXT = { contentType: "text/plain" } as const;
 /** The SHA-256 of `<h1>hi</h1>` in base64. */
 const HI_SHA256 = "5/u2+79M4pSRPrYrU/8Dp1RmSc/cDYJNnjorRUFQL38=";
 
+/** An empty object as the bucket in memory holds one, put there past the store. */
+const EMPTY = { bytes: new Uint8Array(0), type: null, etag: '"d41d8cd98f00b204e9800998ecf8427e"', sha256: undefined };
+
 /** The variables that name a real server; the live suite runs only with all five set. */
 const LIVE_NAMES = ["POPLIN_S3_ENDPOINT", "POPLIN_S3_BUCKET", "POPLIN_S3_REGION", "POPLIN_S3_KEY_ID", "POPLIN_S3_KEY_SECRET"] as const;
 
@@ -41,17 +44,24 @@ const LIVE_CASE_MS = 120_000;
 
 if (LIVE) setDefaultTimeout(LIVE_CASE_MS);
 
-/** A store on a fresh bucket in memory, with the bucket beside it. */
-function staged(place: S3Place): { readonly store: S3Store; readonly bucket: ReturnType<typeof fakeS3> } {
+/** A store on a fresh bucket in memory, with the bucket beside it, and the bucket's own door. */
+function staged(place: S3Place): StagedStore & { readonly store: S3Store; readonly bucket: FakeS3 } {
   const bucket = fakeS3({ accessKeyId: KEY.id, secret: KEY.secret, region: place.region }, place.bucket, () => NOW);
 
-  return { store: new S3Store(place, KEY, { fetch: bucket.fetch, now: () => NOW }), bucket };
+  return { store: new S3Store(place, KEY, { fetch: bucket.fetch, now: () => NOW }), bucket, putRaw: async (key) => void bucket.objects.set(key, EMPTY) };
 }
 
-describeObjectStore("S3Store addressed by path", () => staged(BY_PATH).store);
-describeObjectStore("S3Store addressed by host", () => staged(BY_HOST).store);
-describeObjectStore("S3Store addressed by path, under a folder", () => withPrefix(staged(BY_PATH).store, "installs/one/"));
-describeObjectStore("S3Store addressed by host, under a folder", () => withPrefix(staged(BY_HOST).store, "installs/one/"));
+/** A staged store seen through one folder of its bucket, the door writing under that folder. */
+function inFolder(place: S3Place, folder: string): StagedStore {
+  const { store, putRaw } = staged(place);
+
+  return { store: withPrefix(store, folder), putRaw: (key) => putRaw(`${folder}${key}`) };
+}
+
+describeObjectStore("S3Store addressed by path", () => staged(BY_PATH));
+describeObjectStore("S3Store addressed by host", () => staged(BY_HOST));
+describeObjectStore("S3Store addressed by path, under a folder", () => inFolder(BY_PATH, "installs/one/"));
+describeObjectStore("S3Store addressed by host, under a folder", () => inFolder(BY_HOST, "installs/one/"));
 
 describe("S3Store", () => {
   // Drift: the signature's canonical form encodes every byte but the unreserved characters, a plus as %2B and a space as %20, and the address sent is that form; a key encoded any other way is signed under another name.
@@ -200,12 +210,21 @@ describe("S3Store", () => {
     await (typeof thrown === "string" ? expect(written).rejects.toThrow(thrown) : expect(written).rejects.toBeInstanceOf(thrown));
   });
 
-  // Drift: a folder made in a bucket's console is a zero-byte object whose key ends in `/`; a store that read it as a file would refuse the whole listing, and an install under that folder would read its bucket as unusable.
-  test("the markers a console's folders leave, zero-byte objects whose keys end in /, are left out of every listing, bare and shallow, the top one and a nested one alike, and the files beside them stay", async () => {
+  // Drift: an object with bytes in it whose key ends in `/` is no console marker; a listing that left it out would never delete it, and a removal would report its folder empty with the bytes still there.
+  test("an object with bytes in it whose key ends in / is foreign like a marker, and a removal over its folder takes it with the files and reports the folder emptied", async () => {
     const { store, bucket } = staged(BY_PATH);
-    const marker = { bytes: new Uint8Array(0), type: null, etag: '"d41d8cd98f00b204e9800998ecf8427e"', sha256: undefined };
-    bucket.objects.set("poplin/", marker);
-    bucket.objects.set("poplin/site/", marker);
+    bucket.objects.set("poplin/site/v1/notes/", { ...EMPTY, bytes: new TextEncoder().encode("twelve bytes"), etag: '"0123456789abcdef0123456789abcdef"' });
+    const folder = withPrefix(store, "poplin/");
+    await folder.write(objectKey("site/v1/index.html"), bytesOf("<p>"), { contentType: "text/html" });
+    const page = await store.list({ prefix: "poplin/site/v1/" });
+
+    expect([page.objects.map((object) => object.key), page.foreign, await removeFiles(folder, ["site/v1/"]), [...bucket.objects.keys()]]).toEqual([["poplin/site/v1/index.html"], ["poplin/site/v1/notes/"], [], []]);
+  });
+
+  // Drift: a person writes into their own bucket by a console, which leaves a zero-byte marker for each folder, and by tools that join paths badly or keep a name in NFD; a store that read any of them as a file would refuse the whole listing.
+  test("keys the rules refuse, a console's folder markers, an empty segment, a dot segment, and a name not in NFC, are listed as foreign and never as objects, bare and shallow, with and without a folder, as the bucket decoded them", async () => {
+    const { store, bucket, putRaw } = staged(BY_PATH);
+    for (const key of ["poplin/", "poplin//x.txt", "poplin/site/", "poplin/site/./c.txt", "poplin/cafe\u0301.txt"]) await putRaw(key);
     const folder = withPrefix(store, "poplin/");
     await folder.write(objectKey("a.txt"), bytesOf("a"), { contentType: "text/plain" });
     await folder.write(objectKey("site/b.txt"), bytesOf("b"), { contentType: "text/plain" });
@@ -215,53 +234,63 @@ describe("S3Store", () => {
     const nested = await folder.list({ prefix: "site/", shallow: true });
     const whole = await store.list({ prefix: "" });
 
-    expect([
-      bare.objects.map((object) => object.key),
-      shallow.objects.map((object) => object.key),
-      shallow.folders,
-      nested.objects.map((object) => object.key),
-      nested.folders,
-    ]).toEqual([["a.txt", "site/b.txt"], ["a.txt"], ["site/"], ["site/b.txt"], []]);
-    expect([whole.objects.map((object) => object.key), [...bucket.objects.keys()]]).toEqual([
+    expect<unknown>([bare.objects.map((object) => object.key), bare.foreign, shallow.objects.map((object) => object.key), shallow.foreign, shallow.folders, nested.foreign, nested.folders]).toEqual([
+      ["a.txt", "site/b.txt"],
+      ["", "/x.txt", "cafe\u0301.txt", "site/", "site/./c.txt"],
+      ["a.txt"],
+      ["", "cafe\u0301.txt"],
+      ["/", "site/"],
+      ["site/"],
+      ["site/./"],
+    ]);
+    expect<unknown>([whole.objects.map((object) => object.key), whole.foreign, [...bucket.objects.keys()].length]).toEqual([
       ["poplin/a.txt", "poplin/site/b.txt"],
-      ["poplin/", "poplin/site/", "poplin/a.txt", "poplin/site/b.txt"],
+      ["poplin/", "poplin//x.txt", "poplin/cafe\u0301.txt", "poplin/site/", "poplin/site/./c.txt"],
+      7,
     ]);
   });
 
-  // Drift: an object with bytes in it whose key ends in `/` is no console marker; a listing that left it out would never delete it, and a removal would report its folder empty with the bytes still there.
-  test("an object with bytes in it whose key ends in / is no marker: a listing of its folder throws naming the key, and a removal over the folder leaves the prefix among the remaining ones", async () => {
-    const { store, bucket } = staged(BY_PATH);
-    bucket.objects.set("poplin/site/v1/notes/", {
-      bytes: new TextEncoder().encode("twelve bytes"),
-      type: null,
-      etag: '"0123456789abcdef0123456789abcdef"',
-      sha256: undefined,
-    });
-    const folder = withPrefix(store, "poplin/");
-    await folder.write(objectKey("site/v1/index.html"), bytesOf("<p>"), { contentType: "text/html" });
+  // Drift: an XML processor folds a line end as written to a line feed before it reads a key, so a removal that wrote a carriage return as it is would remove another key, or none, and report the folder emptied.
+  test("a foreign key holding a carriage return, a line feed, or both goes in a batch removal as the bucket holds it, and nothing else is removed in its place", async () => {
+    const { store, bucket, putRaw } = staged(BY_PATH);
+    for (const key of ["site/v1/a\rb.txt", "site/v1/a\nb.txt", "site/v1/a\r\nb.txt", "site/v1/c\rd.txt"]) await putRaw(key);
+    const page = await store.list({ prefix: "site/" });
 
-    await expect(store.list({ prefix: "poplin/site/v1/" })).rejects.toThrow(
-      'the bucket holds a key this store could not have written (empty-segment): "poplin/site/v1/notes/"',
+    await store.deleteMany([], page.foreign.slice(0, 3));
+
+    expect([page.foreign, [...bucket.objects.keys()]]).toEqual([["site/v1/a\nb.txt", "site/v1/a\r\nb.txt", "site/v1/a\rb.txt", "site/v1/c\rd.txt"], ["site/v1/c\rd.txt"]]);
+  });
+
+  // Drift: XML 1.0 has no form for some characters, escaped or not; a batch removal that named such a key would be refused whole, and one that dropped it would report the folder emptied with the key still there.
+  test("a foreign key holding a character XML leaves out is refused by delete-many after every other key of the call went, in one call to the bucket, and the failure names it", async () => {
+    const { store, bucket, putRaw } = staged(BY_PATH);
+    const kept = ["site/v1/bell\u0007.txt", "site/v1/\ufffe.txt"];
+    for (const key of ["site/v1/", "site/v1/tab\t.txt", ...kept]) await putRaw(key);
+    await store.write(objectKey("site/v1/index.html"), bytesOf("<h1>hi</h1>"), TEXT);
+    const page = await store.list({ prefix: "site/" });
+    bucket.asked.length = 0;
+
+    const removal = store.deleteMany(
+      page.objects.map((object) => object.key),
+      page.foreign,
     );
-    expect([await removeFiles(folder, ["site/v1/"]), [...bucket.objects.keys()]]).toEqual([
-      ["site/v1/"],
-      ["poplin/site/v1/notes/", "poplin/site/v1/index.html"],
-    ]);
+
+    await expect(removal).rejects.toThrow(`a batch removal cannot name 2 foreign keys, which hold a character XML leaves out: ${kept.map((key) => JSON.stringify(key)).join(", ")}`);
+    expect([page.foreign, bucket.asked, [...bucket.objects.keys()]]).toEqual([["site/v1/", "site/v1/bell\u0007.txt", "site/v1/tab\t.txt", "site/v1/\ufffe.txt"], ["delete-many"], kept]);
   });
 
   // Drift: the bucket answers a batch removal 200 with the keys it kept inside; a store that read the status alone would report files removed that the sweep never sees again.
   test("a batch removal of more keys than one call takes goes in calls of a thousand, and a key the bucket keeps rejects its call naming it, the other keys of the call gone", async () => {
     const { store, bucket } = staged(BY_PATH);
     const keys = Array.from({ length: MAX_LIST_LIMIT + 1 }, (_unused, at) => objectKey(`site/v1/file-${at}`));
-    const held = { bytes: new Uint8Array(0), type: null, etag: '"d41d8cd98f00b204e9800998ecf8427e"', sha256: undefined };
-    for (const key of keys) bucket.objects.set(key, held);
+    for (const key of keys) bucket.objects.set(key, EMPTY);
 
-    await store.deleteMany(keys);
+    await store.deleteMany(keys, []);
     const calls = [...bucket.asked];
-    for (const key of keys.slice(0, 3)) bucket.objects.set(key, held);
+    for (const key of keys.slice(0, 3)) bucket.objects.set(key, EMPTY);
     bucket.kept.set("site/v1/file-1", "AccessDenied");
 
-    await expect(store.deleteMany(keys.slice(0, 3))).rejects.toThrow("the bucket kept 1 of 3 keys: site/v1/file-1 (AccessDenied)");
+    await expect(store.deleteMany(keys.slice(0, 3), [])).rejects.toThrow("the bucket kept 1 of 3 keys: site/v1/file-1 (AccessDenied)");
     expect([calls, [...bucket.objects.keys()]]).toEqual([["delete-many", "delete-many"], ["site/v1/file-1"]]);
   });
 
@@ -303,6 +332,7 @@ describe.skipIf(!LIVE)("S3Store on a real server", () => {
   };
   const key = { id: process.env.POPLIN_S3_KEY_ID ?? "", secret: process.env.POPLIN_S3_KEY_SECRET ?? "" };
   const run = `contract-${Date.now().toString(36)}/`;
+  const client = new AwsClient({ accessKeyId: key.id, secretAccessKey: key.secret, service: "s3", region: place.region, retries: 0 });
   // The body of a skipped describe still runs: the store is made only once the suite is.
   let store: S3Store | undefined;
   let cases = 0;
@@ -310,7 +340,6 @@ describe.skipIf(!LIVE)("S3Store on a real server", () => {
   /** Make the store, and the bucket where the server does not have it yet: a bucket that is there is left as it is, since making it again resets what its owner set on it. */
   beforeAll(async () => {
     store = new S3Store(place, key);
-    const client = new AwsClient({ accessKeyId: key.id, secretAccessKey: key.secret, service: "s3", region: place.region, retries: 0 });
     const found = await client.fetch(`${place.endpoint}/${place.bucket}/`, { method: "HEAD" });
     await found.body?.cancel();
     if (found.ok) return;
@@ -336,12 +365,21 @@ describe.skipIf(!LIVE)("S3Store on a real server", () => {
     while (left) left = (await deletePrefix(store, run, 100)).more;
   });
 
-  const freshFolder = (): ObjectStore => {
+  /** Put an empty object under any key of the run's folder, by a signed request of the test's own: the door a console or another tool writes through. */
+  const putRaw = async (key: string): Promise<void> => {
+    const put = await client.fetch(objectUrl(place, key), { method: "PUT", body: new Uint8Array(0) });
+    if (!put.ok) throw new Error(`the server did not take the key ${JSON.stringify(key)}: ${put.status} ${await put.text()}`);
+
+    await put.body?.cancel();
+  };
+
+  const freshFolder = (): StagedStore => {
     if (store === undefined) throw new Error("the store is made before the first case");
 
     cases += 1;
+    const folder = `${run}${cases}/`;
 
-    return withPrefix(store, `${run}${cases}/`);
+    return { store: withPrefix(store, folder), putRaw: (key) => putRaw(`${folder}${key}`) };
   };
 
   describeObjectStore("S3Store on a real server", freshFolder);

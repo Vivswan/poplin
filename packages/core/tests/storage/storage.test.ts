@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import { MemoryStore } from "../../src/storage/memory";
-import { type ByteRange, deletePrefix, type ListOptions, type ListPage, type ObjectKey, parseObjectKey, resolveRange } from "../../src/storage/storage";
-import { bytesOf, describeObjectStore, objectKey, readText } from "./support/storage-contract";
+import { type ByteRange, deletePrefix, type ForeignKey, type ListOptions, type ListPage, type ObjectKey, parseObjectKey, resolveRange } from "../../src/storage/storage";
+import { bytesOf, describeObjectStore, objectKey, readText, type StagedStore } from "./support/storage-contract";
 
 /** A key of exactly the 1024 bytes the key rules accept. */
 const LONGEST_KEY = "k".repeat(1024);
@@ -17,11 +17,18 @@ class CountingStore extends MemoryStore {
     return super.list({ ...options, limit: 1 });
   }
 
-  override async deleteMany(keys: readonly ObjectKey[]): Promise<void> {
+  override async deleteMany(keys: readonly ObjectKey[], foreign: readonly ForeignKey[]): Promise<void> {
     this.calls += 1;
 
-    return super.deleteMany(keys);
+    return super.deleteMany(keys, foreign);
   }
+}
+
+/** A fresh store in memory, with its own door past the store. */
+function staged(): StagedStore {
+  const store = new MemoryStore();
+
+  return { store, putRaw: async (key) => store.putRaw(key, new Uint8Array(0)) };
 }
 
 async function folderOfFifty(): Promise<CountingStore> {
@@ -113,6 +120,25 @@ describe("MemoryStore", () => {
       text: "kept",
     });
   });
+
+  // Drift: the demo's host is stopped at any moment and goes on from a save; a browser's cached copy of a file would answer for another if an etag changed across the save or came round again.
+  // The marker goes in before the file that is then deleted, so the highest etag ever issued is a deleted one: a store that counted its writes from the saved objects would issue it again.
+  test("a store opened from a save holds the same objects under the same etags, a foreign key among them, and its next write gets an etag no object ever had", async () => {
+    const first = new MemoryStore();
+    const kept = await first.write(objectKey("site/v1/index.html"), bytesOf("<h1>one</h1>"), { contentType: "text/html" });
+    first.putRaw("site/v1/", new Uint8Array(0));
+    const gone = await first.write(objectKey("site/v1/old.css"), bytesOf("a {}"), { contentType: "text/css" });
+    await first.delete(gone.key);
+
+    const second = new MemoryStore(first.save());
+    const next = await second.write(objectKey("site/v2/index.html"), bytesOf("<h1>two</h1>"), { contentType: "text/html" });
+
+    expect(await second.head(kept.key)).toEqual({ kind: "found", info: kept });
+    expect(await readText(second, kept.key)).toEqual(await readText(first, kept.key));
+    expect(await second.read(kept.key, { ifNoneMatch: kept.etag })).toEqual({ kind: "not-modified", info: kept });
+    expect([kept.etag, gone.etag]).not.toContain(next.etag);
+    expect<unknown>([(await first.head(next.key)).kind, (await second.list({ prefix: "" })).foreign]).toEqual(["missing", ["site/v1/"]]);
+  });
 });
 
 describe("deletePrefix", () => {
@@ -143,4 +169,4 @@ describe("deletePrefix", () => {
   });
 });
 
-describeObjectStore("MemoryStore", () => new MemoryStore());
+describeObjectStore("MemoryStore", staged);

@@ -50,6 +50,9 @@ interface ListedFolder {
   /** The files right in the folder, each by its path in the version, with its length in bytes. */
   readonly files: readonly { readonly path: string; readonly size: number }[];
 
+  /** How many objects right in the folder the page leaves out: ones under keys no publish writes, which a console or another tool put there. */
+  readonly foreign: number;
+
   /** What `cursor` takes to get the following page of this very listing; absent on the last. */
   readonly next?: string;
 
@@ -133,7 +136,7 @@ async function listingMark(prefix: string): Promise<string> {
  *
  * @param request - `site` is a reference to the site and `version` one of its kept versions; `folder` is the folder's path in the version, segments joined by `/`, and the version's top when left out;
  *   `limit` is 1 to 1000, of folders and files together; `cursor` is the `next` of the page before, of the same site, version, and folder
- * @returns the page, for the site's owner or an admin; a folder the version does not hold has neither folders nor files.
+ * @returns the page, for the site's owner or an admin; a folder the version does not hold has neither folders nor files. An object right in the folder under a key no publish writes is counted in `foreign` and shown nowhere.
  *   `no_such_version` for a version the site does not keep, or `bad_argument` naming the key that was refused: `folder` for a path no file can lie under,
  *   and `cursor` for one without this listing's mark, or with nothing after it: the `next` of another folder, of another version, or of the files before an import stored them anew. What follows the mark is the store's to judge
  * @throws {Error} the store failed, or refused the cursor
@@ -168,6 +171,7 @@ export async function listFolder(
   const listed = {
     folders: page.folders.map((held) => held.slice(top.length, -SEPARATOR.length)),
     files: page.objects.map((object) => ({ path: object.key.slice(top.length), size: object.size })),
+    foreign: page.foreign.length,
     total: kept.files,
   };
   if (!page.more) return { ok: true, ...listed };
@@ -188,9 +192,9 @@ async function emptyPrefix(store: ObjectStore, prefix: string, budget: { pages: 
 }
 
 /**
- * Remove the objects under each prefix, in order, as far as `maxPages` list pages go over all of them: two store calls a page.
+ * Remove everything under each prefix, foreign keys included, in order, as far as `maxPages` list pages go over all of them: two store calls a page.
  *
- * @param maxPages - the most pages to walk, a thousand objects each; the pages the store's budget gives one removal when left out
+ * @param maxPages - the most pages to walk, a thousand keys each; the pages the store's budget gives one removal when left out
  * @returns the prefixes that may still hold objects: the store failed there, or the pages ran out. Empty when all went
  */
 export async function removeFiles(store: ObjectStore, prefixes: readonly string[], maxPages: number = store.budget.removalPages): Promise<readonly string[]> {

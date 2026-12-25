@@ -5,11 +5,18 @@ import { describe, expect, test } from "bun:test";
 import { MemoryStore } from "../../src/storage/memory";
 import { withPrefix } from "../../src/storage/prefixed";
 import { byteLength, type ObjectStore } from "../../src/storage/storage";
-import { bytesOf, describeObjectStore, keyOfBytes, objectKey } from "./support/storage-contract";
+import { bytesOf, describeObjectStore, keyOfBytes, objectKey, type StagedStore } from "./support/storage-contract";
 
 const TEXT = { contentType: "text/plain" } as const;
 
-describeObjectStore("withPrefix over a store in memory", () => withPrefix(new MemoryStore(), "installs/one/"));
+/** A store in memory seen through one folder, with the door past it writing under that folder, as a console writing into the bucket would. */
+function staged(): StagedStore {
+  const inner = new MemoryStore();
+
+  return { store: withPrefix(inner, "installs/one/"), putRaw: async (key) => inner.putRaw(`installs/one/${key}`, new Uint8Array(0)) };
+}
+
+describeObjectStore("withPrefix over a store in memory", staged);
 
 describe("withPrefix", () => {
   // Drift: a bucket may hold the files of more than one install, each under its folder; a wrapper that read or listed outside its folder would show one install the other's files.

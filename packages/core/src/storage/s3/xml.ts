@@ -22,11 +22,11 @@ const LAST_CODE_POINT = 0x10ffff;
 /** A size as the document writes it: digits alone. */
 const DIGITS = /^\d+$/;
 
-/** What a text written into a document must carry as an entity. */
-const ESCAPED = /[&<>"']/g;
+/** What a text written into a document must carry as a reference: the five entities' characters, and a line end, which a parser folds to a line feed as written (www.w3.org/TR/xml/#sec-line-ends). */
+const ESCAPED = /[&<>"'\r\n]/g;
 
-/** The entity of each such character. */
-const ESCAPES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
+/** The reference of each such character. */
+const ESCAPES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;", "\r": "&#13;", "\n": "&#10;" };
 
 /** One listed object as the bucket wrote it: the key still encoded as the listing asked, the etag still quoted. */
 interface ListedEntry {
