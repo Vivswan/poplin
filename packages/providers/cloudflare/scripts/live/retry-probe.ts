@@ -14,11 +14,12 @@
 //   Workers analytics      the Worker's invocations over the copy's span (workersInvocationsAdaptive), with their subrequests, whose count of the bindings' calls to R2 and D1 no page confirms, and the ones
 //                          Cloudflare stopped past a limit; left out for a token that may not read them, and no part of the verdict
 //
-// The verdict is one line. `shared`: a later attempt of a step ended with "Too many subrequests", which is how Cloudflare ends an invocation past its count, after a first attempt that did not;
-// a round alone fits, so the count carried over. A first attempt that ended so is a round too large for one invocation, which leaves sharing unresolved.
-// `open`: no step met that condition. The Worker throws a round's failure as a fault of fixed words (src/shared/worker/fault.ts), which keep no words of a limit error:
-// one inside a round reads as "poplin: a round of a job failed (Error)" and nothing more. So the later attempts that failed with no visible limit error are counted, and the analytics' invocations
-// stopped past a limit stand beside them, pinned to no attempt. The open line counts the steps and the attempts it rests on, since no retry over no attempts read at all would say nothing.
+// The verdict is one line. `shared`: a later attempt of a step ended with "Too many subrequests", which is how Cloudflare ends an invocation past its count, after a first attempt that failed
+// visibly otherwise; a round alone fits, so the count carried over. A first attempt that ended so is a round too large for one invocation, which leaves sharing unresolved, and so does a first
+// attempt whose cause is hidden: the Worker throws a round's failure as a fault of fixed words (src/shared/worker/fault.ts), which keep no words of a limit error, so one inside a round reads as
+// "poplin: a round of a job failed (Error)" and nothing more, or as that and "D1_ERROR" when D1 prefixes its own, and may have been a limit error itself. `open`: no step met that condition. The open line counts the steps and the attempts it rests
+// on, the later attempts that failed with no visible limit error, and the first attempts of hidden cause before a later limit error; the analytics' invocations stopped past a limit stand beside
+// them, pinned to no attempt.
 //
 //   bun run --cwd packages/providers/cloudflare live:retry-probe     with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID set, and POPLIN_LIVE_INSTALL="account address" for an install without a domain
 //
@@ -103,6 +104,12 @@ const PAGE_SIZE = 100;
 
 /** The most held instances read step by step, over the pages of the list: the live checks make a few a night. A list that holds more is said to. */
 const MOST_HELD = 200;
+
+/** How the Worker's fault reads, after the error's name: `poplin: <what> (<kind>[, caused by <kind>])`, `what` being fixed words with no colon, then the listed words it kept after a colon, or nothing. */
+const FAULT = /^(?:[A-Za-z]+: )?poplin: [^():]+ \([A-Za-z]+(?:, caused by [A-Za-z]+)?\)(?:: (.+))?$/;
+
+/** The listed words a fault keeps that name no cause: D1's prefixes of every error of its own. When D1 prefixes its limit error, the fault keeps `D1_ERROR` alone of it. */
+const GENERIC_WORDS: ReadonlySet<string> = new Set(["D1_ERROR", "D1_EXEC_ERROR"]);
 
 /** The words Cloudflare ends an invocation with past its count of calls: the Workers runtime's, and D1's own. */
 const PAST_COUNT = ["Too many subrequests", "Too many API requests by single Worker invocation"] as const;
@@ -308,6 +315,23 @@ function pastCount(attempt: Attempt): boolean {
   return attempt.ended === "failed" && PAST_COUNT.some((words) => attempt.error.includes(words));
 }
 
+/** Whether a failed attempt's cause is hidden: the Worker's fault of no words, or of D1's generic prefixes alone, which may have been a limit error. A message of another shape shows its cause. */
+function hidden(attempt: Attempt): boolean {
+  if (attempt.ended !== "failed") return false;
+
+  const fault = FAULT.exec(attempt.error);
+  if (fault === null) return false;
+
+  return (fault[1]?.split(", ") ?? []).every((word) => GENERIC_WORDS.has(word));
+}
+
+/** Whether a step's first attempt failed visibly for something other than the count: neither past it nor of hidden cause. */
+function failedOtherwise(step: StepRun): boolean {
+  const [first] = step.attempts;
+
+  return first !== undefined && first.ended === "failed" && !pastCount(first) && !hidden(first);
+}
+
 /** One attempt as Cloudflare states it: an error makes it failed, `success` makes it well, and neither leaves it not ended yet. */
 function attemptOf(attempt: InstanceGetResponse.UnionMember0.Attempt): Attempt {
   if (attempt.error !== null) return { ended: "failed", error: `${attempt.error.name}: ${attempt.error.message}` };
@@ -334,13 +358,13 @@ export function stepsOf(id: string, instance: Pick<InstanceGetResponse, "steps">
  * Judge what the steps read say of the question.
  *
  * @param steps - every step read: the copy's chain, and the instances held from before
- * @returns `shared` where a later attempt of a step ended past the count after a first that did not, naming the step and the attempt; `open` otherwise, with the steps and the attempts the reading rests on
+ * @returns `shared` where a later attempt of a step ended past the count after a first that failed visibly otherwise, naming the step and the attempt; `open` otherwise, with the steps and the attempts the reading rests on
  */
 export function verdictOf(steps: readonly StepRun[]): Verdict {
   const attempts = steps.reduce((sum, step) => sum + step.attempts.length, 0);
   const retried = steps.filter((step) => step.attempts.length > 1);
-  // A first attempt past the count is a round too large for one invocation: later attempts past it then say nothing of sharing.
-  const crossed = retried.find((step) => !pastCount(step.attempts[0] ?? { ended: "not yet" }) && step.attempts.slice(1).some(pastCount));
+  // A first attempt past the count is a round too large for one invocation, and one of hidden cause may be: later attempts past the count then say nothing of sharing.
+  const crossed = retried.find((step) => failedOtherwise(step) && step.attempts.slice(1).some(pastCount));
 
   if (crossed !== undefined) {
     const at = crossed.attempts.findIndex((attempt, index) => index > 0 && pastCount(attempt)) + 1;
@@ -352,9 +376,11 @@ export function verdictOf(steps: readonly StepRun[]): Verdict {
 
   const most = Math.max(...retried.map((step) => step.attempts.length));
   const wordless = retried.flatMap((step) => step.attempts.slice(1)).filter((attempt) => attempt.ended === "failed" && !pastCount(attempt)).length;
+  const unresolved = retried.filter((step) => hidden(step.attempts[0] ?? { ended: "not yet" }) && step.attempts.slice(1).some(pastCount)).length;
   const seen = `steps run more than once: ${retried.length}, the most attempts of one: ${most}, later attempts that failed with no visible limit error: ${wordless}`;
+  const cause = unresolved === 0 ? "" : `, steps whose later attempt ended past the count after a first attempt of hidden cause: ${unresolved}`;
 
-  return { kind: "open", line: `Verdict: open. Steps read: ${steps.length}, attempts: ${attempts}, ${seen}. ${WOULD} ${UNSEEN}` };
+  return { kind: "open", line: `Verdict: open. Steps read: ${steps.length}, attempts: ${attempts}, ${seen}${cause}. ${WOULD} ${UNSEEN}` };
 }
 
 /**

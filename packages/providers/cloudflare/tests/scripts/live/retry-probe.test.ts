@@ -47,8 +47,23 @@ const INSTANCES = `/accounts/${ACCOUNT}/workflows/poplin-jobs/instances`;
 /** An attempt that ended well. */
 const WELL: Attempt = { ended: "well" };
 
-/** An attempt that ended with the fault a round throws. */
+/** An attempt that ended with the fault a round throws, of no words: its cause is hidden. */
 const FAILED: Attempt = { ended: "failed", error: "Error: poplin: a round of a job failed (Error)" };
+
+/** An attempt that ended with the fault a round throws, with the listed words of what was thrown: visibly another cause than the count. */
+const OTHER: Attempt = { ended: "failed", error: "Error: poplin: a round of a job failed (Error): D1_ERROR, database is locked" };
+
+/** An attempt that ended with the Worker not starting, which the step throws in words of its own, not through the fault: a cause shown. */
+const NOT_STARTED: Attempt = { ended: "failed", error: "Error: poplin: a round of a job failed: the install did not start (binding)" };
+
+/** An attempt that ended with the fault of no words that names the kind of its cause too: hidden all the same. */
+const CAUSED: Attempt = { ended: "failed", error: "Error: poplin: a round of a job failed (Error, caused by TypeError)" };
+
+/** An attempt that ended with D1's own limit error, as the fault passes it on: its prefix alone, which names no cause. */
+const D1_SWALLOWED: Attempt = { ended: "failed", error: `Error: ${faultOf("a round of a job failed", new Error("D1_ERROR: Too many API requests by single Worker invocation")).message}` };
+
+/** An attempt that ended with an error of the engine's, no fault of the Worker's, ending in a parenthesis: a cause shown. */
+const TIMED_OUT: Attempt = { ended: "failed", error: "Error: the step timed out (10 minutes)" };
 
 /** An attempt that ended as the Workers runtime ends an invocation past its count of calls. */
 const PAST_COUNT: Attempt = { ended: "failed", error: "Error: Too many subrequests." };
@@ -101,16 +116,49 @@ function stepOf(name: string, attempts: readonly InstanceGetResponse.UnionMember
 describe("the verdict of the retry probe", () => {
   test.each<readonly [what: string, steps: readonly StepRun[], kind: Verdict["kind"], line: string]>([
     [
-      "a later attempt that ended past the count: shared, naming the step and the attempt",
-      [step("round 2", FAILED, PAST_COUNT, WELL)],
+      "a later attempt that ended past the count, after a first that failed visibly otherwise: shared, naming the step and the attempt",
+      [step("round 2", OTHER, PAST_COUNT, WELL)],
       "shared",
       'Verdict: shared. Attempt 2 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
     ],
     [
       "D1's own words for the count read the same",
-      [step("round 2", FAILED, FAILED, D1_PAST_COUNT, WELL)],
+      [step("round 2", OTHER, FAILED, D1_PAST_COUNT, WELL)],
       "shared",
       'Verdict: shared. Attempt 3 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    [
+      "a first attempt that failed because the Worker did not start, said in words of its own, is a cause shown: a later attempt past the count answers shared",
+      [step("round 2", NOT_STARTED, PAST_COUNT)],
+      "shared",
+      'Verdict: shared. Attempt 2 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    [
+      "an engine's error ending in a parenthesis is no fault of the Worker's: a cause shown, and a later attempt past the count answers shared",
+      [step("round 2", TIMED_OUT, PAST_COUNT)],
+      "shared",
+      'Verdict: shared. Attempt 2 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    [
+      "D1's own limit error comes through the fault as its prefix alone, which names no cause: hidden, so a later attempt past the count answers open",
+      [step("round 2", D1_SWALLOWED, PAST_COUNT)],
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 2, steps run more than once: 1, the most attempts of one: 2, later attempts that failed with no visible limit error: 0, " +
+        `steps whose later attempt ended past the count after a first attempt of hidden cause: 1. ${WOULD}`,
+    ],
+    [
+      "a first attempt of the fault of no words that names its cause's kind is hidden all the same: open",
+      [step("round 2", CAUSED, PAST_COUNT)],
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 2, steps run more than once: 1, the most attempts of one: 2, later attempts that failed with no visible limit error: 0, " +
+        `steps whose later attempt ended past the count after a first attempt of hidden cause: 1. ${WOULD}`,
+    ],
+    [
+      "a first attempt of hidden cause may have been a limit error itself: a later one past the count then answers open, and the line says so",
+      [step("round 2", FAILED, PAST_COUNT)],
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 2, steps run more than once: 1, the most attempts of one: 2, later attempts that failed with no visible limit error: 0, " +
+        `steps whose later attempt ended past the count after a first attempt of hidden cause: 1. ${WOULD}`,
     ],
     [
       "a first attempt that ended past the count is a round too large, not a retry: open",
@@ -140,6 +188,16 @@ describe("the verdict of the retry probe", () => {
     ["no step read at all: open, saying so", [], "open", `Verdict: open. Steps read: 0, attempts: 0; no step ran more than once, so no retry was met. ${WOULD}`],
   ])("%s", (_what, steps, kind, line) => {
     expect(verdictOf(steps)).toEqual({ kind, line });
+  });
+});
+
+describe("the fault as the probe reads it", () => {
+  // Drift: the premise of the hidden-cause rule is what the Worker's fault keeps of D1's limit error; a fault that kept the phrase would make the rule moot, and one that kept nothing would read the same as any other.
+  test("the fault keeps D1's prefix of its limit error and nothing of the phrase, and keeps the words of another D1 error", () => {
+    expect([D1_SWALLOWED.ended === "failed" && D1_SWALLOWED.error, `Error: ${faultOf("a round of a job failed", new Error("D1_ERROR: database is locked")).message}`]).toEqual([
+      "Error: poplin: a round of a job failed (Error): D1_ERROR",
+      "Error: poplin: a round of a job failed (Error): D1_ERROR, database is locked",
+    ]);
   });
 });
 
