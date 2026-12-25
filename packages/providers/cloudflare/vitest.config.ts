@@ -32,6 +32,8 @@ export default defineConfig({
   test: {
     include: FULL_LOAD ? [TESTS.load] : [TESTS.worker, TESTS.load],
     testTimeout: FULL_LOAD ? TEST_TIMEOUT_MS.fullLoad : TEST_TIMEOUT_MS.tests,
+    // On a slow CI runner, cloudflare:test's reset() exceeded Vitest's default ten-second hook timeout.
+    hookTimeout: TEST_TIMEOUT_MS.tests,
     maxWorkers: FILES_AT_ONCE,
     provide: { loadProfile: FULL_LOAD ? "full" : "slice" },
     reporters: ["default", new RuntimeLog(), new BudgetReport(), new LoadReport(FULL_LOAD ? "full" : "slice")],
