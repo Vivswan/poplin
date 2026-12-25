@@ -22,9 +22,9 @@
 //   bun run --cwd packages/providers/cloudflare live:retry-probe     with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID set, and POPLIN_LIVE_INSTALL="account address" for an install without a domain
 //
 // The token needs what the live checks' token has: Zone: Read, Billing: Read, Workers R2 Storage: Edit, D1: Edit, and Workers Scripts: Edit; and Account Analytics: Read for the analytics.
-// The run's own requests to the install make about 230 writes and listings of the bucket and 100 rows of the database, which its meters hold to 250 and 150. The copy the job makes adds, as the live checks'
-// job copy does, a read and a write of the bucket for each of the 225 files and its listings, which no meter of the run counts. Nothing of it stays, this run's token included, and the run changes nothing
-// on an account that is no test account.
+// The run's own requests to the install make about 230 writes and listings of the bucket and 100 rows of the database: its meters hold the working requests to 250 and 150, and the cleanup's,
+// apart, to 20 and 100. The copy the job makes adds, as the live checks' job copy does, a read and a write of the bucket for each of the 225 files and its listings, which no meter of the run counts.
+// Nothing of it stays, this run's token included, and the run changes nothing on an account that is no test account.
 //
 //   https://developers.cloudflare.com/workflows/build/rules-of-workflows/                            the engine's hibernation
 //   https://developers.cloudflare.com/workflows/reference/limits/                                    the subrequests of an instance, "Too many subrequests", and the wait too short to leave the running state
@@ -67,11 +67,14 @@ import { findInstall, isStop, openRun, reportStop, type Run, SCRIPT, type Stop, 
 /** The files of the copied site: twice what one request copies of a site of up to one list page, under the budget of a bucket the Worker is bound to, and one more. */
 const FILES = 2 * copiesPerCall(MAX_LIST_LIMIT, HOST_STORE_BUDGET) + 1;
 
-/** The most writes and listings of the bucket this run's own requests ask the install for: a write for each file published, and a few listings: the publish's finish and what it asks after, the copy's start and its settling, and the removals. */
+/** The most writes and listings of the bucket the working requests ask the install for: a write for each file published, and a few listings: the publish's finish and what it asks after, and the copy's start. */
 const BUCKET_CEILING = FILES + 25;
 
-/** The most rows this run's own requests make the install write: a new site, the copy begun and settled, and two sites removed for good. */
+/** The most rows the working requests make the install write: a new site, and the copy begun. The settling and the removals draw on the cleanup's own allowance. */
 const ROW_CEILING = 150;
+
+/** What the cleanup's requests may ask for at most, in bucket writes and listings and in rows: the copy asked after and given up or its site removed, a finished one found by its finish, the source removed, and the CLI's giving up of a failed publish. */
+const CLEANUP_CEILINGS = { bucket: 20, rows: 100 } as const;
 
 /** How long the first instance may take to appear once the copy began, in milliseconds: an install that runs no job of its own starts none. */
 const JOB_STARTS_MS = 60_000;
@@ -224,11 +227,24 @@ interface Begun {
   readonly files: number;
 }
 
-/** An install as this run reaches it. */
+/** An install as this run reaches it: its origin, this run's token, what sends the working requests, and what sends the cleanup's, under an allowance of their own. */
 interface Reached {
   readonly server: string;
   readonly token: string;
   readonly fetch: Fetch;
+  readonly cleanup: Fetch;
+}
+
+/** Every request of the run metered: the working ones under the run's ceilings, the cleanup's under their own, so a run that spent its working allowance still takes back what it made. */
+export interface Metered {
+  /** Sends a working request. A DELETE it is handed is the cleanup's all the same: the CLI gives a publish that failed up with one. */
+  readonly working: Fetch;
+
+  /** Sends a request of the cleanup. */
+  readonly cleanup: Fetch;
+
+  /** What stopped the run, as the end of a sentence, once a request was held back; `undefined` while none was. */
+  readonly stopped: () => string | undefined;
 }
 
 /** The client of the install's API. */
@@ -312,6 +328,29 @@ export function invocationsOf(answer: unknown): Invocations | Stop {
   const sum = (pick: (group: v.InferOutput<typeof GROUP>) => number): number => groups.reduce((total, group) => total + pick(group), 0);
 
   return { requests: sum((group) => group.sum.requests), subrequests: sum((group) => group.sum.subrequests), stopped: sum((group) => (group.dimensions.status === STOPPED_STATUS ? group.sum.requests : 0)) };
+}
+
+/**
+ * Meter every request of the run: the working requests under the run's ceilings, the cleanup's under their own.
+ *
+ * @param send - what sends a request to the install
+ */
+export function meteredFetches(send: Fetch): Metered {
+  const working = meterBucket(send, BUCKET_CEILING);
+  const workingRows = meterRows(working.fetch, ROW_CEILING);
+  const cleanup = meterBucket(send, CLEANUP_CEILINGS.bucket);
+  const cleanupRows = meterRows(cleanup.fetch, CLEANUP_CEILINGS.rows);
+  const stoppedBy = (what: string, ...meters: readonly { readonly stopped: () => string | undefined }[]): string | undefined => {
+    const stopped = meters.map((meter) => meter.stopped()).find((reason) => reason !== undefined);
+
+    return stopped === undefined ? undefined : `${what} ${stopped}`;
+  };
+
+  return {
+    working: (input, init) => (init.method === "DELETE" ? cleanupRows.fetch : workingRows.fetch)(input, init),
+    cleanup: cleanupRows.fetch,
+    stopped: () => stoppedBy("the run", working, workingRows) ?? stoppedBy("the run's cleanup", cleanup, cleanupRows),
+  };
 }
 
 /** Why a call to the install got no answer to use, in words that quote nothing it said. */
@@ -551,9 +590,9 @@ async function cancelCopy(client: Client, upload: string): Promise<Stop | undefi
 }
 
 /**
- * Settle the copy on the way out, before its source goes: a site it became is removed, a copy still pending is given up, and one given up already is given up once more,
- * which removes what its giving up left in the bucket: a copy whose rounds all failed is given up by its job, and that give-up may have left files.
- * The copy is asked after only once its job was seen to end; an install that runs the rounds itself would run one with the asking. A copy that ended unseen is found as a site by its giving up.
+ * Settle the copy on the way out, before its source goes: a site it became is removed, and any other copy is given up, which removes what is left of its files.
+ * A copy given up by its job already is given up once more, since that give-up may have left files; an asking after the copy that got no answer to use ends in the giving up too, which finds a finished copy by its site.
+ * The copy is asked after only once its job was seen to end; an install that runs the rounds itself would run one with the asking.
  *
  * @returns why the copy was not settled, or `undefined` once nothing of it is left
  */
@@ -564,11 +603,9 @@ export async function settleCopy(client: Client, source: string, copy: TrackedCo
   if (!copy.ended) return cancelCopy(client, upload);
 
   const asked = await client.call(DUPLICATED_SITE, (api) => api.sites[":site"].duplicate.$post({ param: { site: source }, json: { upload } }));
-  if (asked.ok) return asked.value.site === null ? cancelCopy(client, upload) : removeSite(client, asked.value.site.id);
+  if (asked.ok && asked.value.site !== null) return removeSite(client, asked.value.site.id);
 
-  if (asked.failure.kind === "refused" && asked.failure.code === "not_found") return cancelCopy(client, upload);
-
-  return { kind: "failed", what: `the copy could not be asked after (${told(asked.failure)})` };
+  return cancelCopy(client, upload);
 }
 
 /** Say what the held instances came to: how many were read, whether the list held more, and their steps run more than once. */
@@ -655,6 +692,7 @@ async function cleanUp(run: Run, client: Client, source: string, copy: TrackedCo
  */
 async function probe(run: Run, reached: Reached): Promise<Verdict["kind"] | Stop> {
   const client = createClient(reached);
+  const sweeper = createClient({ ...reached, fetch: reached.cleanup });
   const held = await readHeld(run, Date.now());
   if (isStop(held)) run.annotate("warning", `The instances of the last three days were not read: ${reasonOf(held)}.`);
   else sayHeld(run, held);
@@ -676,24 +714,23 @@ async function probe(run: Run, reached: Reached): Promise<Verdict["kind"] | Stop
       isStop(held) ? [] : held.steps,
     );
   } catch (error) {
-    await cleanUp(run, client, source.id, copy).catch(() => run.annotate("warning", "the cleanup threw as well; what the run made runs out in a day, or the live checks' sweep removes it"));
+    await cleanUp(run, sweeper, source.id, copy).catch(() => run.annotate("warning", "the cleanup threw as well; what the run made runs out in a day, or the live checks' sweep removes it"));
 
     throw error;
   }
 
-  const left = await cleanUp(run, client, source.id, copy);
+  const left = await cleanUp(run, sweeper, source.id, copy);
 
   return left !== undefined && typeof ended === "string" ? left : ended;
 }
 
-/** Run the probe with every request to the install metered; a run past a meter's ceiling stopped there. */
+/** Run the probe with every request to the install metered; a run past a meter's ceiling stopped there, once its cleanup, under an allowance of its own, is through. */
 async function measured(run: Run, server: string, token: string): Promise<Verdict["kind"] | Stop> {
-  const bucket = meterBucket(sendLive, BUCKET_CEILING);
-  const rows = meterRows(bucket.fetch, ROW_CEILING);
-  const ended = await probe(run, { server, token, fetch: rows.fetch });
-  const stopped = bucket.stopped() ?? rows.stopped();
+  const meters = meteredFetches(sendLive);
+  const ended = await probe(run, { server, token, fetch: meters.working, cleanup: meters.cleanup });
+  const stopped = meters.stopped();
 
-  return stopped === undefined ? ended : { kind: "failed", what: `the run ${stopped}` };
+  return stopped === undefined ? ended : { kind: "failed", what: stopped };
 }
 
 /** The probe from the environment to its exit code: on the test account alone, with this run's token made first and removed last, a removal that failed counted as the run's own failure. */

@@ -9,7 +9,7 @@ import type { UploadId } from "@poplin/core/src/records/upload";
 import type { InstanceGetResponse } from "cloudflare/resources/workflows/instances/instances";
 
 import { createClient, type Fetch } from "../../../../../cli/src/client/client";
-import { type Attempt, beginCopy, type Invocations, invocationsOf, publishPages, readHeld, settleCopy, type StepRun, stepsOf, type TrackedCopy, type Verdict, verdictOf } from "../../../scripts/live/retry-probe";
+import { type Attempt, beginCopy, type Invocations, invocationsOf, meteredFetches, publishPages, readHeld, settleCopy, type StepRun, stepsOf, type TrackedCopy, type Verdict, verdictOf } from "../../../scripts/live/retry-probe";
 import type { Stop } from "../../../scripts/live/util";
 import { openRun } from "../../../scripts/live/util";
 import { faultOf } from "../../../src/shared/worker/fault";
@@ -219,8 +219,16 @@ describe("the analytics of the copy's span", () => {
 });
 
 describe("settling the copy, on an install in memory that runs a copy's rounds with each asking", () => {
+  /** An install as the probe reaches it. */
+  interface Reach {
+    readonly server: string;
+    readonly token: string;
+    readonly fetch: Fetch;
+    readonly cleanup: Fetch;
+  }
+
   /** An install, a client of it, and the requests it was sent. */
-  async function reached(): Promise<{ readonly install: Awaited<ReturnType<typeof openSqlInstall>>; readonly client: ReturnType<typeof createClient>; readonly reach: { server: string; token: string; fetch: Fetch }; readonly sent: string[] }> {
+  async function reached(): Promise<{ readonly install: Awaited<ReturnType<typeof openSqlInstall>>; readonly client: ReturnType<typeof createClient>; readonly reach: Reach; readonly sent: string[] }> {
     const install = await openSqlInstall();
     const token = await install.addToken("the retry probe");
     const sent: string[] = [];
@@ -229,7 +237,7 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
 
       return install.fetch(input, init);
     };
-    const reach = { server: install.server, token, fetch };
+    const reach = { server: install.server, token, fetch, cleanup: fetch };
 
     return { install, client: createClient(reach), reach, sent };
   }
@@ -264,7 +272,7 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
   }
 
   /** Publish the source and begin its copy. */
-  async function begun(reach: { server: string; token: string; fetch: Fetch }, client: ReturnType<typeof createClient>, files: number): Promise<{ readonly source: string; readonly upload: TrackedCopy & { readonly upload: string } }> {
+  async function begun(reach: Reach, client: ReturnType<typeof createClient>, files: number): Promise<{ readonly source: string; readonly upload: TrackedCopy & { readonly upload: string } }> {
     const source = await publishPages(reach, "live-probe-source", files);
     if ("kind" in source) throw new Error(`the source was not published: ${JSON.stringify(source)}`);
 
@@ -309,6 +317,21 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
     expect([await stored(install), await sites(client), await uploadState(client, upload.upload)]).toEqual([2 * A_ROUND + 1, ["live-probe-source"], "not_found"]);
   }, 60_000);
 
+  // Drift: an asking after the copy that got no answer to use (the install answering 503 for a moment) ended the settling before the giving up, and the copy stayed while the source and the token went.
+  test("an asking after the copy that gets no answer to use still gives the copy up", async () => {
+    const sent: string[] = [];
+    const fetch: Fetch = async (input, init) => {
+      sent.push(`${init.method ?? "GET"} ${new URL(input).pathname}`);
+      if (init.method === "DELETE") return Response.json({ left: [] });
+
+      return Response.json({ error: { code: "unavailable", message: "a moment" } }, { status: 503 });
+    };
+    const client = createClient({ server: "https://poplin.example.com", token: "example-token-0001", fetch });
+
+    expect(await settleCopy(client, "s1t2e3i4d5x6y7z8", { upload: "k3f9x2ab71qzw0de" as UploadId, ended: true })).toBeUndefined();
+    expect(sent).toEqual(["POST /api/sites/s1t2e3i4d5x6y7z8/duplicate", "DELETE /api/uploads/k3f9x2ab71qzw0de"]);
+  });
+
   // Drift: a removal that answers what it left is no removal; a settling that read only the status would end green over files in the bucket.
   test("a give-up that leaves files is the settling's own failure", async () => {
     const sent: string[] = [];
@@ -334,4 +357,26 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
     expect([await settleCopy(client, source, { ...upload, ended: false }), sent.slice(before)]).toEqual([undefined, [`DELETE /api/uploads/${upload.upload}`]]);
     expect([await sites(client), await uploadState(client, upload.upload)]).toEqual([["live-probe-source"], "not_found"]);
   }, 60_000);
+});
+
+describe("the meters of the run", () => {
+  // Drift: a publish that resent files spent the run's whole allowance before the cleanup, whose removals were then held back on this machine, and the source stayed.
+  test("a run that spends its working allowance still has its cleanup's requests reach the install, and the stop names the working allowance", async () => {
+    const reached: string[] = [];
+    const install: Fetch = async (input, init) => {
+      reached.push(`${init.method ?? "GET"} ${new URL(input).pathname}`);
+
+      return Response.json({});
+    };
+    const meters = meteredFetches(install);
+    const statuses: number[] = [];
+    // The files of a publish on their way to the bucket itself: 250 is the run's allowance, the 225 files and a few listings.
+    for (let file = 0; file < 251; file += 1) statuses.push((await meters.working(`https://files.example.com/${file}`, { method: "PUT" })).status);
+
+    const removal = await meters.working("https://poplin.example.com/api/sites/s1t2e3i4d5x6y7z8", { method: "DELETE" });
+    const asking = await meters.cleanup("https://poplin.example.com/api/sites/s1t2e3i4d5x6y7z8/duplicate", { method: "POST", body: JSON.stringify({ upload: "k3f9x2ab71qzw0de" }) });
+
+    expect([statuses.filter((status) => status === 200).length, statuses.at(-1), removal.status, asking.status]).toEqual([250, 403, 200, 200]);
+    expect([reached.length, reached.slice(-2), meters.stopped()]).toEqual([252, ["DELETE /api/sites/s1t2e3i4d5x6y7z8", "POST /api/sites/s1t2e3i4d5x6y7z8/duplicate"], "the run passed its ceiling of 250 bucket writes and lists"]);
+  });
 });
