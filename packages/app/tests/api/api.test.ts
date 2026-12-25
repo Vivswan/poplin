@@ -738,7 +738,8 @@ describe("createApi", () => {
     expect([rehearsed.status, part(rehearsed, "error")?.code]).toEqual([run.status, part(run, "error")?.code]);
   });
 
-  // Drift: a host ends a request past 50 calls to the database, and the route reads the token first, in a request that may also start the host. A copy told nothing of that passes 50 on a host that just started.
+  // Drift: the 44 calls to the database a copy is allowed in one request include the host's start and the route's token read.
+  // A copy told nothing of that read makes one call more than it counts, and passes the 44 at its edge.
   test.each([
     [1, 1],
     [48, 1],
