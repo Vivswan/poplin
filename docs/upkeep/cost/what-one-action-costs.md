@@ -8,8 +8,9 @@ order: 30
 Each action as the tests measure it on a Worker that is already running: a full page of the list, the longest file, a site that keeps every version it may. The queries and the storage calls are the most the action makes. The rows read are those of the measured case.
 
 ```text
-Cloudflare's free plan     one request: 50 database queries
+Cloudflare's free plan     one request: 1,000 calls to the database and the storage together
                            one day: 5,000,000 rows read, 100,000 rows written
+poplin's own line          one request: 40 database queries
 ```
 
 | Action | Requests | Database queries | Rows read | Rows written | Storage reads | Storage writes and listings |
@@ -48,7 +49,8 @@ Cloudflare's free plan     one request: 50 database queries
 the first request               checks the name, copies the first files, starts the first instance
 each instance of the job        one round: up to 113 files, 2 database queries, 3 when the listing takes more than one page (the day's count of listings is written too), then the start of the next instance
 the last instance               makes the site: 6 database queries
-a round that fails for good     an attempt can cost a few more queries than a clean round, and the give-up a few more; six attempts and the give-up stay well inside one invocation's allowance
+a round that fails for good     an attempt can cost a few more queries than a clean round, and the give-up a few more: the database queries alone. With its storage calls a round is held to 290 calls, poplin's own line;
+                                whether a step's six attempts count against one invocation's 1,000 or each against its own is what the retry probe of the live checks asks (packages/providers/cloudflare/live/README.md)
 a Worker that starts            2 database queries more for that round
 a copy of 5,000 files           1 request and 46 instances, 91 steps
 a copy of 10,000 files          1 request and 92 instances, 183 steps

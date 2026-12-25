@@ -111,6 +111,11 @@ function usual(line: LoadLine): Cost {
   return line.row.asked > 0 ? line.row.mean : line.once;
 }
 
+/** The observation of a line that is the larger by the given measure: the row's mean where the row was asked, else and on a tie the first request's cost. */
+function heavier(line: LoadLine, measure: (cost: Cost) => number): Cost {
+  return line.row.asked > 0 && measure(line.row.mean) > measure(line.once) ? line.row.mean : line.once;
+}
+
 /** The bend of a day's rows, for a request or a scheduled run; `undefined` where the day holds it. */
 function dayBend(line: LoadLine): Pick<Bend, "kind" | "what" | "fits"> | undefined {
   const cost = usual(line);
@@ -139,11 +144,14 @@ function bendsOfLine(line: LoadLine): Pick<Bend, "kind" | "what" | "fits">[] {
   if (failed > 0) bends.push({ kind: "failed", what: `${failed} of ${line.row.asked + line.burst.asked} requests failed, ${line.row.failed} in a row and ${line.burst.failed} of a burst; the first answered ${line.failure}` });
 
   // A row whose requests ask more on average than the first one did holds a request that asked at least as much. The plan counts the database's queries and the bucket's calls together.
-  const calls = Math.ceil(Math.max(line.once.queries + line.once.bucket, line.row.mean.queries + line.row.mean.bucket));
-  const queries = Math.ceil(Math.max(line.once.queries, line.row.mean.queries));
+  const costliest = heavier(line, (cost) => cost.queries + cost.bucket);
+  const calls = Math.ceil(costliest.queries + costliest.bucket);
+  // The room is the asking request's own: the first request and the row's spend their bucket calls apart, and the costliest observation may be the other one.
+  const asking = heavier(line, (cost) => cost.queries);
+  const queries = Math.ceil(asking.queries);
   if (calls >= FREE_PLAN.calls) bends.push({ kind: "crosses", what: `${shown(calls)} calls to the database and the bucket in one request: the plan answers ${shown(FREE_PLAN.calls)}` });
   else if (queries >= NEAR_QUERIES) {
-    const room = `with the bucket's calls, ${shown(FREE_PLAN.calls - calls)} under the plan's ${shown(FREE_PLAN.calls)}`;
+    const room = `with the bucket's calls, ${shown(FREE_PLAN.calls - Math.ceil(asking.queries + asking.bucket))} under the plan's ${shown(FREE_PLAN.calls)}`;
     bends.push({ kind: "nears", what: `${shown(queries)} queries in one request, ${NEAR_QUERIES} being the budget of one: ${room}` });
   }
 

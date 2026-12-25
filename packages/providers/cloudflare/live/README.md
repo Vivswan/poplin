@@ -6,6 +6,7 @@ The checks of a deployed install: a stranger's requests over HTTPS, and a token 
 | ------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | check the checks themselves, against a local fake | `bun test ./packages/providers/cloudflare/tests/live ./packages/providers/cloudflare/tests/scripts ./packages/providers/cloudflare/tests/migrations`                                                        | nothing                                                                   |
 | check an install of your own                      | `bun run live`                                                            | `POPLIN_LIVE_DOMAIN`, or `POPLIN_LIVE_ACCOUNT_ADDRESS` for an install without a domain, and `POPLIN_LIVE_TOKEN` for the checks that publish |
+| ask whether a job's retries share one invocation's calls | `bun run --cwd packages/providers/cloudflare live:retry-probe`: [The retry probe](#the-retry-probe) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `POPLIN_LIVE_INSTALL`, on a test account |
 | check the two test installs                       | the `Live Checks` and `Live Checks (account address)` workflows: every night, or by hand | the `with-domain-ci-tests` and `without-domain-ci-tests` environments     |
 | check that an install of the older build updates to main | the same two workflows, by hand, with `upgrade` ticked: [The upgrade](#the-upgrade) | the same environments |
 | check that an install of the last release updates to the next one | the pull request of a release: the checks `release-gate / live upgrade from the last release (domain) / upgrade` and `(account address)` of its `CI` run | the same environments |
@@ -795,6 +796,47 @@ No live check reads what a request cost: no address of an install answers it, to
 | the processing time of a request                            | the checks `L6` and `download` below, by hand: Cloudflare shows it in the Worker's metrics alone, and the local runtime reports none              |
 
 The test's `About ms` column is time by the clock, the local database and storage included. It is no measure of processing time, and no test fails on it.
+
+## The retry probe
+
+`live:retry-probe` asks Cloudflare what no page says: whether the attempts of a failed step of a job count against one invocation's calls to the database and the storage, or each against its own.
+It runs by hand, on a test account alone; no workflow runs it.
+
+```sh
+bun run --cwd packages/providers/cloudflare live:retry-probe
+```
+
+| It needs | For |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` | the account that holds the test install |
+| `POPLIN_LIVE_INSTALL`: `domain` or absent, or `account address` | which install of the account: [The test install without a domain](#the-test-install-without-a-domain) |
+| the bucket `poplin-live-sites` on the account | the mark of a test account: on any other account the run makes nothing, and says so |
+| the live checks' token: [The token's permissions](#the-tokens-permissions) | finding the install and its database, the run's token row, and reading the job's instances |
+| Account Analytics: Read on the token | the line of Workers analytics; without it that line says it was not read, and the verdict stands |
+
+| Step | On the install |
+| --- | --- |
+| publish | a private site of 225 files, `live-probe-<stamp>`: twice what one request copies, and one more, so the job runs one full round and then the round that makes the site |
+| copy | `live-probe-<stamp>-copy`, begun by one request; the install's job copies the rest |
+| wait | until the job ends, read as the live checks read a job's chain |
+| read | every attempt of every step of the chain, as many steps as the job's reading counted; up to 200 of the instances held from the last three days, a refused list noted and passed over; the Worker's invocations over the copy's span |
+| judge | one line: `Verdict: shared` or `Verdict: open` |
+| take back | the copy settled, every upload of the two names found in the install's database and given up, both sites removed for good, the run's token last |
+
+| The run ends with | Exit | Means |
+| --- | --- | --- |
+| `Verdict: shared` | 0 | the attempts of a step count against one invocation: a round step's first attempt failed visibly otherwise, and its first limit error came no earlier than the fourth attempt that could spend a round's calls (`retry-probe.ts` states the rule whole) |
+| `Verdict: open` | 0 | no step met that condition; the line counts the steps and the attempts read, and what each left unresolved |
+| a verdict, then a warning or an error | 1 | the verdict stands; the cleanup failed or went unconfirmed, the line naming the step: a site, an upload, or the run's token it may have left runs out in a day, the token in an hour, or the live checks' sweep removes it |
+| no verdict | 1 | the run stopped short: the chain read short of what the job's reading counted, a meter passed, or an account or a token that cannot run it |
+
+Each run stamps its two sites and its token's note, so two runs, or a run after a killed one, take back their own sites alone. What a killed run left runs out in a day, or the live checks' sweep removes it.
+
+The token's removal is the live checks' own: it takes this run's row by its stamped note, and the row of any live run older than a day.
+The cleanup's requests draw on an allowance of their own, so a spent working allowance never strands a site.
+
+The rules, with the pages of Cloudflare's they rest on, are in `packages/providers/cloudflare/scripts/live/retry-probe.ts`.
+`packages/providers/cloudflare/tests/scripts/live/retry-probe.test.ts` runs the verdict over step histories written by hand, and the chain's reading and the cleanup against an install in memory.
 
 ## The checklist a person makes
 

@@ -40,6 +40,17 @@ describe("the bends of a load run", () => {
       [line({ row: { asked: 3, failed: 0, refused: 0, mean: { ...CHEAP, queries: 1000.3 } } })],
       ["crosses: 1,002 calls to the database and the bucket in one request: the plan answers 1,000"],
     ],
+    // Drift: the room was the plan's calls less the costliest observation's, so a first request of 40 queries beside a row of many bucket calls read 748 under where it had 959.
+    [
+      "the room under the plan is the asking request's own: a first request of 40 queries and one bucket call, beside a row of 2 queries and 250 bucket calls",
+      [line({ cost: { queries: 40 }, row: { asked: 3, failed: 0, refused: 0, mean: { ...CHEAP, bucket: 250 } } })],
+      ["nears: 40 queries in one request, 40 being the budget of one: with the bucket's calls, 959 under the plan's 1,000"],
+    ],
+    [
+      "the reverse: a first request of 2 queries and 250 bucket calls, beside a row asking 40 queries with one bucket call: the row's own room",
+      [line({ cost: { bucket: 250 }, row: { asked: 3, failed: 0, refused: 0, mean: { ...CHEAP, queries: 40 } } })],
+      ["nears: 40 queries in one request, 40 being the budget of one: with the bucket's calls, 959 under the plan's 1,000"],
+    ],
     ["an owner's request of which 1,000 a day fit is none", [line({ cost: { read: 5000 } })], []],
     ["an owner's request of which fewer fit is one", [line({ cost: { read: 5001 } })], ["a day: 5,001 rows read a request: 999 a day use up the day's 5,000,000 rows read"]],
     [

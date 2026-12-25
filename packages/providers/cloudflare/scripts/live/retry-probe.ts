@@ -1,44 +1,27 @@
 // Whether the attempts Cloudflare gives a failed step of a job share one invocation's count of calls to its services: a live probe, run by hand on the test install.
+// What it needs, what it makes and takes back, and what its verdicts mean: live/README.md, under "The retry probe".
 //
-//   the question      a round of a job makes up to 290 calls to the bucket and the database, under the 1,000 one invocation may make to Cloudflare's own services, and a step that fails is run again, six attempts in all.
-//                     Attempts that share one count pass 1,000 at the fourth or the fifth, by how full the round is; over a bucket reached by fetch, 40 outside calls a round under 50, at the second.
-//   on this machine   the engine miniflare bundles runs a failed attempt again inside the same run, after a wait in memory, so there the attempts of a step share one count.
-//   at Cloudflare     the rules page says the engine "can hibernate until it needs to wake-up (because of a sleep, retry, or event)", and `run()` executes again after a wake-up.
-//                     Whether a wake-up counts calls anew, and whether a ten-second retry hibernates at all, no page says: that is the question.
+//   the question      a round makes up to 290 calls to the bucket and the database, under the 1,000 one invocation may make to Cloudflare's services
+//                     a step that fails runs again, six attempts in all: whether those attempts count against one invocation, or each against its own
+//   on this machine   the engine miniflare bundles runs a failed attempt again inside the same run, after a wait in memory, so there the attempts of a step share one count
+//   at Cloudflare     the engine "can hibernate until it needs to wake-up (because of a sleep, retry, or event)" and `run()` executes again after a wake-up: whether the count starts anew then, no page says
 //
-// No fault hook exists in the product, and the probe adds none: a round throws only when the bucket or the database fails. So no step is made to fail here, and the probe reads what Cloudflare holds instead.
-//
-//   the copy it starts     a site of twice the files one request copies, and one more: the job runs one full round, as large as a round of a site of one list page gets, then one that makes the site
-//   that job's steps       every attempt of every step of every instance of its chain, each with its error, as GET .../workflows/{name}/instances/{id} answers them
-//   the three days before  every instance the Workflow still holds, which the Free plan keeps for three days: any step run more than once, and what each attempt said
-//   Workers analytics      the Worker's invocations over the copy's span (workersInvocationsAdaptive), with their subrequests, whose count of the bindings' calls to R2 and D1 no page confirms, and the ones
-//                          Cloudflare stopped past a limit; left out for a token that may not read them, and no part of the verdict
-//
-// The verdict is one line. `shared`: a later attempt of a step ended with "Too many subrequests", which is how Cloudflare ends an invocation past its count, at or after the earliest attempt
-// at which a shared count of full rounds passes the limit (the fourth: 290 calls a round, 1,000 an invocation; an attempt that failed before its round opened spent none and is not counted),
-// after a first attempt that failed visibly otherwise; a round alone fits, so the count carried over. A step whose first limit error came before that many rounds could have spent one count
-// had a round too large on its own, whatever came after, and leaves the verdict open. A first attempt that ended so is a round too large for one invocation, which
-// leaves sharing unresolved, and so does a first attempt whose cause is hidden: the Worker throws a round's failure as a fault of fixed words (src/shared/worker/fault.ts), which keep no words of a limit error, so one inside a round reads as
-// "poplin: a round of a job failed (Error)" and nothing more, or as that and "D1_ERROR" when D1 prefixes its own, and may have been a limit error itself. `open`: no step met that condition.
-// The open line counts the steps and the attempts it rests on, the later attempts that failed with no visible limit error, the first attempts of hidden cause before a later limit error, and the
-// limit errors before any crossing was possible; the analytics' invocations stopped past a limit stand beside them, pinned to no attempt.
-//
-//   bun run --cwd packages/providers/cloudflare live:retry-probe     with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID set, and POPLIN_LIVE_INSTALL="account address" for an install without a domain
-//
-// The token needs what the live checks' token has: Zone: Read, Billing: Read, Workers R2 Storage: Edit, D1: Edit, and Workers Scripts: Edit; and Account Analytics: Read for the analytics.
-// The run's own requests to the install make about 230 writes and listings of the bucket and 100 rows of the database: its meters hold the working requests to 250 and 150, and the cleanup's,
-// apart, to 20 and 100. The copy the job makes adds, as the live checks' job copy does, a read and a write of the bucket for each of the 225 files and its listings, which no meter of the run counts.
-// The run names its source and its copy with a stamp of its own, so two runs at once, or one after a killed one, take back their own sites alone. On every way out, a failed publish's included,
-// the copy is settled by its upload where one was learned, every upload of the run's two names still pending or given up with files left is found in the install's database and given up (the API
-// lists no uploads; a copy whose start's reply was lost has an upload the run never learned, and so has a publish whose giving up left files), and every site of the two names is removed, found
-// by name. The token is removed last by its stamped note, whether or not its seeding answered: a seed whose reply was lost may have stored the row all the same. Nothing of the run stays, this run's token included, and the run changes
-// nothing on an account that is no test account.
+// No fault hook exists in the product, and the probe adds none: a round throws only when the bucket or the database fails, so the probe reads what Cloudflare holds of a copy's job instead.
+// The detailed reading of the chain must count the steps the job's reading counted as the job ended: an instance gone between the two readings holds attempts never examined, and the run stops.
+// `shared` rests on a step that runs a round alone: the handoff, `start round n`, and the give-up spend a few calls an attempt (src/shared/jobs/workflow.ts), so the crossing's arithmetic says nothing of them.
+// The crossing is the earliest attempt at which full rounds sharing one count pass the limit: a limit error before it says the round was too large on its own, and so does one on a first attempt.
+// An attempt that failed before its round opened spent none of the round's calls, and is not counted toward the crossing.
+// A first attempt of hidden cause may have been a limit error itself, since the Worker's fault (src/shared/worker/fault.ts) keeps no words of one: a later limit error after it leaves the verdict open.
+// The working requests and the cleanup's draw on meters of their own, so a spent working allowance never strands a site.
+// Each run stamps its sites' names, so two runs, or one after a killed one, take back their own sites alone.
+// The token's removal takes this run's row by its stamped note, and the row of any live run older than a day.
 //
 //   https://developers.cloudflare.com/workflows/build/rules-of-workflows/                            the engine's hibernation
 //   https://developers.cloudflare.com/workflows/reference/limits/                                    the subrequests of an instance, "Too many subrequests", and the wait too short to leave the running state
 //   https://developers.cloudflare.com/workflows/build/sleeping-and-retrying/                         the default of five retries, six attempts in all, and `run()` running again after a wake-up
 //   https://developers.cloudflare.com/workers/platform/limits/#subrequests                           50 outside and 1,000 to Cloudflare's services, an invocation
-//   https://developers.cloudflare.com/api/workflows/instances/methods/get/                           the steps of an instance, oldest first, each attempt with its start and its error
+//   https://developers.cloudflare.com/api/workflows/instances/methods/get/                           the steps of an instance, oldest first, each attempt with its start and its error, and the count of its steps
+//   https://developers.cloudflare.com/api/workflows/instances/step/methods/get/                      a step's name as the instance's logs give it, the generated counter appended
 //   https://developers.cloudflare.com/analytics/graphql-api/tutorials/querying-workers-metrics/      the invocations and the subrequests of a Worker
 
 import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
@@ -112,6 +95,9 @@ const FAULT = /^(?:[A-Za-z]+: )?poplin: [^():]+ \([A-Za-z]+(?:, caused by [A-Za-
 
 /** How a step that failed before its round opened reads: the install not starting, in the step's own words, or the Worker not starting, in the fault's (src/shared/jobs/workflow.ts). Such an attempt spent no round's calls. */
 const PRE_ROUND = ["the install did not start", "the Worker did not start for a step of a job"] as const;
+
+/** How the Workflow names the step that runs a round (src/shared/jobs/workflow.ts), with the counter Cloudflare's logs append to a step's name: `round 2-1`. */
+const ROUND_STEP = /^round [1-9]\d*(?:-\d+)?$/;
 
 /** The listed words a fault keeps that name no cause: D1's prefixes of every error of its own. When D1 prefixes its limit error, the fault keeps `D1_ERROR` alone of it. */
 const GENERIC_WORDS: ReadonlySet<string> = new Set(["D1_ERROR", "D1_EXEC_ERROR"]);
@@ -250,11 +236,16 @@ interface Span {
   readonly caughtUp: boolean;
 }
 
-/** The copy's chain of instances, read whole once the job ended. */
+/** The copy's chain of instances, read whole once the job ended: the steps Cloudflare counts of its instances add up to what the job's reading counted then. */
 interface Chain {
   readonly instances: number;
   readonly steps: readonly StepRun[];
   readonly end: string | undefined;
+}
+
+/** The copy's job once it ended, well or not: the steps Cloudflare counted of its instances then, added up, which the detailed reading must find whole. */
+interface Ended {
+  readonly steps: number;
 }
 
 /** Where a page of the install's sites ends, as the next page is asked for; empty for the first page. */
@@ -347,6 +338,11 @@ function failedOtherwise(step: StepRun): boolean {
   return first !== undefined && first.ended === "failed" && !pastCount(first) && !hidden(first);
 }
 
+/** Whether a step runs a round, so that its attempts each spend up to a round's calls: the crossing is reckoned on those alone, the handoff and the give-up spending a few. */
+function runsRound(step: StepRun): boolean {
+  return ROUND_STEP.test(step.step);
+}
+
 /** One attempt as Cloudflare states it: an error makes it failed, `success` makes it well, and neither leaves it not ended yet. */
 function attemptOf(attempt: InstanceGetResponse.UnionMember0.Attempt): Attempt {
   if (attempt.error !== null) return { ended: "failed", error: `${attempt.error.name}: ${attempt.error.message}` };
@@ -373,15 +369,17 @@ export function stepsOf(id: string, instance: Pick<InstanceGetResponse, "steps">
  * Judge what the steps read say of the question.
  *
  * @param steps - every step read: the copy's chain, and the instances held from before
- * @returns `shared` where a step's first attempt past the count came at the earliest crossing or after, after a first attempt that failed visibly otherwise, naming both; `open` otherwise, with the steps and the attempts the reading rests on
+ * @returns `shared` where a step that runs a round had its first attempt past the count at the earliest crossing or after, after a first attempt that failed visibly otherwise, naming both;
+ * `open` otherwise, with the steps and the attempts the reading rests on
  */
 export function verdictOf(steps: readonly StepRun[]): Verdict {
   const attempts = steps.reduce((sum, step) => sum + step.attempts.length, 0);
   const retried = steps.filter((step) => step.attempts.length > 1);
+  const rounds = retried.filter(runsRound);
   // A first attempt past the count is a round too large for one invocation, and one of hidden cause may be: later attempts past the count then say nothing of sharing.
   // Nor does a step whose first limit error came before the earliest crossing: so few rounds, were every one full, stay under the limit on one count, so that round was too large on its own.
   const firstPast = (step: StepRun): number => step.attempts.findIndex(pastCount);
-  const crossed = retried.find((step) => failedOtherwise(step) && firstPast(step) > 0 && roundsUpTo(step, firstPast(step)) >= CROSSING);
+  const crossed = rounds.find((step) => failedOtherwise(step) && firstPast(step) > 0 && roundsUpTo(step, firstPast(step)) >= CROSSING);
 
   if (crossed !== undefined) {
     const at = firstPast(crossed) + 1;
@@ -393,13 +391,15 @@ export function verdictOf(steps: readonly StepRun[]): Verdict {
 
   const most = Math.max(...retried.map((step) => step.attempts.length));
   const wordless = retried.flatMap((step) => step.attempts.slice(1)).filter((attempt) => attempt.ended === "failed" && !pastCount(attempt)).length;
-  const unresolved = retried.filter((step) => hidden(step.attempts[0] ?? { ended: "not yet" }) && step.attempts.slice(1).some(pastCount)).length;
-  const early = retried.filter((step) => failedOtherwise(step) && step.attempts.slice(1).some(pastCount)).length;
+  const unresolved = rounds.filter((step) => hidden(step.attempts[0] ?? { ended: "not yet" }) && step.attempts.slice(1).some(pastCount)).length;
+  const early = rounds.filter((step) => failedOtherwise(step) && step.attempts.slice(1).some(pastCount)).length;
+  const aside = retried.filter((step) => !runsRound(step) && step.attempts.slice(1).some(pastCount)).length;
   const seen = `steps run more than once: ${retried.length}, the most attempts of one: ${most}, later attempts that failed with no visible limit error: ${wordless}`;
   const cause = unresolved === 0 ? "" : `, steps whose later attempt ended past the count after a first attempt of hidden cause: ${unresolved}`;
   const soon = early === 0 ? "" : `, steps whose later attempt ended past the count before ${CROSSING} rounds could have spent one count, which no fewer full rounds bring to ${COUNT.format(LIMIT)}: ${early}`;
+  const few = aside === 0 ? "" : `, steps that run no round, the handoff or the give-up, whose later attempt ended past the count, which spend a few calls of their own: ${aside}`;
 
-  return { kind: "open", line: `Verdict: open. Steps read: ${steps.length}, attempts: ${attempts}, ${seen}${cause}${soon}. ${WOULD} ${UNSEEN}` };
+  return { kind: "open", line: `Verdict: open. Steps read: ${steps.length}, attempts: ${attempts}, ${seen}${cause}${soon}${few}. ${WOULD} ${UNSEEN}` };
 }
 
 /**
@@ -535,10 +535,16 @@ export async function readHeld(run: Run, now: number): Promise<Held | Stop> {
   return { steps, read: listed.ids.length - missing, missing, truncated: listed.truncated };
 }
 
-/** Read the copy's chain of instances, from the first round's to the first round Cloudflare holds none under. */
-async function readChain(run: Run, job: Job): Promise<Chain | Stop> {
+/**
+ * Read the copy's chain of instances whole, from the first round's to the first round Cloudflare holds none under.
+ *
+ * @param counted - the steps Cloudflare counted of the job's instances when its reading saw the job end, added up
+ * @returns the chain; or why it was not read whole: a chain whose instances count fewer steps lost an instance between the two readings, and a verdict on it would rest on attempts never examined
+ */
+async function readChain(run: Run, job: Job, counted: number): Promise<Chain | Stop> {
   const steps: StepRun[] = [];
   let instances = 0;
+  let held = 0;
   let end: string | undefined;
 
   for (let round = 1; round <= mostRounds(); round += 1) {
@@ -550,7 +556,14 @@ async function readChain(run: Run, job: Job): Promise<Chain | Stop> {
 
     steps.push(...stepsOf(id, instance));
     instances += 1;
+    held += instance.step_count;
     end = instance.end ?? end;
+  }
+
+  if (held !== counted) {
+    const read = `${instances} ${instances === 1 ? "instance" : "instances"} with ${held}`;
+
+    return { kind: "failed", what: `the job's chain was read ${held < counted ? "short" : "long"}: its instances held ${counted} steps when the job ended, and ${read} were read` };
   }
 
   return { instances, steps, end };
@@ -559,9 +572,9 @@ async function readChain(run: Run, job: Job): Promise<Chain | Stop> {
 /**
  * Wait for the copy's job to end, by the chain's state as the live checks read it.
  *
- * @returns how the job ended; `running` once the wait is over; `not started` where Cloudflare held no instance a minute after the copy began; or why the chain could not be read
+ * @returns the job once it ended, with the steps its instances held; `running` once the wait is over; `not started` where Cloudflare held no instance a minute after the copy began; or why the chain could not be read
  */
-async function awaitJob(run: Run, upload: string): Promise<"done" | "failed" | "running" | "not started" | Stop> {
+async function awaitJob(run: Run, upload: string): Promise<Ended | "running" | "not started" | Stop> {
   const began = Date.now();
 
   for (;;) {
@@ -573,7 +586,7 @@ async function awaitJob(run: Run, upload: string): Promise<"done" | "failed" | "
 
     if (read === undefined && Date.now() - began >= JOB_STARTS_MS) return "not started";
 
-    if (read !== undefined && read.state !== "running") return read.state;
+    if (read !== undefined && read.state !== "running") return { steps: read.steps };
 
     if (Date.now() - began >= JOB_ENDS.withinMs) return "running";
 
@@ -816,12 +829,12 @@ async function readCopy(run: Run, client: Client, source: string, names: Names, 
   track({ upload: begun.upload, ended: false });
   run.say(`The copy: ${begun.files} files, ${begun.copied} copied by the request that began it; the install's job copies the rest.`);
   const ended = await awaitJob(run, begun.upload);
-  if (typeof ended === "object") return ended;
+  if (typeof ended === "string") return NOT_ENDED[ended];
 
-  if (ended === "running" || ended === "not started") return NOT_ENDED[ended];
+  if (isStop(ended)) return ended;
 
   track({ upload: begun.upload, ended: true });
-  const chain = await readChain(run, { kind: "copy", upload: begun.upload });
+  const chain = await readChain(run, { kind: "copy", upload: begun.upload }, ended.steps);
   if (isStop(chain)) return chain;
 
   sayChain(run, chain);
