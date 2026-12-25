@@ -1,6 +1,7 @@
 // The poplin token of one live run: made in memory, its hash stored in the test install's database, and the row removed when the run ends.
 //
 // The token is never written to a file or a step output. Its row runs out after an hour, so a row a killed run left behind dies by itself.
+// A result the API marks failed is a statement that did not run, even inside a call the API took, as core's driver on the API reads it too; the reference allows that shape and says not when.
 
 import { mintToken, type TokenRecord } from "@poplin/core/src/auth/tokens";
 import { BaseDatabase } from "cloudflare/resources/d1/database/database";
@@ -30,8 +31,9 @@ export async function runSql(run: Run, databaseId: string, sql: string, params: 
   const done = await callCloudflare(run.connection, (api) =>
     Array.fromAsync(new BaseDatabase(api).query(databaseId, { account_id: run.accountId, sql, params: [...params] })),
   );
+  if (!done.ok) return stopOf(done, PERMISSION);
 
-  return done.ok ? undefined : stopOf(done, PERMISSION);
+  return done.value.some((result) => result.success === false) ? { kind: "failed", what: "the database answered the statement as failed" } : undefined;
 }
 
 /**

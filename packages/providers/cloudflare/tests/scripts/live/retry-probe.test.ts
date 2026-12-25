@@ -596,6 +596,38 @@ describe("the run's token", () => {
   });
 });
 
+describe("the run's token, when its removal is answered as failed", () => {
+  /** The database the fake holds. */
+  const DATABASE = "d".repeat(32);
+
+  // Drift: the removal of the token read the call's own success alone, and a DELETE the database refused inside a call the API took, answered as a failed result, left the token active while the run ended well.
+  test("a DELETE answered as a failed statement leaves the token, and the run ends with that failure, the token named", async () => {
+    const install = await openSqlInstall();
+    const said: string[] = [];
+    const respond = async (entry: { readonly method: string; readonly path: string; readonly body: unknown }): Promise<Response | undefined> => {
+      if (entry.method !== "POST" || entry.path !== `/accounts/${ACCOUNT}/d1/database/${DATABASE}/query`) return undefined;
+
+      const { sql, params } = entry.body as { sql: string; params?: readonly (string | number | null)[] };
+      // The statement the database refused did not run: the fixture answers it as the API does, a result marked failed inside a call it took.
+      if (sql.startsWith("DELETE")) return reply([{ results: [], success: false }]);
+
+      return reply([{ results: await install.sql(sql, params ?? []), success: true, meta: {} }]);
+    };
+
+    await withFake(respond, async (connection) => {
+      const run = { ...openRun({ CLOUDFLARE_API_TOKEN: "test-key", CLOUDFLARE_ACCOUNT_ID: ACCOUNT }), id: "local-1-teststamp", connection, annotate: (_level: string, text: string) => void said.push(text) };
+      const ended = await withToken(run, DATABASE, async () => "open");
+      const notes = (await install.sql("SELECT note FROM tokens")).map((row) => row.note);
+
+      expect([ended, notes, said]).toEqual([
+        { kind: "failed", what: "the database answered the statement as failed" },
+        ["live check local-1-teststamp"],
+        ["This run's token was not removed: the database answered the statement as failed; its row runs out in an hour."],
+      ]);
+    });
+  });
+});
+
 describe("the meters of the run", () => {
   /** The spending requests a publish of 113 files makes on the install in memory: a write for each file and the finish; the begin, the tickets, and whoami spend nothing. */
   const PUBLISH_SPENDS = A_ROUND + 2;
