@@ -19,52 +19,10 @@
 // The bound on reads holds on the free Workers plan alone: its 100,000 requests a day are a site's and the API's together, and an API request reads the bucket once at most, but for a copy, whose reads are counted with its writes.
 // On the paid Workers plan no setting bounds the API's reads.
 
-// A free limit no setting moves, and the fixed budget of core's that stays inside it:
-//
-//   budget in core                                           free limit
-//   one removal of a folder's files: 30 calls to the store   Workers: 1,000 subrequests to Cloudflare's own services an invocation, R2 among them
-
 import type { FreeLimits } from "@poplin/app/src/console/settings/free-limits";
 import { SWEEP_SPARE_WRITES } from "@poplin/core/src/actions/install/sweep";
 
-/** Cloudflare's page of what a Worker may do on each plan. */
-const WORKERS_LIMITS = "https://developers.cloudflare.com/workers/platform/limits/";
-
-/** Cloudflare's page of what a D1 database may do on each plan. */
-const D1_LIMITS = "https://developers.cloudflare.com/d1/platform/limits/";
-
-/** Cloudflare's page of what D1 reads and writes for free. */
-const D1_PRICING = "https://developers.cloudflare.com/d1/platform/pricing/";
-
-/** Cloudflare's page of what R2 stores and takes for free. */
-const R2_PRICING = "https://developers.cloudflare.com/r2/pricing/";
-
-/** What the free plans of Workers, D1, and R2 allow, each number beside the page of Cloudflare's it is read from. */
-export const CLOUDFLARE_FREE = {
-  /** Workers: the requests of a day. */
-  requestsADay: { most: 100_000, page: `${WORKERS_LIMITS}#daily-requests` },
-
-  /** Workers: the subrequests one invocation makes to Cloudflare's own services, D1 and R2 among them. */
-  serviceCallsAnInvocation: { most: 1_000, page: `${WORKERS_LIMITS}#subrequests` },
-
-  /** D1: the queries of one invocation, a batch being one. */
-  queriesAnInvocation: { most: 50, page: D1_LIMITS },
-
-  /** D1: the rows read in a day. */
-  rowsReadADay: { most: 5_000_000, page: D1_PRICING },
-
-  /** D1: the rows written in a day. */
-  rowsWrittenADay: { most: 100_000, page: D1_PRICING },
-
-  /** R2: the bytes stored through a whole month, which Cloudflare counts as 10 GB-months. */
-  storedBytes: { most: 10_000_000_000, page: R2_PRICING },
-
-  /** R2: the Class A operations of a month: every file stored and every listing is one. */
-  writesAMonth: { most: 1_000_000, page: R2_PRICING },
-
-  /** R2: the Class B operations of a month: every read of a file, and every look at one, is one. */
-  readsAMonth: { most: 10_000_000, page: R2_PRICING },
-} as const satisfies Record<string, PlanLimit>;
+import { CLOUDFLARE_FREE } from "./cloudflare-free";
 
 /** The days of the longest month. */
 const DAYS_A_MONTH = 31;
@@ -95,12 +53,3 @@ export const FREE_LIMITS: FreeLimits = {
   requestsPerDay: { most: CLOUDFLARE_FREE.requestsADay.most, warning: "Past 100,000 requests a day you need Cloudflare's paid plan." },
   users: { most: 50, warning: "Past 50 users, Cloudflare bills each login." },
 };
-
-/** One number a free plan of Cloudflare's allows. */
-export interface PlanLimit {
-  /** The most the plan allows. */
-  readonly most: number;
-
-  /** The address of the page of Cloudflare's that states it. */
-  readonly page: string;
-}

@@ -4,6 +4,7 @@
 //                         account address     the install of the account that holds none: the account's free address is read, and its three hosts sit under that
 //
 // Every value that names the account, the zone, the free address, or a login is hidden before anything is printed: the runner masks it, and each line is rewritten here as well.
+// The runner is told to mask a value only under GitHub Actions: the toolkit tells it by a line of stdout that holds the value, which a run by hand on this machine would print as it is.
 
 import { appendFileSync } from "node:fs";
 import * as core from "@actions/core";
@@ -94,6 +95,7 @@ export function openRun(env: Readonly<Record<string, string | undefined>> = proc
   const hidden: string[] = [];
   const redact = (text: string): string => hidden.reduce((safe, value) => safe.replaceAll(value, HIDDEN), text);
   const isSet = (file: string | undefined): file is string => file !== undefined && file !== "";
+  const masks = env.GITHUB_ACTIONS === "true";
 
   // Longest first, so a value that holds another is taken out whole. Answers whether the value is new.
   const remember = (value: string): boolean => {
@@ -110,7 +112,7 @@ export function openRun(env: Readonly<Record<string, string | undefined>> = proc
     accountId: required(env, "CLOUDFLARE_ACCOUNT_ID"),
     id: `${env.GITHUB_RUN_ID ?? "local"}-${env.GITHUB_RUN_ATTEMPT ?? "1"}`,
     hide: (value) => {
-      if (remember(value)) core.setSecret(value);
+      if (remember(value) && masks) core.setSecret(value);
     },
     redact,
     say: (line) => console.log(redact(line)),

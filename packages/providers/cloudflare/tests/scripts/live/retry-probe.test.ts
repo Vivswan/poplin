@@ -1,0 +1,304 @@
+// The verdict of the retry probe is read from step histories written by hand, its steps and its analytics from answers written by hand, and its settling of the copy against an install in memory.
+// The owner acts on the one line: a shared count read as open would keep six attempts a round in place over a count that ends at the fourth, and a copy left behind takes the install's default expiry, which may be never.
+
+import { describe, expect, test } from "bun:test";
+import { SHOWN_UPLOAD } from "@poplin/core/src/actions/publish/show-upload";
+import { DUPLICATED_SITE } from "@poplin/core/src/actions/sites/duplicate";
+import { LISTED_SITES } from "@poplin/core/src/actions/sites/list";
+import type { InstanceGetResponse } from "cloudflare/resources/workflows/instances/instances";
+
+import { createClient, type Fetch } from "../../../../../cli/src/client/client";
+import { type Attempt, beginCopy, type Invocations, invocationsOf, publishPages, readHeld, settleCopy, type StepRun, stepsOf, type TrackedCopy, type Verdict, verdictOf } from "../../../scripts/live/retry-probe";
+import type { Stop } from "../../../scripts/live/util";
+import { openRun } from "../../../scripts/live/util";
+import { faultOf } from "../../../src/shared/worker/fault";
+import { openSqlInstall } from "../../live/support/sql-install";
+import { withFake } from "../../shared/install/support/fake-cloudflare";
+import { reply } from "../../shared/install/support/replies";
+
+/** The account the fake holds. */
+const ACCOUNT = "0".repeat(32);
+
+/** Where the fake answers the Workflow's instances: the Workflow named after the test install's Worker. */
+const INSTANCES = `/accounts/${ACCOUNT}/workflows/poplin-jobs/instances`;
+
+/** An attempt that ended well. */
+const WELL: Attempt = { ended: "well" };
+
+/** An attempt that ended with the fault a round throws. */
+const FAILED: Attempt = { ended: "failed", error: "Error: poplin: a round of a job failed (Error)" };
+
+/** An attempt that ended as the Workers runtime ends an invocation past its count of calls. */
+const PAST_COUNT: Attempt = { ended: "failed", error: "Error: Too many subrequests." };
+
+/** An attempt that ended as D1 ends one. */
+const D1_PAST_COUNT: Attempt = { ended: "failed", error: "Error: Too many API requests by single Worker invocation" };
+
+/** An attempt that ended with a limit error the Worker's fault swallowed: what the probe reads of one in production. */
+const SWALLOWED: Attempt = { ended: "failed", error: `Error: ${faultOf("a round of a job failed", new Error("Too many subrequests.")).message}` };
+
+/** What every open verdict ends with: the attempt a shared count would end, at a full round under poplin's own lines, and the fault that keeps no words of a limit error. */
+const WOULD =
+  "A shared count would end attempt 4 of a full round at the earliest, were every attempt to spend the whole 290 calls of 1,000: a retry copies only what is still missing. " +
+  "The Worker's fault keeps no words of a limit error, so one inside a round reads as a failure of no words: the analytics' invocations stopped past a limit stand beside the attempts.";
+
+/** The retry policy every step of a job is run with, as the instance states it. */
+const CONFIG = { retries: { delay: "10 seconds", limit: 5, backoff: "exponential" }, timeout: "10 minutes" } as const;
+
+/** The files one request copies on a bucket the Worker is bound to, which the store in memory declares the budget of too. */
+const A_ROUND = 112;
+
+/** One step of the one instance. */
+function step(name: string, ...attempts: readonly Attempt[]): StepRun {
+  return { instance: "k3f9x2ab71qzw0de", step: name, attempts };
+}
+
+/** A moment of the one minute the instances ran in. */
+function at(seconds: number): string {
+  return `2026-12-25T00:00:${String(seconds).padStart(2, "0")}Z`;
+}
+
+/** One attempt as an instance states it, started at a second of the minute: ended well, or with an error. */
+function attempt(second: number, error?: string): InstanceGetResponse.UnionMember0.Attempt {
+  return { start: at(second), end: at(second + 1), success: error === undefined, error: error === undefined ? null : { name: "Error", message: error } };
+}
+
+/** One step as an instance states it. */
+function stepOf(name: string, attempts: readonly InstanceGetResponse.UnionMember0.Attempt[], type: "step" | "rollback" = "step"): InstanceGetResponse.UnionMember0 {
+  return { type, name, attempts: [...attempts], config: CONFIG, start: at(0), end: at(59), output: null, success: true };
+}
+
+describe("the verdict of the retry probe", () => {
+  test.each<readonly [what: string, steps: readonly StepRun[], kind: Verdict["kind"], line: string]>([
+    [
+      "a later attempt that ended past the count: shared, naming the step and the attempt",
+      [step("round 2", FAILED, PAST_COUNT, WELL)],
+      "shared",
+      'Verdict: shared. Attempt 2 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    [
+      "D1's own words for the count read the same",
+      [step("round 2", FAILED, FAILED, D1_PAST_COUNT, WELL)],
+      "shared",
+      'Verdict: shared. Attempt 3 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    [
+      "a first attempt that ended past the count is a round too large, not a retry: open",
+      [step("round 2", PAST_COUNT, WELL)],
+      "open",
+      `Verdict: open. Steps read: 1, attempts: 2, steps run more than once: 1, the most attempts of one: 2, later attempts that failed with no visible limit error: 0. ${WOULD}`,
+    ],
+    [
+      "retries that ended otherwise: open, with the steps and the attempts counted",
+      [step("round 2", FAILED, FAILED, WELL), step("start round 3", WELL), { ...step("round 3", FAILED, WELL), instance: "k3f9x2ab71qzw0de-2" }],
+      "open",
+      `Verdict: open. Steps read: 3, attempts: 6, steps run more than once: 2, the most attempts of one: 3, later attempts that failed with no visible limit error: 1. ${WOULD}`,
+    ],
+    [
+      "a limit error the Worker's fault swallowed reads as open, the attempt counted among those of no words: the probe cannot see it, which the line says",
+      [step("round 2", FAILED, FAILED, FAILED, SWALLOWED, WELL)],
+      "open",
+      `Verdict: open. Steps read: 1, attempts: 5, steps run more than once: 1, the most attempts of one: 5, later attempts that failed with no visible limit error: 3. ${WOULD}`,
+    ],
+    ["no retry at all: open, with the attempts the reading rests on", [step("round 2", WELL), step("start round 3", WELL)], "open", `Verdict: open. Steps read: 2, attempts: 2; no step ran more than once, so no retry was met. ${WOULD}`],
+    ["no step read at all: open, saying so", [], "open", `Verdict: open. Steps read: 0, attempts: 0; no step ran more than once, so no retry was met. ${WOULD}`],
+  ])("%s", (_what, steps, kind, line) => {
+    expect(verdictOf(steps)).toEqual({ kind, line });
+  });
+});
+
+describe("the steps of an instance", () => {
+  test("the steps and the rollbacks are read with their attempts in the order they started, each error as `name: message`; a sleep, a wait, and a termination are no steps", () => {
+    const instance: Pick<InstanceGetResponse, "steps"> = {
+      steps: [
+        stepOf("round 2", [attempt(10), attempt(0, "poplin: a round of a job failed (Error)")]),
+        { type: "sleep", name: "a pause", start: at(11), end: at(20), finished: true, error: null },
+        { type: "waitForEvent", name: "a wait", start: at(20), end: at(30), finished: true, error: null, output: undefined },
+        stepOf("start round 3", [attempt(31), { start: at(32), end: null, success: null, error: null }]),
+        stepOf("undo", [attempt(40)], "rollback"),
+        { type: "termination", trigger: { source: "api" } },
+      ],
+    };
+
+    expect(stepsOf("k3f9x2ab71qzw0de", instance)).toEqual([
+      step("round 2", { ended: "failed", error: "Error: poplin: a round of a job failed (Error)" }, WELL),
+      step("start round 3", WELL, { ended: "not yet" }),
+      step("undo", WELL),
+    ]);
+  });
+
+  /** A fake that lists so many instances along a cursor, a hundred a page, and answers each instance with one step, but for the ids it holds no more. */
+  function holding(ids: readonly string[], gone: readonly string[] = []): (asked: { readonly method: string; readonly path: string }) => Response | undefined {
+    return (asked) => {
+      const url = new URL(asked.path, "http://localhost");
+      if (url.pathname === INSTANCES) {
+        const from = Number(url.searchParams.get("cursor") ?? "0");
+        const page = ids.slice(from, from + 100);
+        const next = from + 100 < ids.length ? { cursor: String(from + 100) } : { cursor: null };
+
+        return Response.json({ success: true, errors: [], messages: [], result: page.map((id) => ({ id })), result_info: { count: page.length, per_page: 100, ...next } });
+      }
+
+      const id = url.pathname.slice(`${INSTANCES}/`.length);
+
+      return ids.includes(id) && !gone.includes(id) ? reply({ status: "complete", steps: [stepOf(`round of ${id}`, [attempt(0)])] }) : undefined;
+    };
+  }
+
+  /** What the fake was asked of its list: the parameters of each list call, and how many instances were read. */
+  function askedOf(asked: readonly { readonly path: string }[]): { readonly lists: (string | null)[][]; readonly instances: number } {
+    const urls = asked.map((entry) => new URL(entry.path, "http://localhost"));
+    const lists = urls.filter((url) => url.pathname === INSTANCES).map((url) => [url.searchParams.get("date_start"), url.searchParams.get("per_page"), url.searchParams.get("cursor")]);
+
+    return { lists, instances: urls.filter((url) => url.pathname.startsWith(`${INSTANCES}/`)).length };
+  }
+
+  // Drift: a reader of the first page alone would call the three days whole and miss a retry on the second page; the list's page numbers and total are deprecated as inaccurate, so the cursor leads.
+  test("the instances held from the last three days are read along the list's cursor to its end, each with its steps", async () => {
+    const held = Array.from({ length: 101 }, (_id, at) => `k3f9x2ab71qzw0de-${at + 2}`);
+
+    await withFake(holding(held), async (connection, asked) => {
+      const run = { ...openRun({ CLOUDFLARE_API_TOKEN: "test-key", CLOUDFLARE_ACCOUNT_ID: ACCOUNT }), connection };
+      const read = await readHeld(run, Date.parse("2026-12-25T12:00:00Z"));
+
+      expect(read).toEqual({ steps: held.map((id) => ({ instance: id, step: `round of ${id}`, attempts: [WELL] })), read: 101, missing: 0, truncated: false });
+      expect(askedOf(asked)).toEqual({ lists: [["2026-12-22T12:00:00Z", "100", null], ["2026-12-22T12:00:00Z", "100", "100"]], instances: 101 });
+    });
+  });
+
+  // Drift: a cap that read two hundred and spoke for three days would hide a retry in the two hundred and first.
+  test("a list of more instances than are read stops at the cap, reads no further page, and says the list held more", async () => {
+    const held = Array.from({ length: 201 }, (_id, at) => `k3f9x2ab71qzw0de-${at + 2}`);
+
+    await withFake(holding(held), async (connection, asked) => {
+      const run = { ...openRun({ CLOUDFLARE_API_TOKEN: "test-key", CLOUDFLARE_ACCOUNT_ID: ACCOUNT }), connection };
+      const read = await readHeld(run, Date.parse("2026-12-25T12:00:00Z"));
+      if ("kind" in read) throw new Error("the instances were not read");
+
+      expect([read.steps.length, read.read, read.missing, read.truncated]).toEqual([200, 200, 0, true]);
+      expect(askedOf(asked)).toEqual({ lists: [["2026-12-22T12:00:00Z", "100", null], ["2026-12-22T12:00:00Z", "100", "100"]], instances: 200 });
+    });
+  });
+
+  // Drift: an instance the list names and Cloudflare holds no more (its three days ran out between the two readings) was counted as read.
+  test("an instance the list names and Cloudflare no longer holds is counted apart, not among the ones read", async () => {
+    const gone = "k3f9x2ab71qzw0de-2";
+    const held = ["k3f9x2ab71qzw0de", gone, "m8d2q7hj41nvz3ab"];
+
+    await withFake(holding(held, [gone]), async (connection) => {
+      const run = { ...openRun({ CLOUDFLARE_API_TOKEN: "test-key", CLOUDFLARE_ACCOUNT_ID: ACCOUNT }), connection };
+
+      expect(await readHeld(run, Date.parse("2026-12-25T12:00:00Z"))).toEqual({
+        steps: held.filter((id) => id !== gone).map((id) => ({ instance: id, step: `round of ${id}`, attempts: [WELL] })),
+        read: 2,
+        missing: 1,
+        truncated: false,
+      });
+    });
+  });
+});
+
+describe("the analytics of the copy's span", () => {
+  test.each<readonly [what: string, answer: unknown, read: Invocations | Stop]>([
+    [
+      "the invocations of every status are added up, and the ones stopped past a limit counted apart",
+      { data: { viewer: { accounts: [{ groups: [{ sum: { requests: 3, subrequests: 460 }, dimensions: { status: "success" } }, { sum: { requests: 1, subrequests: 1000 }, dimensions: { status: "exceededResources" } }] }] } } },
+      { requests: 4, subrequests: 1460, stopped: 1 },
+    ],
+    ["a key that may not read the dataset is told the permission", { errors: [{ message: "unauthorized", extensions: { code: "authz" } }] }, { kind: "skipped", needs: "the token permission Account Analytics: Read" }],
+    [
+      "errors beside data are read first: the data is no answer",
+      { data: { viewer: { accounts: [{ groups: [] }] } }, errors: [{ message: "timeout", extensions: { code: "timeout" } }] },
+      { kind: "failed", what: "the analytics answered with errors" },
+    ],
+    ["an answer in no form this reads is a failure", { data: { viewer: {} } }, { kind: "failed", what: "the analytics answered in no form this reads" }],
+  ])("%s", (_what, answer, read) => {
+    expect(invocationsOf(answer)).toEqual(read);
+  });
+});
+
+describe("settling the copy, on an install in memory that runs a copy's rounds with each asking", () => {
+  /** An install, a client of it, and the requests it was sent. */
+  async function reached(): Promise<{ readonly client: ReturnType<typeof createClient>; readonly reach: { server: string; token: string; fetch: Fetch }; readonly sent: string[] }> {
+    const install = await openSqlInstall();
+    const token = await install.addToken("the retry probe");
+    const sent: string[] = [];
+    const fetch: Fetch = (input, init) => {
+      sent.push(`${init.method ?? "GET"} ${new URL(input).pathname}`);
+
+      return install.fetch(input, init);
+    };
+    const reach = { server: install.server, token, fetch };
+
+    return { client: createClient(reach), reach, sent };
+  }
+
+  /** The names of the sites outside the trash, or inside it. */
+  async function sites(client: ReturnType<typeof createClient>, trash = false): Promise<string[]> {
+    const listed = await client.call(LISTED_SITES, (api) => api.sites.$get({ query: { trash: String(trash), limit: "100" } }));
+    if (!listed.ok) throw new Error(`the sites could not be listed: ${listed.failure.kind}`);
+
+    return listed.value.sites.map((site) => site.name).sort();
+  }
+
+  /** What the install says of an upload: `held` while it shows it, else the code of its refusal. */
+  async function uploadState(client: ReturnType<typeof createClient>, upload: string): Promise<string> {
+    const shown = await client.call(SHOWN_UPLOAD, (api) => api.uploads[":upload"].$get({ param: { upload }, query: {} }));
+    if (shown.ok) return "held";
+
+    return shown.failure.kind === "refused" ? shown.failure.code : shown.failure.kind;
+  }
+
+  /** Ask after a copy, which on this install runs its next round: whether it is a site now. */
+  async function advanced(client: ReturnType<typeof createClient>, source: string, upload: string): Promise<boolean> {
+    const asked = await client.call(DUPLICATED_SITE, (api) => api.sites[":site"].duplicate.$post({ param: { site: source }, json: { upload } }));
+    if (!asked.ok) throw new Error(`the copy could not be asked after: ${asked.failure.kind}`);
+
+    return asked.value.site !== null;
+  }
+
+  /** Publish the source and begin its copy. */
+  async function begun(reach: { server: string; token: string; fetch: Fetch }, client: ReturnType<typeof createClient>, files: number): Promise<{ readonly source: string; readonly upload: TrackedCopy & { readonly upload: string } }> {
+    const source = await publishPages(reach, "live-probe-source", files);
+    if ("kind" in source) throw new Error(`the source was not published: ${JSON.stringify(source)}`);
+
+    const copy = await beginCopy(client, source.id, "live-probe-copy");
+    if ("kind" in copy) throw new Error(`the copy was not begun: ${JSON.stringify(copy)}`);
+
+    return { source: source.id, upload: { upload: copy.upload, ended: true } };
+  }
+
+  // Drift: a copy that became a site before the probe saw its job end was left behind, with the install's default expiry; the giving up of its upload is refused as finished, which names the site.
+  test.each([
+    ["seen to end", true],
+    ["ended unseen", false],
+  ])("a copy that became a site, %s: the site is removed, and the source stays for its own removal", async (_how, ended) => {
+    const { client, reach } = await reached();
+    const { source, upload } = await begun(reach, client, A_ROUND + 1);
+    const whole = await advanced(client, source, upload.upload);
+
+    expect([whole, await sites(client)]).toEqual([true, ["live-probe-copy", "live-probe-source"]]);
+    expect(await settleCopy(client, source, { ...upload, ended })).toBeUndefined();
+    // Removed for good: a copy moved to the trash would keep its files and come back.
+    expect([await sites(client), await sites(client, true)]).toEqual([["live-probe-source"], []]);
+  }, 60_000);
+
+  test("a copy whose job ended with files still missing is given up, and settling it again finds nothing to do", async () => {
+    const { client, reach } = await reached();
+    const { source, upload } = await begun(reach, client, 2 * A_ROUND + 1);
+
+    expect(await uploadState(client, upload.upload)).toBe("held");
+    expect([await settleCopy(client, source, upload), await settleCopy(client, source, upload)]).toEqual([undefined, undefined]);
+    expect([await sites(client), await uploadState(client, upload.upload)]).toEqual([["live-probe-source"], "not_found"]);
+  }, 60_000);
+
+  test("a copy whose job did not end is given up without asking after it, and no copy is tracked before one began", async () => {
+    const { client, reach, sent } = await reached();
+    const { source, upload } = await begun(reach, client, 2 * A_ROUND + 1);
+    const before = sent.length;
+
+    expect([await settleCopy(client, source, { upload: undefined }), sent.length]).toEqual([undefined, before]);
+    expect([await settleCopy(client, source, { ...upload, ended: false }), sent.slice(before)]).toEqual([undefined, [`DELETE /api/uploads/${upload.upload}`]]);
+    expect([await sites(client), await uploadState(client, upload.upload)]).toEqual([["live-probe-source"], "not_found"]);
+  }, 60_000);
+});

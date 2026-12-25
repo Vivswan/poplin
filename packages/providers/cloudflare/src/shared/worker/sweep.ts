@@ -16,7 +16,8 @@
 //   one run, at most     40: the start, the answer, an update, the steps, the count and the place written                290
 //   one invocation       50: an instance that starts in it makes up to 10 before the run                                300
 //
-// D1 answers one invocation 50 queries on Cloudflare's Free plan, a batch being one. A run with nothing due makes 6, with a key or without, however many sites the install holds.
+// Cloudflare's Free plan answers one invocation 1,000 calls to its own services, D1's queries (a batch being one) and the bucket's calls together: the run's 300 stay well under.
+// A run with nothing due makes 6 queries, with a key or without, however many sites the install holds.
 // The settings are read once, at the start, and hold for the run. The walk's place is not written by a run whose walk began and ended in it. A run with nothing due writes no row, but the first run of a UTC day, which writes the one row of the answer.
 // The call that ends a walk also removes the audit entries and the ended tokens of over 90 days ago: at most 125 rows a run, and none where nothing is that old.
 // An update is started on the day's first run alone, and only where core's rules let it: every other run, and every install with the switch off, makes no call for it.
@@ -53,7 +54,7 @@ const STEP_DATABASE_CALLS = 12;
 /** The call to the database a step over the uploads may make beyond those: a copy nobody finished, noted as a problem. */
 const NOTE_CALLS = 1;
 
-/** The most database calls of one run: an instance that starts first keeps 10 of an invocation's 50. The store's budget for a run bounds the bucket's and the web's calls, with the database's among them where the store draws on the host's pool. */
+/** The most database calls of one run: an instance that starts first keeps 10 of the run's own 50. The store's budget for a run bounds the bucket's and the web's calls, with the database's among them where the store draws on the host's pool. */
 const RUN_DATABASE_CALLS = 40;
 
 /** The most sites, uploads, and folders one run changes: three steps' worth. A site removed for good writes about 11 rows, so the 96 runs of a day that each find a full trash write a sixth of the day's 100,000. */

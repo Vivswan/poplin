@@ -1,5 +1,5 @@
 // Every thing the product does, held to a budget of database queries and of calls to the bucket.
-// Drift: one request asked the database 51 questions where Cloudflare's Free plan answers 50, and no test knew what any request costs. A route that grows costly fails here, and a route with no budget cannot be added.
+// Drift: one request asked the database 51 questions, more than the plan of the day answered, and no test knew what any request costs. A route that grows costly fails here, and a route with no budget cannot be added.
 
 import { reset } from "cloudflare:test";
 import type { Api } from "@poplin/app/src/api/api";

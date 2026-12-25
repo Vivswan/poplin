@@ -1,20 +1,20 @@
 // The ceilings of the free-plan budget: what an action is counted by, the limit of Cloudflare's free plan it falls under, and the line poplin draws under that limit.
 //
 //   counted                                Cloudflare counts it as
-//   the database queries of a request      D1: the queries of one invocation
+//   the database queries of a request      D1: the queries of one invocation, which it counts among the Worker's subrequests to Cloudflare's own services
 //   the database queries of a run          the same
 //   the bucket calls of a request          Workers: the subrequests of one invocation to Cloudflare's own services
 //   the bucket reads of a page view        the same
-//   every call of a run                    the same, for its database queries and its bucket calls together; D1 holds the queries among them to its own limit too
+//   every call of a run                    the same, for its database queries and its bucket calls together
 //   the rows read, the rows written        D1: the rows of a day
 //
 // The budget test holds every action under them (tests/shared/worker/request-budget.test.ts), and the job's report shows both limits of each (scripts/free-plan-budget.ts).
 
 import { MOST_STORE_CALLS } from "@poplin/app/src/sites/serve";
 
-import { CLOUDFLARE_FREE, type PlanLimit } from "./free-limits";
+import { CLOUDFLARE_FREE, type PlanLimit } from "./cloudflare-free";
 
-/** The most queries a request or a run may budget: 10 under D1's limit are left for a start of the instance and for what a change adds before anyone looks. */
+/** The most queries a request or a run may budget: poplin's own line, far under Cloudflare's, with room beside it for a start of the instance and for what a change adds before anyone looks. */
 const MOST_QUERIES = 40;
 
 /** The most calls to the bucket one request may budget: the bound the product sets a copy, the request that makes the most. */
