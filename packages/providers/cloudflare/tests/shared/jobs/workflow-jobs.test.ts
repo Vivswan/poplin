@@ -25,10 +25,7 @@ const [LAST, MIDDLE] = [mostRounds(), Math.ceil(mostRounds() / 2)];
 /** The chain of 533 instances, whose end the halving reaches from above: the two before it are read in the walk back. */
 const UNVISITED = 533;
 
-/**
- * The chains a stop meets, each with what the stop asks of the Workflow: how many ids it reads, how many statuses, and which rounds it asks to end, the last first.
- * The rows read from `mostRounds()` pin their counts at its 911, the figure the cost page names: a budget that moves it moves them.
- */
+/** The chains a stop meets, each with what the stop asks of the Workflow (ids read, statuses, rounds to end, last first); the rows read from `mostRounds()` pin their counts at its 911, the cost page's figure, so a budget that moves it moves them. */
 const CHAINS: readonly (readonly [what: string, chain: Chain, asked: Asked])[] = [
   ["a chain of one instance, which runs", { length: 1, running: [1], refusing: [] }, { ids: 2, statuses: 1, endings: [1] }],
   ["a chain of three in a handoff: the second starting the third, both running, and the third ending before it is ended", { length: 3, running: [2, 3], refusing: [3] }, { ids: 4, statuses: 3, endings: [3, 2] }],
