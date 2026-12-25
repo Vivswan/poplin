@@ -4,13 +4,16 @@
 import { describe, expect, test } from "bun:test";
 import { type Login, parseLogin } from "@poplin/core/src/auth/logins";
 import { OWN_SCHEMA } from "@poplin/core/src/database/open";
-import type { Mend, Repaired, Run, Token, Whole } from "@poplin/core/src/install/installer";
+import type { Mend, Repaired, Run, Token, Ways, Whole } from "@poplin/core/src/install/installer";
 import type { Place, Where } from "../../../../../src/shared/install/first/find";
 import { installer } from "../../../../../src/shared/install/first/installer";
 import { keepsLines, observabilityOf } from "../../../../../src/shared/install/pieces/worker-logs/worker-logs";
 import { ACCOUNT, type Account, answer, emptyAccount, KEY_VALUE_START, TOKEN } from "../../support/fake-install";
+import { after } from "../../../../../../../cli/src/install/line/command";
+import { withThen } from "../../../../../../../cli/src/install/report";
+import { lineAt } from "../../support/line";
 import { type Store, storeOf } from "../../support/fake-store";
-import { RELEASE, worldOf } from "../../support/fake-reach";
+import { bucketOf, laxTaken, ownBucketOf, RELEASE, worldOf } from "../../support/fake-reach";
 import type { Asked } from "../../support/replies";
 
 /** The first login of every install here, and the email a repair is asked to add. */
@@ -31,11 +34,10 @@ const [DRY, APPLY]: readonly [Run, Run] = ["dry-run", "apply"];
 /** What a line that carries `--update` asks of a repair. */
 const UPDATE = { update: true } as const;
 
-/** What a repair says of an install of a newer release than the newest this poplin reads, before the command it names. */
-const NEWER = `The install runs 0.4.0, newer than the latest release this CLI knows, ${RELEASE}. Nothing is downgraded.`;
 
-/** The option of each kind's place, as a sentence that names a command carries it. */
-const PLACED = { domain: "--domain example.com", "no-domain": "--no-domain" } as const;
+/** The words of an install that runs a newer release than the newest this poplin reads: no command line, the CLI names the latest CLI's repair. */
+const NEWER_WORDS = `The install runs 0.4.0, newer than the latest release this CLI knows, ${RELEASE}. Nothing is downgraded: the latest CLI's repair goes on with it.`;
+
 
 /** The calls a repair that changes nothing sends, pinned for each kind: all of them read. */
 const CALLS: Readonly<Record<keyof typeof KINDS, number>> = { domain: 33, "no-domain": 29 };
@@ -87,13 +89,28 @@ function tokenOf(text: string): Token {
   return token;
 }
 
-/** Read a place from options a test wrote by hand; a refusal is a mistake in the test. */
-function placeOf(flags: readonly (readonly [string, string | true])[]): Where {
-  const read = installer.read({ flags: new Map(flags), env: {} });
+/** Read a place from options and variables a test wrote by hand; a refusal is a mistake in the test. */
+function placeOf(flags: readonly (readonly [string, string | true])[], env: Readonly<Record<string, string>> = {}): Where {
+  const read = installer.read({ flags: new Map(flags), env, work: "repair" });
   if (!read.ok) throw new Error(`the test's place was refused: ${JSON.stringify(read)}`);
 
   return read.where;
 }
+
+/** The variables that give a key of a bucket of the person's own, made up. */
+const KEY_ENV = { POPLIN_STORAGE_KEY_ID: "AKIAEXAMPLE", POPLIN_STORAGE_KEY_SECRET: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" } as const;
+
+/** Another key, made up, which a rotation puts in the first one's place. */
+const ROTATED_KEY = { id: "AKIAROTATED", secret: "rotated-secret-of-the-repair-test-0000000" } as const;
+
+/** What a dry run's row says of a key the line gave: the run tries it against the bucket before it writes it. */
+const KEY_TRIED = "STORAGE_KEY: written once the bucket takes a write, a read, and a delete with the key";
+
+/** The key the install was given, as the variables hold it. */
+const KEY_GIVEN = { id: KEY_ENV.POPLIN_STORAGE_KEY_ID, secret: KEY_ENV.POPLIN_STORAGE_KEY_SECRET } as const;
+
+/** The bucket the install names, as `ownInstall` makes it. */
+const OWN_BUCKET = { bucket: "my-bucket", endpoint: "https://s3.example.com", region: "us-east-1" } as const;
 
 /** Whether a call changes anything: any call but a read, and a call of the query route only where a statement of it writes. */
 function writes(entry: Asked): boolean {
@@ -104,10 +121,11 @@ function writes(entry: Asked): boolean {
   return !entry.path.endsWith("/query") || /\b(insert|update|delete)\b/i.test(sql ?? "");
 }
 
-function shown(done: Repaired): string[] {
+/** The rows as the command shows them: a row that says to run something after carries the step, which the one formatter words, so a producer that drops the step shows here. */
+function shown(done: Repaired<Where>): string[] {
   if (!done.ok) return [`not mended: ${done.why}: ${done.words}`];
 
-  return done.rows.map((row) => `${row.object} | ${row.state} | ${row.detail}`);
+  return done.rows.map(withThen((then) => after(then, lineAt(undefined, undefined)))).map((row) => `${row.object} | ${row.state} | ${row.detail}`);
 }
 
 /** The emails the login's policy lets through at the fake API. */
@@ -149,7 +167,7 @@ async function behindInstall(kind: keyof typeof KINDS, version: string = OLDER, 
 
 /** What one find and one repair left behind: what the repair came to and told on the way, and every call it sent. */
 interface Outcome {
-  readonly done: Repaired;
+  readonly done: Repaired<Where>;
   readonly said: string[];
   readonly calls: readonly Asked[];
   readonly changes: string[];
@@ -165,11 +183,196 @@ async function repaired(account: Account, kind: keyof typeof KINDS, mend: Partia
   const sought = world.asked.length;
   const said: string[] = [];
   const whole: Whole<Place> = found;
-  const done = await installer.repair(whole, where, { run: APPLY, update: false, addUser: undefined, ...mend }, world.reach, (row) => said.push(`${row.object} | ${row.state} | ${row.detail}`));
+  const done = await installer.repair(whole, where, { run: APPLY, update: false, addUser: undefined, rotate: true, ...mend }, world.reach, (row) => said.push(`${row.object} | ${row.state} | ${row.detail}`));
   const calls = world.asked.slice(sought);
 
   return { done, said, calls, changes: calls.filter(writes).map((entry) => `${entry.method} ${entry.path.split("?")[0]}`), slept: world.slept };
 }
+
+/** The install under the domain whose files are in a bucket of the person's own, as the install's line and a repair's each name it: with the key the variables give, and without. */
+const OWN = {
+  install: placeOf([["domain", "example.com"], ["storage", "s3"], ["bucket", "my-bucket"], ["endpoint", "https://s3.example.com"], ["region", "us-east-1"]], KEY_ENV),
+  keyed: placeOf([["domain", "example.com"]], KEY_ENV),
+  rotated: placeOf([["domain", "example.com"]], { POPLIN_STORAGE_KEY_ID: ROTATED_KEY.id, POPLIN_STORAGE_KEY_SECRET: ROTATED_KEY.secret }),
+  bare: placeOf([["domain", "example.com"]]),
+} as const;
+
+describe("a repair of an install whose files are in a bucket of the person's own", () => {
+  /** A whole install on the person's own bucket, made as `poplin install` makes it. */
+  async function ownInstall(): Promise<Account> {
+    const account: Account = { ...emptyAccount(), bindings: [], noWorker: true };
+    const world = await worldOf(account, bucketOf(OWN.install));
+    const found = await installer.find(KEY, OWN.install, world.reach, "install");
+    if (found.state !== "none") throw new Error(`the test's account was not empty: ${found.state}`);
+
+    await installer.install(found, OWN.install, OWNER, APPLY, world.reach, () => undefined);
+
+    return Object.assign(account, { store: await storeOf(OWNER) });
+  }
+
+  const key = (outcome: Outcome): string[] => shown(outcome.done).filter((row) => row.startsWith("Bucket") || row.startsWith("Storage key") || row.startsWith("Upload key"));
+
+  // Drift: the Worker holds the bucket's key as a secret nothing reads back. A repair that minted an upload key for it, or replaced a key it holds with none, would leave the Worker without the key it reads its files with.
+  // The new key is read at the one change of the Worker's settings, since the account keeps no text of a secret: a repair that sent the old key, or another text, would pass by the row alone.
+  test("leaves a key the Worker holds alone, writes a new one where the line's variables give it, and asks for one where the Worker holds none, in a dry run as in a run; no upload key is made", async () => {
+    const account = await ownInstall();
+    // The bucket takes the new key alone: a repair that tried the old one, or none, would not get past its probe.
+    const bucket = ownBucketOf(OWN_BUCKET, ROTATED_KEY).meets;
+    const left = await repaired(account, "domain", {}, OWN.bare);
+    const rotated = await repaired(account, "domain", {}, OWN.rotated, bucket);
+    const sent = rotated.calls.filter((entry) => entry.method === "PATCH").map((entry) => JSON.stringify(entry.body));
+    const planned = await repaired(account, "domain", { run: DRY }, OWN.rotated, bucket);
+
+    expect([key(left), left.changes, key(rotated), rotated.changes, key(planned), planned.changes]).toEqual([
+      ["Bucket | leave | my-bucket at s3.example.com, under poplin/", "Storage key | leave | STORAGE_KEY"],
+      [],
+      ["Bucket | leave | my-bucket at s3.example.com, under poplin/", "Storage key | change | STORAGE_KEY"],
+      [`PATCH /accounts/${ACCOUNT}/workers/scripts/poplin/settings`],
+      ["Bucket | leave | my-bucket at s3.example.com, under poplin/", `Storage key | change | ${KEY_TRIED}`],
+      [],
+    ]);
+    expect([sent.length, sent[0]?.includes(ROTATED_KEY.id) && sent[0]?.includes(ROTATED_KEY.secret), sent[0]?.includes(KEY_ENV.POPLIN_STORAGE_KEY_SECRET)]).toEqual([1, true, false]);
+
+    account.bindings = account.bindings.filter((binding) => binding.name !== "STORAGE_KEY");
+    const missing = await repaired(account, "domain", {}, OWN.bare);
+    const missingPlan = await repaired(account, "domain", { run: DRY }, OWN.bare);
+    const given = await repaired(account, "domain", {}, OWN.keyed, ownBucketOf(OWN_BUCKET, KEY_GIVEN).meets);
+    const wanted = "Storage key | block | STORAGE_KEY: set POPLIN_STORAGE_KEY_ID and POPLIN_STORAGE_KEY_SECRET, and run the repair again";
+
+    expect([key(missing), missing.done.ok && missing.done.ready, key(missingPlan), missingPlan.done.ok && missingPlan.done.ready, key(given), account.bindings.some((binding) => binding.name === "STORAGE_KEY" && binding.type === "secret_text")]).toEqual([
+      ["Bucket | leave | my-bucket at s3.example.com, under poplin/", wanted],
+      false,
+      ["Bucket | leave | my-bucket at s3.example.com, under poplin/", wanted],
+      false,
+      ["Bucket | leave | my-bucket at s3.example.com, under poplin/", "Storage key | make | STORAGE_KEY"],
+      true,
+    ]);
+    expect([account.tokens.map((token) => token.name), JSON.stringify([left.done, rotated.done, given.done]).includes(KEY_ENV.POPLIN_STORAGE_KEY_SECRET)]).toEqual([["poplin kept key"], false]);
+  });
+
+  // Drift: a new key is written only once the bucket took it: one the bucket refuses would replace the key the Worker reads its files with, and the row would say the change was made.
+  // The key is tried before anything of the run: a refusal after the release or the Worker's pieces went would leave a run half done around a key that was never the problem of those.
+  test("a replacement key the bucket refuses ends the run on its one row, in fixed words, before any call that changes anything; the key the Worker holds stays, in a dry run as in a run", async () => {
+    const account = await ownInstall();
+    const bucket = ownBucketOf(OWN_BUCKET, KEY_GIVEN).meets;
+    const refused = await repaired(account, "domain", {}, OWN.rotated, bucket);
+    const planned = await repaired(account, "domain", { run: DRY }, OWN.rotated, bucket);
+    const rows = ["Storage key | fail | STORAGE_KEY: my-bucket at s3.example.com, under poplin/: the bucket refused the key"];
+
+    expect([shown(refused.done), refused.done.ok && refused.done.ready, refused.changes, shown(planned.done), planned.changes, JSON.stringify([refused.done, planned.done]).includes(ROTATED_KEY.secret)]).toEqual([rows, false, [], rows, [], false]);
+  });
+
+  // Drift: a key that may list and not write once passed the run's listing and replaced the key the Worker serves its files with. The run tries the writes the Worker makes, as the install does, and the dry run's row says it will.
+  test("a replacement key the bucket lets list and not write is refused by the run and written nowhere, where the dry run passes it with its row saying what the run tries", async () => {
+    const account = await ownInstall();
+    const { fake } = ownBucketOf(OWN_BUCKET, ROTATED_KEY);
+    const listOnly = { bucket: { origins: [OWN_BUCKET.endpoint], fetch: async (request: Request): Promise<Response> => (request.method === "PUT" ? new Response(null, { status: 403 }) : fake.fetch(request)) } };
+    const planned = await repaired(account, "domain", { run: DRY }, OWN.rotated, listOnly);
+    const refused = await repaired(account, "domain", {}, OWN.rotated, listOnly);
+    const bucket = "Bucket | leave | my-bucket at s3.example.com, under poplin/";
+
+    expect([key(planned), planned.changes, shown(refused.done), refused.done.ok && refused.done.ready, refused.changes, fake.asked]).toEqual([
+      [bucket, `Storage key | change | ${KEY_TRIED}`],
+      [],
+      ["Storage key | fail | STORAGE_KEY: my-bucket at s3.example.com, under poplin/: the key may list the bucket and not write to it"],
+      false,
+      [],
+      ["list", "list"],
+    ]);
+  });
+
+  // Drift: an install's line carries the key's variables, and an install on an install that is whole runs the repair's check with them. Read as a new key, a finished install reported something to mend on every rerun.
+  test("a run not asked to rotate leaves the key the Worker holds alone with the line's variables set: nothing is tried against the bucket, and nothing changes", async () => {
+    const account = await ownInstall();
+    const { fake, meets } = ownBucketOf(OWN_BUCKET, ROTATED_KEY);
+    const kept = await repaired(account, "domain", { rotate: false }, OWN.rotated, meets);
+    const planned = await repaired(account, "domain", { run: DRY, rotate: false }, OWN.rotated, meets);
+    const rows = ["Bucket | leave | my-bucket at s3.example.com, under poplin/", "Storage key | leave | STORAGE_KEY"];
+
+    expect([key(kept), kept.done.ok && kept.done.ready, kept.changes, key(planned), planned.done.ok && planned.done.ready, fake.asked]).toEqual([rows, true, [], rows, true, []]);
+  });
+
+  // Drift: a bucket that took the wrong hash was kept, with direct uploads turned off; the Worker trusts a bucket's check of a write's hash, so such a bucket kept wrong bytes unseen either way.
+  test("a replacement key tried against a bucket that takes the wrong hash fails its row, in words that say to pick a bucket that checks, and changes nothing; a dry run keeps the stored decision", async () => {
+    const account = await ownInstall();
+    const { fake } = ownBucketOf(OWN_BUCKET, ROTATED_KEY);
+    const lax = { bucket: { origins: [OWN_BUCKET.endpoint], fetch: async (request: Request): Promise<Response> => (request.method === "PUT" ? laxTaken(fake, OWN_BUCKET.bucket, request) : fake.fetch(request)) } };
+    const direct = (): unknown => (account.bindings.find((binding) => binding.name === "STORAGE") as { readonly json?: { readonly direct_uploads?: boolean } } | undefined)?.json?.direct_uploads;
+    const rows = (outcome: Outcome): string[] => shown(outcome.done).filter((row) => row.endsWith("| STORAGE") || row.startsWith("Storage key"));
+    const before = direct();
+    const planned = await repaired(account, "domain", { run: DRY }, OWN.rotated, lax);
+    const kept = direct();
+    const rotated = await repaired(account, "domain", {}, OWN.rotated, lax);
+
+    expect([before, rows(planned), kept, rows(rotated), direct(), rotated.changes, [...fake.objects.keys()]]).toEqual([
+      true,
+      ["Worker variable | leave | STORAGE", `Storage key | change | ${KEY_TRIED}`],
+      true,
+      ["Storage key | fail | STORAGE_KEY: my-bucket at s3.example.com, under poplin/: the bucket does not check the hash of a write: pick one that does"],
+      true,
+      [],
+      [],
+    ]);
+  });
+
+  // Drift: the key is tried before the release and the Worker's pieces. Tried after them, a refused key left a run half done: the release uploaded, the settings patched, the Workflow made, around a key that was never the problem of those.
+  test("a replacement key the bucket refuses under --update, on a Worker behind the release and missing its Workflow, sends nothing; the key the bucket takes sends the release, the settings, and the Workflow", async () => {
+    const behind = async (): Promise<Account> => {
+      const account = await ownInstall();
+      account.bindings = account.bindings.map((binding) => (binding.name === "RELEASE" ? { ...binding, text: OLDER } : binding));
+      account.workflows.length = 0;
+
+      return account;
+    };
+    const refused = await repaired(await behind(), "domain", UPDATE, OWN.rotated, ownBucketOf(OWN_BUCKET, KEY_GIVEN).meets);
+    const accepted = await repaired(await behind(), "domain", UPDATE, OWN.rotated, ownBucketOf(OWN_BUCKET, ROTATED_KEY).meets);
+    const sent = (outcome: Outcome): string[] => outcome.changes.filter((call) => /workers\/scripts\/poplin$|\/settings$|workflows\/poplin-jobs$/.test(call));
+
+    expect([shown(refused.done), refused.changes, accepted.done.ok && accepted.done.ready, sent(accepted)]).toEqual([
+      ["Storage key | fail | STORAGE_KEY: my-bucket at s3.example.com, under poplin/: the bucket refused the key"],
+      [],
+      true,
+      [`PUT /accounts/${ACCOUNT}/workers/scripts/poplin`, `PATCH /accounts/${ACCOUNT}/workers/scripts/poplin/settings`, `PUT /accounts/${ACCOUNT}/workflows/poplin-jobs`],
+    ]);
+  });
+
+  // Drift: a rotation that met an object the install cannot read was told to pick another folder, which a repair cannot: the install's folder is the one its Worker reads. The object goes, named as the resume names it.
+  test("a replacement key tried over an object the install cannot read fails its row with the object named, to be moved or deleted, never with another folder to pick", async () => {
+    const account = await ownInstall();
+    const { fake, meets } = ownBucketOf(OWN_BUCKET, ROTATED_KEY);
+    fake.objects.set("poplin/a//file.txt", { bytes: new Uint8Array(2), type: null, etag: '"f"', sha256: undefined });
+    const rotated = await repaired(account, "domain", {}, OWN.rotated, meets);
+    const words = `STORAGE_KEY: my-bucket at s3.example.com, under poplin/ holds an object named in a way the install cannot read, which it did not write: move or delete it, then rerun this command. The object: "poplin/a//file.txt"`;
+
+    expect([shown(rotated.done), rotated.changes, rotated.done.ok && rotated.done.ready]).toEqual([[`Storage key | fail | ${words}`], [], false]);
+  });
+
+  // Drift: a variable that names no bucket this code reads is a Worker this repair cannot mend. One that read it as the bucket poplin makes would mint an upload key for a bucket the install does not have.
+  test("a STORAGE variable that names no bucket, set after the look, stops the repair as a changed install, with the refusal named and no word of the value", async () => {
+    const account = await ownInstall();
+    const world = await worldOf(account, bucketOf(OWN.install));
+    const found = await installer.find(KEY, OWN.bare, world.reach, "repair");
+    if (found.state !== "whole") throw new Error(`no whole install to repair: ${found.state}`);
+
+    account.bindings = account.bindings.map((binding) => (binding.name === "STORAGE" ? { name: "STORAGE", type: "plain_text", text: "hello" } : binding));
+    const done = await installer.repair(found, OWN.bare, { run: APPLY, update: false, addUser: undefined, rotate: true }, world.reach, () => undefined);
+
+    expect([done, JSON.stringify(done).includes("hello")]).toEqual([{ ok: false, why: "changed", words: "The Worker's STORAGE variable names no bucket this install can use: set it right at Cloudflare, or install again (bad-shape)" }, false]);
+  });
+
+  // Drift: the Worker refuses to start with anything bound as SITES beside STORAGE, whatever its type. A repair that read the type passed such a Worker, and mended it as an own-bucket install.
+  test("a SITES variable of any type bound beside STORAGE after the look stops the repair as a changed install, in the line that names both", async () => {
+    const account = await ownInstall();
+    const world = await worldOf(account, bucketOf(OWN.install));
+    const found = await installer.find(KEY, OWN.bare, world.reach, "repair");
+    if (found.state !== "whole") throw new Error(`no whole install to repair: ${found.state}`);
+
+    account.bindings = [...account.bindings, { name: "SITES", type: "plain_text", text: "hello" }];
+    const done = await installer.repair(found, OWN.bare, { run: APPLY, update: false, addUser: undefined, rotate: true }, world.reach, () => undefined);
+
+    expect(done).toEqual({ ok: false, why: "changed", words: "The Worker binds both SITES, the bucket poplin made, and STORAGE, a bucket of your own: remove one at Cloudflare, or install again" });
+  });
+});
 
 describe.each(BOTH)("a repair with the token, %s", (kind) => {
   // Drift: a repair is run on installs that work. One that wrote where nothing differs would redeploy the Worker or mint keys on every run.
@@ -289,7 +492,7 @@ describe.each(BOTH)("a repair with the token, %s", (kind) => {
     const account = await wholeInstall(kind);
     const { done, calls, changes } = await repaired(account, kind, {}, KINDS[kind].other);
 
-    expect([done, changes, calls.some((entry) => entry.path.endsWith("/query"))]).toEqual([{ ok: false, why: "elsewhere", words: KINDS[kind].elsewhere }, [], false]);
+    expect([done, changes, calls.some((entry) => entry.path.endsWith("/query"))]).toMatchObject([{ ok: false, why: "elsewhere", words: KINDS[kind].elsewhere, where: { kind: KINDS[kind].where.kind } }, [], false]);
   });
 });
 
@@ -434,15 +637,14 @@ describe.each(BOTH)("a release the install is behind, which the line asks for wi
 
   // Drift: an older poplin mends the pieces to what it knows. Run on an install of a newer release, or on one behind a release it cannot place, it would put older keys and older variables back.
   test.each([
-    ["runs a newer release than the newest this poplin reads, with no update asked", "0.4.0", {}, {}, NEWER, "npx poplin@latest doctor --repair"],
-    ["runs a newer release than the newest this poplin reads", "0.4.0", UPDATE, {}, NEWER, "npx poplin@latest doctor --repair --update"],
-    ["is behind a release of another schema than this poplin's", OLDER, UPDATE, { schema: OWN_SCHEMA + 1 }, "This CLI cannot deploy the latest release.", "npx poplin@latest doctor --repair --update"],
-  ])("an install that %s is left whole: the repair stops before it reads the records, and names the latest CLI", async (_name, version, mend, meets, why, command) => {
+    ["runs a newer release than the newest this poplin reads, with no update asked", "0.4.0", {}, {}, NEWER_WORDS],
+    ["runs a newer release than the newest this poplin reads", "0.4.0", UPDATE, {}, NEWER_WORDS],
+    ["is behind a release of another schema than this poplin's", OLDER, UPDATE, { schema: OWN_SCHEMA + 1 }, "This CLI cannot deploy the latest release: the latest CLI's repair does."],
+  ])("an install that %s is left whole: the repair stops before it reads the records, and says the latest CLI's repair goes on, naming no command line", async (_name, version, mend, meets, words) => {
     const account = await behindInstall(kind, version);
     const { done, calls, changes } = await repaired(account, kind, mend, KINDS[kind].where, meets);
-    // The command holds the option of the install's place, so the line runs as it is written where nobody can be asked.
-    const words = `${why} Run the latest CLI: ${command} ${PLACED[kind]}`;
 
+    // The words name no command: the CLI names the latest CLI's repair at the place of the run, with the update where the line asked for it.
     expect([done, changes, calls.some((entry) => entry.path.endsWith("/query"))]).toEqual([{ ok: false, why: "another", words }, [], false]);
   });
 
@@ -554,22 +756,26 @@ describe.each(BOTH)("a repair that was not asked to update, %s", (kind) => {
     await account.store.call("UPDATE schema_steps SET fingerprint = 'another'", []);
     const { done, changes } = await repaired(account, kind);
     const words = `The install runs ${OLDER}, and its database schema does not match this CLI.`;
-    // Each way ends in its command, so the command line can write the user it was given to add after either.
-    const ways = [`To repair it as is, run the CLI of its version: npx poplin@${OLDER} doctor --repair ${PLACED[kind]}`, `To update it to ${RELEASE} and repair it: npx poplin doctor --repair --update ${PLACED[kind]}`];
+    // Each way names the repair it is, which the command words at the place of the run with the user of its line: the words name no command.
+    const ways: Ways = [
+      { step: "repair", poplin: { version: OLDER }, update: false, words: `To repair it as is, run the CLI of its version, ${OLDER}` },
+      { step: "repair", poplin: "this", update: true, words: `To update it to ${RELEASE} and repair it` },
+    ];
 
     expect([done, changes, account.uploads.length]).toEqual([{ ok: false, why: "behind", words, ways }, [], 1]);
   });
 
   // Drift: records of another poplin on an install that runs the newest release are not behind anything. Named as the update's to mend, the line would send a person to a repair that stops again.
-  test("an install that runs the newest release, with records this poplin does not read, names the newest poplin's repair, which updates only where the line did", async () => {
+  test("an install that runs the newest release, with records this poplin does not read, says the latest CLI's repair goes on, naming no command line", async () => {
     const account = await wholeInstall(kind);
     await account.store.call("UPDATE schema_steps SET fingerprint = 'another'", []);
-    const said = "The install's database schema does not match this CLI. Run the CLI of the install's version, or the latest: npx poplin@latest doctor --repair";
+    const said = "The install's database schema does not match this CLI: the latest CLI's repair goes on with it.";
     const [mend, update] = [await repaired(account, kind), await repaired(account, kind, UPDATE)];
 
+    // The words name no command: the CLI names the newest poplin's repair at the place of the run, with the update where the line asked for it.
     expect([mend.done, update.done]).toEqual([
-      { ok: false, why: "another", words: `${said} ${PLACED[kind]}` },
-      { ok: false, why: "another", words: `${said} --update ${PLACED[kind]}` },
+      { ok: false, why: "another", words: said },
+      { ok: false, why: "another", words: said },
     ]);
   });
 });

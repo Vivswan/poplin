@@ -28,6 +28,7 @@ interface Row {
 /** What the route answers. */
 interface Settings {
   readonly rows: readonly Row[];
+  readonly storage: unknown;
 }
 
 async function settingsOf(opened: Awaited<ReturnType<typeof openConsole>>): Promise<Settings> {
@@ -119,6 +120,30 @@ describe("the rows", () => {
     if (Object.keys(texts).length > 0) await opened.change("/data/settings", { texts });
 
     expect((await settingsOf(opened)).rows.find((entry) => entry.key === key)).toMatchObject(row);
+  });
+
+  // Drift: the client draws the Bucket row from this one field, as it is, and the pages quote its lines. A host that hands the fact in and gets no row, or a word moved in a line, shows in no test of the client, which reads the route's type alone.
+  // The endpoint is shown by its host alone: a port stays, since it tells one server from another, and a login before the host is no part of the line.
+  test.each([
+    [
+      "an own bucket that takes uploads straight",
+      { kind: "own-bucket", bucket: "my-bucket", endpoint: "https://s3.us-east-1.amazonaws.com", prefix: "poplin/", direct_uploads: true },
+      "my-bucket at s3.us-east-1.amazonaws.com, under poplin/, uploads straight to it",
+    ],
+    [
+      "an own bucket whose uploads pass through the install, at an endpoint with a port and a login",
+      { kind: "own-bucket", bucket: "my-bucket", endpoint: "https://octocat:hush@s3.example.com:9000", prefix: "sites/poplin/", direct_uploads: false },
+      "my-bucket at s3.example.com:9000, under sites/poplin/, uploads through the install",
+    ],
+    ["the bucket bound to the install, whose name the install cannot read from the binding", { kind: "provider-bucket" }, "the bucket bound to the install"],
+  ] as const)("say where the files are kept, %s, worded for the one read-only row", async (_name, storage, text) => {
+    const told = await settingsOf(await openConsole("", undefined, { storage }));
+
+    expect(told.storage).toEqual({ ...storage, text });
+  });
+
+  test("say null of where the files are kept on a host that says nothing of it", async () => {
+    expect((await settingsOf(await openConsole())).storage).toBeNull();
   });
 
   // Drift: the line that sends a person to the Domain screen would show in a dashboard that has none, or be missing where a repair is what carries the change to the domain.

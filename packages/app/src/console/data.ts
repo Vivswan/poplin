@@ -16,6 +16,7 @@ import type { DomainPlug } from "./domain/records";
 import type { UsageHost } from "./usage/records";
 import { refusalSentence } from "./notices";
 import type { FreeLimits } from "./settings/free-limits";
+import type { StorageFact } from "./settings/storage-fact";
 import type { UsersFollow } from "./access/users-follow";
 import type { LogsFollow } from "./settings/logs-follow";
 import type { RulesFollow } from "./settings/rules-follow";
@@ -44,6 +45,9 @@ interface Asker {
 interface Host {
   /** The free plan's limits a setting can be put above. */
   readonly freeLimits: FreeLimits;
+
+  /** Where the install keeps every site's files; `undefined` for a host that says nothing of it, whose Settings screen then has no row for it. */
+  readonly storage: StorageFact | undefined;
 
   /** What updates the install, and where the starts of a minute are counted. */
   readonly updating: Updating;

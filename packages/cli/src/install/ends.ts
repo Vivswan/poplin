@@ -7,20 +7,18 @@ import { fileURLToPath } from "node:url";
 import type { Reach, Run } from "../../../core/src/install/installer";
 import { exitCode } from "../commands/exit-codes";
 import type { Io } from "../commands/records";
-import { guardedScreen, written } from "../commands/line/util";
+import { guardedScreen, keepSecret, written } from "../commands/line/util";
 import { pasted, runnerOf } from "../local/invoked";
 import { loadProviders } from "../local/providers";
 import { foldedText, type Look, PLAIN_LOOK, type Tone } from "../local/screen";
 import { VERSION } from "../poplin";
 import { STOPPED, TOKEN_VARIABLE } from "./ask";
-import type { Careful, InstallEnds, Next, Parsed, Provider, Stop } from "./records";
+import type { Again, InstallEnds, Line, Parsed, Provider, Stop } from "./records";
+import { commandWords } from "./line/command";
 import { stopLines, stopValue } from "./report";
 
 /** The folder of the providers, beside the file this code is built into. */
 const PROVIDERS = fileURLToPath(new URL("./providers/", import.meta.url));
-
-/** The stops that say the install is at another place than the line named: the command that goes on carries no place, and the sentence names the option. */
-const ELSEWHERE: ReadonlySet<Stop["problem"]> = new Set(["other_place"]);
 
 /** The exits of a stop, as the endings the command table knows. */
 const ENDINGS = { 1: "failed", 2: "usage-error", 5: "unreachable" } as const;
@@ -48,14 +46,11 @@ export interface CommandRun<Planned> {
   /** The command as it is typed after `poplin`, such as `install`. */
   readonly name: string;
 
-  /** What runs the command again, at the provider the line got as far as, with the careful choices of the line and the place the run knows: the next step of a stop that names no other. */
-  readonly again: (provider: Provider | undefined, careful: readonly Careful[], place: readonly string[]) => Next;
+  /** What runs the command again, from the line as the run has it: the next step of a stop that names no other. */
+  readonly again: Again;
 
-  /** The careful choices the command takes, each as the word a line gives it by. */
-  readonly careful: readonly Careful[];
-
-  /** Reads the words into what they ask for. */
-  readonly parse: (words: readonly string[], providers: readonly Provider[], env: Io["machine"]["env"], canAsk: boolean) => Parsed<Planned>;
+  /** Reads the words into what they ask for. `platform` is the machine's `process.platform`, which says how a word of the next command is written for its shell. */
+  readonly parse: (words: readonly string[], providers: readonly Provider[], env: Io["machine"]["env"], canAsk: boolean, platform: string) => Parsed<Planned>;
 
   /** The help of the command, or of one provider, laid out for a look. */
   readonly help: (providers: readonly Provider[], provider: Provider | undefined, look: Look) => string;
@@ -63,23 +58,36 @@ export interface CommandRun<Planned> {
   /** Whether a plan asked for the one JSON value. */
   readonly json: (plan: Planned) => boolean;
 
-  /** Runs a plan to its exit code. A token it reads is added to `secrets` before any line is shown. */
-  readonly run: (plan: Planned, io: Io, ends: InstallEnds, show: Show, secrets: Set<string>) => Promise<number>;
+  /** Runs a plan, with the line it was read from, to its exit code. A token it reads is added to `secrets` before any line is shown. */
+  readonly run: (planned: { readonly plan: Planned; readonly line: Line }, io: Io, ends: InstallEnds, show: Show, secrets: Set<string>, retry: Retry) => Promise<number>;
 }
 
-/** A line as it was given: its command, and the careful choices among its words. */
-interface Line<Planned> {
+/** How far a run got: the kind of run, and the rows it said so far, once it said any, which a program reads as it does a run's. */
+interface Progress {
+  readonly run: Run;
+  readonly rows?: readonly Readonly<Record<string, unknown>>[];
+}
+
+/**
+ * The latest a run resolved, for the stop of a failure that ends the run from outside its own steps, such as a wait a person stopped: the line at the place the run was going, so the stop's step names it;
+ * and its progress, once the run began.
+ */
+export interface Retry {
+  line?: Line;
+  progress?: Progress;
+}
+
+/** A command as it was given: the command, and `retry`, the latest its run resolved, for a stop from outside the run's steps. */
+interface Given<Planned> {
   readonly command: CommandRun<Planned>;
-  readonly careful: readonly Careful[];
+  readonly retry: Retry;
 }
 
-/** Where a stop came: in which command, with which careful choices on its line, at which provider when the line got as far as one, at which place once the run knows it, and in which kind of run when it came after the plan. */
+/** Where a stop came: in which command, from which line as the run had it by then, and in which kind of run when it came after the plan, with the rows the run said before a stop from outside its steps. */
 interface StoppedAt {
   readonly command: Pick<CommandRun<never>, "name" | "again">;
-  readonly careful: readonly Careful[];
-  readonly provider?: Provider | undefined;
-  readonly place?: readonly string[];
-  readonly run?: Run;
+  readonly line: Line;
+  readonly progress?: Progress;
 }
 
 /**
@@ -150,6 +158,8 @@ export function processEnds(io: Io): InstallEnds {
     input: () => text(process.stdin),
     reach: {
       fetch: (input, init) => fetch(input, { ...init, signal: init?.signal == null ? io.stopped : AbortSignal.any([init.signal, io.stopped]) }),
+      fetchDespiteStop: (input, init) => fetch(input, init),
+      stopped: io.stopped,
       now: () => Date.now(),
       sleep,
     },
@@ -157,13 +167,35 @@ export function processEnds(io: Io): InstallEnds {
   };
 }
 
-/** Say why the command stopped before its work was done, and choose its exit code. A program reads `ready` of a stop that came after the plan as it does of a run. */
-export function stopped(stop: Stop, show: Show, at: StoppedAt): number {
-  for (const line of stopLines(stop, at.provider)) show.aside(line.tone, line.text);
+/** Whether a reading asked for the one JSON value: a plan's own answer, or the reading's; the help and the version did not. */
+function jsonOf<Planned>(command: CommandRun<Planned>, parsed: Parsed<Planned>): boolean {
+  if (parsed.kind === "plan") return command.json(parsed.plan);
 
-  const place = ELSEWHERE.has(stop.problem) ? [] : (at.place ?? []);
-  const value = stopValue(stop, at.command.again(at.provider, at.careful, place));
-  show.value(at.run === undefined ? value : { ...value, run: at.run, ready: false });
+  return "json" in parsed && parsed.json;
+}
+
+/** The line a reading came to, and whether it asked for the one JSON value: what a failure after the reading is answered from. The help and the version are bare: no choice, and the lines of a person. */
+function readingOf<Planned>(command: CommandRun<Planned>, parsed: Parsed<Planned> | undefined, io: Io): { readonly line: Line; readonly json: boolean } {
+  const bare: Line = { provider: undefined, several: false, at: undefined, dryRun: false, keepData: false, update: false, user: undefined, platform: io.machine.platform };
+
+  return parsed !== undefined && "line" in parsed ? { line: parsed.line, json: jsonOf(command, parsed) } : { line: bare, json: false };
+}
+
+/** The line as the parser reads it with no provider loaded: what a failure before any reading, while the providers were loaded, is answered from. A line the parser cannot read at all is bare. */
+function parsedAlone<Planned>(command: CommandRun<Planned>, words: readonly string[], io: Io): { readonly line: Line; readonly json: boolean } {
+  try {
+    return readingOf(command, command.parse(words, [], io.machine.env, false, io.machine.platform), io);
+  } catch {
+    return readingOf(command, undefined, io);
+  }
+}
+
+/** Say why the command stopped before its work was done, and choose its exit code. A program reads `ready` of a stop that came after the plan as it does of a run, and the rows a run said before a stop from outside its steps. */
+export function stopped(stop: Stop, show: Show, at: StoppedAt): number {
+  for (const line of stopLines(stop, at.line.provider)) show.aside(line.tone, line.text);
+
+  const value = stopValue(stop, at.command.again(at.line));
+  show.value(at.progress === undefined ? value : { ...value, run: at.progress.run, ready: false, ...(at.progress.rows === undefined ? {} : { rows: at.progress.rows }) });
 
   return exitCode({ kind: ENDINGS[stop.exit] });
 }
@@ -199,33 +231,38 @@ async function picked(providers: readonly Provider[], ends: InstallEnds): Promis
 /**
  * Do what a line that was read asks for.
  *
- * @param line - the command, and the careful choices among the line's words: a stop before the plan has no other reading of them
+ * @param given - the command, and what its run resolved so far: a stop before the plan has no other reading of the line than the parser's
  */
-async function answered<Planned>(line: Line<Planned>, parsed: Parsed<Planned>, providers: readonly Provider[], io: Io, ends: InstallEnds, secrets: Set<string>): Promise<number> {
-  const { command } = line;
-  const { name } = command;
+async function answered<Planned>(given: Given<Planned>, parsed: Parsed<Planned>, providers: readonly Provider[], io: Io, ends: InstallEnds, secrets: Set<string>): Promise<number> {
+  const { command } = given;
   if (parsed.kind === "help" || parsed.kind === "version") {
     io.out(parsed.kind === "help" ? shownHelp(command, providers, parsed.provider, io) : VERSION);
 
     return exitCode({ kind: "done" });
   }
 
-  const show = showOf(parsed.kind === "plan" ? command.json(parsed.plan) : parsed.json, io, ends, secrets);
-  if (providers.length === 0) return stopped({ problem: "no_provider", exit: 1, lines: ["This build of poplin includes no provider", `Fix: use the published package: npx poplin ${name}`] }, show, line);
+  const show = showOf(jsonOf(command, parsed), io, ends, secrets);
+  if (providers.length === 0) {
+    const published = `Fix: use the published package: ${commandWords(command.again(parsed.line))}`;
+
+    return stopped({ problem: "no_provider", exit: 1, lines: ["This build of poplin includes no provider", published] }, show, { command, line: parsed.line });
+  }
 
   if (parsed.kind === "list") return list(command, providers, parsed.json, io);
 
-  if (parsed.kind === "stop") return stopped(parsed.stop, show, { ...line, provider: parsed.provider });
+  if (parsed.kind === "stop") return stopped(parsed.stop, show, { command, line: parsed.line });
 
   if (parsed.kind === "plan") {
-    const told = toldWaits(show, ends, io.terminal.progress && !command.json(parsed.plan));
+    const told = toldWaits(show, ends, io.terminal.progress && !jsonOf(command, parsed));
+    // A failure while the plan is settled names the line the parser read: the run moves it on as the place settles.
+    given.retry.line = parsed.line;
 
-    return command.run(parsed.plan, io, told.ends, told.show, secrets);
+    return command.run({ plan: parsed.plan, line: parsed.line }, io, told.ends, told.show, secrets, given.retry);
   }
 
   const provider = await picked(providers, ends);
 
-  return provider === undefined ? stopped(STOPPED, show, line) : answered(line, parsed.named(provider), providers, io, ends, secrets);
+  return provider === undefined ? stopped(STOPPED, show, { command, line: parsed.line }) : answered(given, parsed.named(provider), providers, io, ends, secrets);
 }
 
 /**
@@ -236,19 +273,29 @@ async function answered<Planned>(line: Line<Planned>, parsed: Parsed<Planned>, p
  * @returns the command's exit code; a failure it has no word for is exit 1, so nothing throws
  */
 export async function runCommand<Planned>(command: CommandRun<Planned>, words: readonly string[], rawIo: Io, rawEnds: InstallEnds): Promise<number> {
-  const held = rawIo.machine.env[TOKEN_VARIABLE] ?? "";
-  const secrets = new Set(held === "" ? [] : [held]);
+  // The account token's variable is hidden from the first line; the secret variables each provider declares, from the moment the providers are loaded, before any line of theirs.
+  const secrets = new Set<string>();
+  keepSecret(secrets, rawIo.machine.env[TOKEN_VARIABLE] ?? "");
   const { io, ends } = guarded(rawIo, rawEnds, secrets);
-  const line = { command, careful: command.careful.filter((choice) => words.includes(choice)) };
+  // The run keeps `retry` at the latest place it resolved, so a stop from outside its steps names its step where the run was going.
+  const given: Given<Planned> = { command, retry: {} };
+  let parsed: Parsed<Planned> | undefined;
 
   try {
     const providers = await ends.providers();
+    for (const variable of providers.flatMap((provider) => provider.secretVariables)) keepSecret(secrets, rawIo.machine.env[variable] ?? "");
 
-    return await answered(line, command.parse(words, providers, io.machine.env, io.terminal.asks), providers, io, ends, secrets);
+    parsed = command.parse(words, providers, io.machine.env, io.terminal.asks, io.machine.platform);
+
+    return await answered(given, parsed, providers, io, ends, secrets);
   } catch (error) {
     const what = error instanceof Error ? `${error.name}: ${error.message}` : "an unknown failure";
-    const show = showOf(words.includes("--json"), io, ends, secrets);
-    const code = stopped(io.stopped.aborted ? { problem: "stopped", exit: 1, words: "Cancelled" } : { problem: "crashed", exit: 1, words: `Unexpected error: ${what}` }, show, line);
+    const { retry } = given;
+    // A failure is answered from the reading the run made, where it made one: the choices it gave, and whether it asked for the one value. Before any reading, from the parser's own with no provider loaded.
+    const read = parsed === undefined ? parsedAlone(command, words, io) : readingOf(command, parsed, io);
+    const show = showOf(read.json, io, ends, secrets);
+    const at = { command, line: retry.line ?? read.line, progress: retry.progress };
+    const code = stopped(io.stopped.aborted ? { problem: "stopped", exit: 1, words: "Cancelled" } : { problem: "crashed", exit: 1, words: `Unexpected error: ${what}` }, show, at);
     show.aside("plain", "Rerun to resume");
 
     return code;

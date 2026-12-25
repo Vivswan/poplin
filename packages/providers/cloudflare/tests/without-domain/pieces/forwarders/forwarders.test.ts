@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { removeForwarders, syncForwarders } from "../../../../src/without-domain/pieces/forwarders/forwarders";
+import type { Connection } from "../../../../src/shared/install/client";
+import type { Mode, Synced } from "../../../../src/shared/install/sync";
+import type { ForwarderNames } from "../../../../src/without-domain/address-layout";
+import { planForwarderRemoval, removeForwarderSteps, syncForwarders } from "../../../../src/without-domain/pieces/forwarders/forwarders";
 import { withFake } from "../../../shared/install/support/fake-cloudflare";
 import { ADDRESSES } from "../../../shared/install/support/layouts";
 import { type Asked, page, refusal, reply } from "../../../shared/install/support/replies";
@@ -153,7 +156,15 @@ describe("syncForwarders", () => {
   });
 });
 
-describe("removeForwarders", () => {
+/** Plan the forwarders' removal, then remove what it names, as the uninstall's look and its run do. */
+async function removeForwarders(connection: Connection, accountId: string, layout: ForwarderNames, mode: Mode): Promise<Synced> {
+  const planned = await planForwarderRemoval(connection, accountId, layout);
+  if (!planned.ok) throw new Error(`the account's Workers could not be listed: ${JSON.stringify(planned)}`);
+
+  return removeForwarderSteps(connection, accountId, planned.value, mode);
+}
+
+describe("the forwarders' removal", () => {
   test("starting over twice: the first run deletes poplin's two forwarders and no other Worker, the second finds none and sends nothing", async () => {
     const kept = [{ id: "poplin", tags: [] }, forwarder("pages-sites")];
     const workers = [...kept, forwarder("poplin-sites"), forwarder("poplin-private")];

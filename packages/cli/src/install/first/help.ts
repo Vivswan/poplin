@@ -7,7 +7,7 @@ import { permissionsPart } from "../ask";
 import { SHARED_OPTIONS } from "./parse";
 import type { Provider } from "../records";
 import { NO_PROVIDER, optionRows } from "../report";
-import { optionsOf } from "../words";
+import { optionsOf } from "../line/words";
 
 /** The help of the command itself: what it does, the providers, the options every provider takes, and the commands about an install. */
 function commandHelp(providers: readonly Provider[]): HelpPage {

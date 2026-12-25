@@ -85,14 +85,22 @@ const [TWELVE, ONCE] = ["New deployment: answered the run's token 12 times in a 
 /** What a run says once `poplin install` read the release back: after the settings change that ends an install it made, and after the upload and the repair of one it mended. */
 const [READ_MADE, READ_MENDED] = [`Release: read as ${COMMIT} after the install wrote its settings`, `Release: read as ${COMMIT} after the upload and the repair`];
 
-/** The lines of `poplin install` on an account that holds an install, which the command says beside its value: the address with the account's own name hidden. */
-const ALREADY = [
-  `poplin ${COMMIT} is already installed at https://poplin.[hidden] and needs no repair. Nothing changed.`,
-  "Next: npx poplin login --server https://poplin.[hidden]",
-  "  check   npx poplin doctor",
-  "  update  npx poplin update",
-  "  remove  npx poplin uninstall cloudflare",
-];
+/**
+ * The lines of `poplin install` on an account that holds an install, which the command says beside its value: the address with the account's own name hidden, and the removal at the place of the run.
+ *
+ * @param place - the place as the removal's line carries it, the account's id hidden
+ */
+function already(place: string): string[] {
+  const remove = `npx poplin uninstall cloudflare ${place}`;
+
+  return [
+    `poplin ${COMMIT} is already installed at https://poplin.[hidden] and needs no repair. Nothing changed.`,
+    "Next: npx poplin login --server https://poplin.[hidden]",
+    "  check   npx poplin doctor",
+    "  update  npx poplin update",
+    `  remove  ${remove}`,
+  ];
+}
 
 /** What a run lacks on an account with no login method of its own members. */
 const OWN_NEEDED = "the login of the Cloudflare account's own members, which the account holds no method of";
@@ -314,7 +322,10 @@ const CASES: readonly Case[] = [
 /** A world no run of these reaches: each stops before its first command. */
 const UNREACHED: World = {
   release: { version: COMMIT, pin: { bundle: "0".repeat(64), schema: 1 }, pages: new Map() },
-  ends: { reach: { fetch: () => Promise.reject(new Error("a command ran")), now: () => 0, sleep: async () => undefined }, sleep: async () => undefined },
+  ends: {
+    reach: { fetch: () => Promise.reject(new Error("a command ran")), fetchDespiteStop: () => Promise.reject(new Error("a command ran")), stopped: new AbortController().signal, now: () => 0, sleep: async () => undefined },
+    sleep: async () => undefined,
+  },
   fetch: () => Promise.reject(new Error("the install was asked")),
 };
 
@@ -483,7 +494,7 @@ describe.each(["domain", "account address"] as const)("the test install of an ac
       lines: [
         told.found,
         PLANS,
-        ...ALREADY,
+        ...already(kind === "domain" ? "--domain [hidden] --account [hidden]" : "--no-domain --account [hidden]"),
         `Install: found, runs ${COMMIT}`,
         `Worker's code: this commit's build, by the upload of an update (${COMMIT} -> ${COMMIT})`,
         ...told.mended,
@@ -533,22 +544,35 @@ describe.each(["domain", "account address"] as const)("the test install of an ac
     await standing.again();
     Object.assign(standing.account, { refuse: `POST /accounts/${INSTALL_ACCOUNT}/r2/buckets`, refuseAs: { status: 409, code: 10073 }, refuseTimes: held });
     const over = await standing.again(true);
-    const removal = [...told.removed, "R2 bucket: removed (0 in it)", "D1 database: removed (0 in it)", ...told.stays, `Removal: ${told.removed.length + 2} kinds in 0 seconds`];
+    // The files go before the Workflow and the Worker, the database after.
+    const removal = [...told.removed.slice(0, -2), "R2 bucket: removed (0 in it)", ...told.removed.slice(-2), "D1 database: removed (0 in it)", ...told.stays, `Removal: ${told.removed.length + 2} kinds in 0 seconds`];
     const waits = Array.from({ length: held }, () => NAME_HELD);
 
     expect(over.lines).toEqual([told.found, PLANS, "Start over: asked for", ...removal, ...waits, ...told.made("left"), READ_MADE, TWELVE, "Storage and file caps: set", FRESH_KEY, ANSWERS]);
     expect({ code: over.code, uploads: over.uploads, buckets: standing.account.buckets.map((bucket) => bucket.name) }).toEqual({ code: 0, uploads: [FIRST_UPLOAD], buckets: ["poplin-live-sites", "poplin-sites"] });
   });
 
+  // Drift: a start-over on an account that held a Workflow and nothing else of the install ended with "poplin uninstall named nothing to confirm a removal with", since such a plan asks for no word; the Workflow stayed, run after run.
+  test("a start-over on an account whose install left its Workflow alone removes it with no word, as the plan asks for none, then makes the install anew", async () => {
+    const standing = await standingOn(freshAccount({ workflows: [{ name: "poplin-jobs", script_name: "poplin", script_deleted: true }] }), kind);
+    const over = await standing.again(true);
+
+    expect([over.code, over.lines.filter((line) => line.startsWith("Workflow: removed") || line.includes("confirm")), over.uploads]).toEqual([0, ["Workflow: removed"], [FIRST_UPLOAD]]);
+  });
+
   // Drift: a removal that left a kind stops the run. Told without the reason of its row, the log says that a kind stayed and not whether the product is at fault or the run is to be started again.
-  test("a start-over whose removal Cloudflare still asks to wait for after every wait stops the run, and names the kind that stayed with the reason of its row", async () => {
+  // The Worker stays as the record of a bucket that could not go, and the database behind it: the error names all three, each with its reason.
+  test("a start-over whose removal Cloudflare still asks to wait for after every wait stops the run, and names the kinds that stayed with the reason of each row", async () => {
     const standing = await standingOn(freshAccount(), kind);
     await standing.again();
     Object.assign(standing.account, { refuse: `DELETE /accounts/${INSTALL_ACCOUNT}/r2/buckets/poplin-sites`, refuseAs: { status: 429, code: 971 } });
     const over = await standing.again(true);
     const reason = "stopped (Cloudflare asked to wait for more than 5 minutes)";
 
-    expect([over.code, over.lines.filter((line) => line.includes("R2 bucket"))]).toEqual([1, [`R2 bucket: ${reason}`, `::error::The test install could not be made ready: poplin uninstall left the R2 bucket: ${reason}.`]]);
+    expect([over.code, over.lines.filter((line) => line.includes("R2 bucket"))]).toEqual([
+      1,
+      [`R2 bucket: ${reason}`, `::error::The test install could not be made ready: poplin uninstall left the R2 bucket: ${reason}, the Worker: not run, the D1 database: not run.`],
+    ]);
   });
 
   // Drift: the Worker of the next commit refused the database of the last one, and every address answered 503; and an install bound to a bucket of another name would be mended forever and never be the product's.
@@ -574,7 +598,7 @@ describe.each(["domain", "account address"] as const)("the test install of an ac
     await standing.again();
     await drift(standing.account);
     const over = await standing.again();
-    const removal = [...told.removed, ...files, "D1 database: removed (0 in it)", ...told.stays, `Removal: ${told.removed.length + files.length + 1} kinds in 0 seconds`];
+    const removal = [...told.removed.slice(0, -2), ...files, ...told.removed.slice(-2), "D1 database: removed (0 in it)", ...told.stays, `Removal: ${told.removed.length + files.length + 1} kinds in 0 seconds`];
 
     expect(over).toEqual({
       code: 0,

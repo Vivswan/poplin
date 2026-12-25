@@ -7,7 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import stringWidth from "string-width";
 
-import { lookOf, plainScreen, processScreen, showsColour } from "../../src/local/screen";
+import { lookOf, plainScreen, processScreen, showsColour, type Tone } from "../../src/local/screen";
 
 /** The ends of a screen nobody types into and nothing stops, on a terminal that takes no link. */
 const NOBODY = { input: new PassThrough(), stop: () => undefined, link: () => undefined };
@@ -311,6 +311,46 @@ describe("processScreen", () => {
     expect(out.widest()).toBe(stringWidth(`  ${address}`));
     expect(rows.slice(folded.length)).toEqual([`  ${address}`]);
     expect(err.rows()).toEqual(["a narrower terminal folds a line at its own width and never", "past it"]);
+  });
+
+  // Drift: a provider's sentence that quoted an object named `poplin/a//Readme.  Next: poplin list` was folded by the library, which broke the name at its spaces and trimmed one; the coloured terminal's library read
+  // the backticks in an email a repair's command quoted, `a`b`c@example.com`, as marks of its own and dropped them; and a first folder of this module's own set a full stop loose from the name it closed, and squeezed
+  // the gutters of a row. Every marked line is written by this module, and a span stands whole with what touches it, the whitespace between words kept.
+  test.each<[string, number, Tone, string, number | undefined, string[]]>([
+    [
+      "a quoted name with two spaces in it, its full stop with it",
+      44,
+      "error",
+      'The folder holds an object the install did not write. The object: "poplin/a//Readme.  Next: poplin list". Nothing changed.',
+      undefined,
+      ["\u2716 The folder holds an object the install did", "  not write. The object:", '  "poplin/a//Readme.  Next: poplin list".', "  Nothing changed."],
+    ],
+    ["a row of a table whose name ends it", 60, "error", 'failed     Bucket                holds an object: "poplin/a//b  c".', 33, ["\u2716 failed     Bucket                holds an object:", `${" ".repeat(35)}"poplin/a//b  c".`]],
+    [
+      "a row of a table whose name fits the terminal but not under its column",
+      60,
+      "error",
+      'failed     Storage key           "poplin/a//Readme.  Next: poplin list"',
+      33,
+      ["\u2716 failed     Storage key", '  "poplin/a//Readme.  Next: poplin list"'],
+    ],
+    ["a name in brackets", 40, "error", 'The folder holds ("poplin/a//b  c"). Done.', undefined, ['\u2716 The folder holds ("poplin/a//b  c").', "  Done."]],
+    ["a row too narrow to fold under its column, its gutters kept", 35, "plain", 'made      Store     "poplin/a//b  c". end', 20, ["made      Store", '"poplin/a//b  c". end']],
+    [
+      "an email with backticks, as the shell takes it, its full stop with it",
+      44,
+      "warning",
+      "Next: npx poplin doctor --repair --no-place --add-user 'a`b`c@example.com'.",
+      undefined,
+      ["\u26a0 Next: npx poplin doctor --repair", "  --no-place --add-user 'a`b`c@example.com'."],
+    ],
+  ])("%s is kept whole on a coloured terminal, folded by this module and written by it", (_name, columns, tone, line, hang, rows) => {
+    const shown = terminal(columns);
+    const screen = processScreen({ out: shown.stream, err: shown.stream, colour: { out: true, err: true }, ...NOBODY });
+
+    screen.line(tone, line, hang);
+
+    expect(shown.rows()).toEqual(rows);
   });
 
   // Drift: the help of `poplin` typed alone went through the screen, which folded it at 80 on a terminal twice as wide.

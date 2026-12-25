@@ -3,11 +3,16 @@
 
 import { describe, expect, test } from "bun:test";
 import { type Login, parseLogin } from "@poplin/core/src/auth/logins";
-import type { Found, Installed, Run, Startable, Token, TokenForm, Unanswered } from "@poplin/core/src/install/installer";
+import { type Found, type Installed, type Installer, LAST_WORDS_MS, type Reach, type Run, type Startable, type Token, type TokenForm, type Unanswered } from "@poplin/core/src/install/installer";
 import type { Place, Where } from "../../../../src/shared/install/first/find";
 import { installer } from "../../../../src/shared/install/first/installer";
 import { ACCOUNT, type Account, emptyAccount, KEY_VALUE_START, TOKEN } from "../support/fake-install";
-import { RELEASE, worldOf } from "../support/fake-reach";
+import { after } from "../../../../../../cli/src/install/line/command";
+import { withThen } from "../../../../../../cli/src/install/report";
+import { lineAt } from "../support/line";
+import { ownBucketOf, RELEASE, worldOf } from "../support/fake-reach";
+import { jsonOf } from "../../../../../../cli/tests/commands/support/harness";
+import { emptyAccount as cliAccount, runLine } from "../../../../../../cli/tests/install/support/stand-in";
 import { type Store, storeOf } from "../support/fake-store";
 
 /** The first login of every install here. */
@@ -24,6 +29,26 @@ const KINDS = {
   domain: { where: placeOf({ flags: [["domain", "example.com"]] }), address: "https://poplin.example.com" },
   "no-domain": { where: placeOf({ flags: [["no-domain", true]] }), address: "https://poplin.example.workers.dev" },
 } as const;
+
+/** The options that put the files in a bucket of the person's own, by the name without the dashes. */
+const OWN_BUCKET_FLAGS = [
+  ["storage", "s3"],
+  ["bucket", "my-bucket"],
+  ["endpoint", "https://s3.example.com"],
+  ["region", "us-east-1"],
+] as const;
+
+/** That bucket as the install reads it. */
+const OWN_BUCKET = { bucket: "my-bucket", endpoint: "https://s3.example.com", region: "us-east-1", addressing: "path", prefix: "poplin/" } as const;
+
+/** A key of that bucket, made up. */
+const KEY_GIVEN = { id: "AKIAEXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" } as const;
+
+/** The variables that give it. */
+const KEY_ENV = { POPLIN_STORAGE_KEY_ID: KEY_GIVEN.id, POPLIN_STORAGE_KEY_SECRET: KEY_GIVEN.secret } as const;
+
+/** An install under the domain whose files go to that bucket. */
+const ON_OWN_BUCKET = { where: placeOf({ flags: [["domain", "example.com"], ...OWN_BUCKET_FLAGS], env: KEY_ENV }), address: "https://poplin.example.com" } as const;
 
 /** A dry run, and a run. */
 const [DRY, APPLY]: readonly [Run, Run] = ["dry-run", "apply"];
@@ -150,7 +175,7 @@ function tokenOf(text: string): Token {
 
 /** Read a place from options and variables a test wrote by hand; a refusal is a mistake in the test. */
 function placeOf(given: { readonly flags?: readonly (readonly [string, string | true])[]; readonly env?: Readonly<Record<string, string>> }): Where {
-  const read = installer.read({ flags: new Map(given.flags ?? []), env: given.env ?? {} });
+  const read = installer.read({ flags: new Map(given.flags ?? []), env: given.env ?? {}, work: "install" });
   if (!read.ok) throw new Error(`the test's place was refused: ${JSON.stringify(read)}`);
 
   return read.where;
@@ -167,14 +192,15 @@ function fresh(changes: Partial<Account> = {}): Account {
   return { ...emptyAccount(), bindings: [], noWorker: true, ...changes };
 }
 
+/** The rows as the command shows them: a row that says to run something after carries the step, which the one formatter words, so a producer that drops the step shows here. */
 function shown(done: Installed | Unanswered<Where>): string[] {
   if (!done.ok) return [`not run: ${done.why}`];
 
-  return done.rows.map((row) => `${row.object} | ${row.state} | ${row.detail}`);
+  return done.rows.map(withThen((then) => after(then, lineAt(undefined, undefined)))).map((row) => `${row.object} | ${row.state} | ${row.detail}`);
 }
 
 /** What a run can go on from; a test that finds anything else has made a mistake. */
-function startable(found: Found<Where, Place>): Startable<Place> {
+function startable(found: Found<Where, Place>): Startable<Place, Where> {
   if (found.state === "leftover") return { ...found, state: "adopted" };
 
   if (found.state !== "none" && found.state !== "started") throw new Error(`nothing to go on from: ${found.state}`);
@@ -230,7 +256,7 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("a new install, %s",
     expect([account.uploads.length, upload?.files, upload?.metadata.main_module, upload?.metadata.annotations]).toEqual([1, ["worker.js", "worker.js.map"], "worker.js", { "workers/tag": RELEASE, "workers/message": `poplin ${RELEASE}, by its install` }]);
     expect(upload?.metadata.bindings).toEqual([
       { type: "r2_bucket", bucket_name: "poplin-sites", name: "SITES" },
-      { type: "d1", id: "made-0", name: "DB" },
+      { type: "d1", database_id: "made-0", name: "DB" },
       { type: "workflow", workflow_name: "poplin-jobs", class_name: "PoplinJobs", name: "JOBS" },
       { type: "plain_text", text: "poplin", name: "WORKER_NAME" },
       { name: "INSTALL_PLACE", type: "plain_text", text: kind === "domain" ? "example.com" : "none" },
@@ -269,6 +295,65 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("a new install, %s",
 
     expect(await installer.find(KEY, KINDS[kind].where, world.reach, "install")).toMatchObject({ state: "whole", version: RELEASE, address: KINDS[kind].address, newest: RELEASE });
     expect(world.asked.filter((entry) => entry.method !== "GET")).toEqual([]);
+  });
+
+  // Drift: a resumed install read and made poplin-sites in the account's own jurisdiction, whatever the Worker's binding named: beside a bucket bound by another name or in another jurisdiction, it made a second bucket,
+  // which the Worker never read and no removal took.
+  test("a run that goes on with a Worker whose bucket is bound by another name in another jurisdiction reads and leaves that bucket there; one bound beyond the API's jurisdictions fails the bucket's row, named, and makes none", async () => {
+    const started = async (bucket: Readonly<Record<string, unknown>>): Promise<Account> => {
+      const account = fresh({ refuse: SCHEDULING, refuseAs: { status: 400, code: 10001 } });
+      await installed(account, kind, APPLY);
+      delete account.refuse;
+      account.bindings = account.bindings.map((binding) => (binding.name === "SITES" ? { ...binding, ...bucket } : binding));
+
+      return account;
+    };
+    const bound = await started({ bucket_name: "photos", jurisdiction: "eu" });
+    bound.buckets = [{ name: "photos", jurisdiction: "eu" }];
+    const again = await installed(bound, kind, APPLY);
+    const listed = again.world.asked.filter((entry) => entry.method === "GET" && entry.path.includes("/r2/buckets")).map((entry) => [entry.jurisdiction, entry.path.includes("name_contains=photos")]);
+
+    expect([again.found.state, shown(again.done).filter((row) => row.startsWith("R2 bucket |")), again.done.ok && again.done.ready, listed, bound.buckets]).toEqual([
+      "started",
+      ["R2 bucket | leave | photos (in eu)"],
+      true,
+      [["eu", true], ["eu", true]],
+      [{ name: "photos", jurisdiction: "eu" }],
+    ]);
+
+    // The bucket poplin made in a jurisdiction is read and left there, and its row says where it is: a bucket of the same name may stand in the account's own.
+    const inEu = await started({ jurisdiction: "eu" });
+    inEu.buckets = [{ name: "poplin-sites", jurisdiction: "eu" }];
+    const resumed = await installed(inEu, kind, APPLY);
+
+    expect([shown(resumed.done).filter((row) => row.startsWith("R2 bucket |")), resumed.done.ok && resumed.done.ready, resumed.calls.writes.includes(BUCKET_CREATE), inEu.buckets]).toEqual([
+      ["R2 bucket | leave | poplin-sites (in eu)"],
+      true,
+      false,
+      [{ name: "poplin-sites", jurisdiction: "eu" }],
+    ]);
+
+    const beyond = await started({ jurisdiction: "mars" });
+    const stopped = await installed(beyond, kind, APPLY);
+
+    expect([shown(stopped.done).filter((row) => row.startsWith("R2 bucket |")), stopped.done.ok && stopped.done.ready, stopped.calls.writes.includes(BUCKET_CREATE), beyond.buckets.length]).toEqual([
+      ["R2 bucket | fail | poplin-sites (in mars): the Worker binds it in a jurisdiction this install cannot read"],
+      false,
+      false,
+      1,
+    ]);
+
+    // poplin makes buckets under its own name alone, which its removal takes: a bucket of another name the account lacks is nothing a resume makes, and the row says the two ways out.
+    const lacking = await started({ bucket_name: "photos", jurisdiction: "eu" });
+    const unmade = await installed(lacking, kind, APPLY);
+    const ways = "photos (in eu): the Worker binds a bucket the account does not have: make it yourself, or bind SITES to the bucket poplin makes on the Worker's Bindings page, then rerun";
+
+    expect([shown(unmade.done).filter((row) => row.startsWith("R2 bucket |")), unmade.done.ok && unmade.done.ready, unmade.calls.writes.includes(BUCKET_CREATE), lacking.buckets]).toEqual([
+      [`R2 bucket | fail | ${ways}`],
+      false,
+      false,
+      [{ name: "poplin-sites" }],
+    ]);
   });
 
   // Incident: an install right after a removal found no bucket of the name, was refused the name with 409 and code 10073, and stopped. A person who removes an install and makes it anew meets the same.
@@ -359,10 +444,10 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("a new install, %s",
   test("data left behind is found as such, and a run that was told to use it leaves the database as it is and makes the rest", async () => {
     const account = fresh({ databases: [{ uuid: "database-9", name: "poplin" }] });
     const { found, done } = await installed(account, kind, APPLY);
-    const [upload] = account.uploads as { metadata: { bindings: { name: string; id?: string }[] } }[];
+    const [upload] = account.uploads as { metadata: { bindings: { name: string; database_id?: string }[] } }[];
 
     const words = `This account has a D1 database named poplin but no poplin Worker. It may hold an earlier install's sites and records. ${BY_NAME}`;
-    const bound = upload?.metadata.bindings.find((binding) => binding.name === "DB")?.id;
+    const bound = upload?.metadata.bindings.find((binding) => binding.name === "DB")?.database_id;
 
     expect(found).toMatchObject({ state: "leftover", words, address: `https://dash.cloudflare.com/${ACCOUNT}/workers/d1` });
     expect([shown(done)[2], done.ok && done.ready, account.databases, bound]).toEqual(["D1 database | leave | poplin (empty; matched by its name alone)", true, [{ uuid: "database-9", name: "poplin" }], "database-9"]);
@@ -385,7 +470,7 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("a new install, %s",
     // A database of poplin's is read for the settings it holds, so this one holds the records of an install whose user is the first login.
     const held = holds === "records" ? { store: await storeOf(LOGIN) } : holds;
     const account = fresh({ subdomain: undefined, databases: [{ uuid: "database-9", name: "poplin" }], buckets: buckets.map((name) => ({ name })), ...held });
-    const named: Where = { ...KINDS[kind].where, subdomain: NAMED };
+    const named: Where = { ...KINDS[kind].where, subdomain: { value: NAMED, from: "line" } };
     const dry = await installed(account, kind, DRY, {}, named);
     const run = await installed(account, kind, APPLY, {}, named);
 
@@ -401,6 +486,143 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("a new install, %s",
 
     expect([told.includes(TOKEN), told.includes(KEY_VALUE_START), done.ok]).toEqual([false, false, true]);
   });
+});
+
+/** What the Direct uploads row says: on a dry run, that the run decides; on the run, what the probe found. */
+const DIRECT = {
+  planned: "decided by the install: on where the bucket writes a key once, off where it writes one twice; one that takes a signed upload with the wrong hash is refused",
+  on: "on: an upload's files go to the bucket straight",
+} as const;
+
+/** The bucket's words at the head of its rows. */
+const BUCKET_WORDS = "my-bucket at s3.example.com, under poplin/";
+
+/**
+ * Every row of a new install under the domain whose files go to a bucket of the person's own: the domain's rows, with the bucket's own in place of the install's bucket and its upload key, and the variable that names the bucket.
+ *
+ * @param variable - the state of the bucket's variable: the first upload states it, so a run finds it in place and a dry run would make it
+ */
+function ownRows(direct: string, variable: "make" | "leave"): string[] {
+  return rowsOf("domain").flatMap((row) => {
+    if (row === "R2 bucket | make | poplin-sites") return [`Bucket | leave | ${BUCKET_WORDS}`, `Direct uploads | make | ${direct}`];
+
+    if (row === "Worker variable | make | FIRST_SETTINGS") return [row, `Worker variable | ${variable} | STORAGE`];
+
+    // A dry run's row says the run tries the key first; the run's says it was written.
+    if (row === "Upload key | make | poplin upload key") return [`Storage key | make | STORAGE_KEY${variable === "make" ? ": written once the bucket takes a write, a read, and a delete with the key" : ""}`];
+
+    return [row];
+  });
+}
+
+/** The bucket of the person's own in memory, taking the key given or another. */
+function ownBucket(key: { readonly id: string; readonly secret: string } = KEY_GIVEN): ReturnType<typeof ownBucketOf> {
+  return ownBucketOf(OWN_BUCKET, key);
+}
+
+describe("a new install whose files go to a bucket of the person's own", () => {
+  // Drift: the bucket is the person's, so the install makes none at Cloudflare, mints no key for one, and asks the token for no right to one; the Worker is told the bucket and given its key in the one change with the variables.
+  // A row, a call, or a binding of the install's own bucket here would make an install that pays for a bucket nobody reads, or a token form that asks for a right nobody uses.
+  // The bucket is asked as an S3 bucket answers: a listing by the look and by the probe, the probe's three signed writes and its removal on the run, and nothing on a dry run but the listings.
+  test("a dry run and the run list the bucket as the person's with the way an upload goes, make no bucket and no upload key, write the bucket and its key onto the Worker, and send nothing to the storage API", async () => {
+    const account = fresh();
+    const own = ownBucket();
+    const dry = await installed(account, "domain", DRY, own.meets, ON_OWN_BUCKET.where);
+    const run = await installed(account, "domain", APPLY, own.meets, ON_OWN_BUCKET.where);
+    const sent = [...dry.world.asked, ...run.world.asked].map((entry) => entry.path);
+    const [upload] = account.uploads as { metadata: { bindings: { name: string }[] } }[];
+    const storage = account.bindings.find((binding) => binding.name === "STORAGE");
+
+    expect([shown(dry.done), shown(run.done), run.done.ok && run.done.ready, dry.calls.writes]).toEqual([ownRows(DIRECT.planned, "make"), ownRows(DIRECT.on, "leave"), true, []]);
+    expect([own.fake.asked, [...own.fake.objects.keys()]]).toEqual([["list", "list", "list", "list", "put", "put", "head", "put", "delete"], []]);
+    expect([account.buckets, account.tokens.map((token) => token.name), sent.filter((path) => path.includes("/r2/")), upload?.metadata.bindings.map((binding) => binding.name).includes("SITES")]).toEqual([[], ["poplin kept key"], [], false]);
+    expect(account.bindings.map((binding) => `${binding.name}: ${binding.type}`).sort()).toEqual(
+      [
+        ...["ACCESS: json", "ACCOUNT_ID: plain_text", "DB: d1", "FIRST_SETTINGS: json", "INSTALL_PLACE: plain_text", "JOBS: workflow", "KEPT_KEY: secret_text", "MINUTE_LIMITS: ratelimit"],
+        ...["RELEASE: plain_text", "STORAGE: json", "STORAGE_KEY: secret_text", "WORKER_NAME: plain_text", "ZONE: json"],
+      ],
+    );
+    expect([storage?.json, JSON.stringify([dry.done, run.done]).includes(KEY_GIVEN.secret)]).toEqual([{ ...OWN_BUCKET, direct_uploads: true }, false]);
+  });
+
+  // Drift: a resumed install once skipped the look into its folder: an object named in a way the install cannot read, put there after the first run, was taken, and the install failed its every sweep. Its own objects hold the folder, which stops no resume.
+  // Told to pick another folder, as a fresh install is, a resume looped: the install goes on in its own folder alone, so the object is named and goes.
+  test("a run that stopped after its first upload is refused on its rerun once the folder holds an object the install cannot read, named to be moved, and goes on over plain objects without being asked to adopt them", async () => {
+    const account = fresh({ refuse: SCHEDULING, refuseAs: { status: 400, code: 10001 } });
+    const own = ownBucket();
+    const stopped = await installed(account, "domain", APPLY, own.meets, ON_OWN_BUCKET.where);
+    delete account.refuse;
+    own.fake.objects.set("poplin/a.txt", { bytes: new Uint8Array(1), type: null, etag: '"a"', sha256: undefined });
+    const plain = await installer.find(KEY, ON_OWN_BUCKET.where, (await worldOf(account, own.meets)).reach, "install");
+    own.fake.objects.set("poplin/b//file.txt", { bytes: new Uint8Array(2), type: null, etag: '"f"', sha256: undefined });
+    const foreign = await installer.find(KEY, ON_OWN_BUCKET.where, (await worldOf(account, own.meets)).reach, "install");
+
+    const words = `${BUCKET_WORDS} holds an object named in a way the install cannot read, which it did not write: move or delete it, then rerun this command. The object: "poplin/b//file.txt"`;
+
+    expect([stopped.done.ok && stopped.done.ready, plain.state, foreign]).toEqual([false, "started", { state: "refused", why: "unreachable", words }]);
+  });
+
+  // Drift: after a removal that kept the data, the folder holds the install's files beside the records left behind, and the look told the person to pick an empty folder: an install that adopted the records there pointed them at an empty folder.
+  // Beside records, the folder is where they say the files are; with none, the folder is somebody's, and the words say the ways out as before.
+  test("a folder that holds objects beside a database left behind is found as a leftover whose words say to adopt the records and the folder together, and without the database to pick another folder or adopt", async () => {
+    const own = ownBucket();
+    own.fake.objects.set("poplin/a.txt", { bytes: new Uint8Array(1), type: null, etag: '"a"', sha256: undefined });
+    const beside = await installer.find(KEY, ON_OWN_BUCKET.where, (await worldOf(fresh({ databases: [{ uuid: "database-9", name: "poplin" }] }), own.meets)).reach, "install");
+    const alone = await installer.find(KEY, ON_OWN_BUCKET.where, (await worldOf(fresh(), own.meets)).reach, "install");
+    const wordsOf = (found: Found<Where, Place>): string => (found.state === "leftover" ? found.words : found.state);
+
+    expect([beside.state, wordsOf(beside).endsWith(`${BUCKET_WORDS} holds objects under the folder, where the records left behind say the install's files are: rerun with --adopt to take the records and the folder together.`)]).toEqual(["leftover", true]);
+    expect([alone.state, wordsOf(alone).includes("Pick an empty folder with --prefix, or rerun with --adopt")]).toEqual(["leftover", true]);
+
+    // An object the install cannot read, beside records: the folder is still the records' own, so the object is named to move, as for a resumed install; alone, the person picks another folder.
+    own.fake.objects.set("poplin/z//foreign", { bytes: new Uint8Array(1), type: null, etag: '"z"', sha256: undefined });
+    const foreignBeside = await installer.find(KEY, ON_OWN_BUCKET.where, (await worldOf(fresh({ databases: [{ uuid: "database-9", name: "poplin" }] }), own.meets)).reach, "install");
+    const foreignAlone = await installer.find(KEY, ON_OWN_BUCKET.where, (await worldOf(fresh(), own.meets)).reach, "install");
+    const refusedWith = (found: Found<Where, Place>): string => (found.state === "refused" ? found.words : found.state);
+
+    expect([refusedWith(foreignBeside), refusedWith(foreignAlone).endsWith("holds an object named in a way the install cannot read: pick an empty folder with --prefix")]).toEqual([
+      `${BUCKET_WORDS} holds an object named in a way the install cannot read, which it did not write: move or delete it, then rerun this command. The object: "poplin/z//foreign"`,
+      true,
+    ]);
+  });
+
+  // Drift: a bucket that refuses the key would otherwise be taken for an empty folder, and the run would go on to write onto a Worker that can serve nothing.
+  // The bucket's own words quote the request, the key's id among them, so the line carries fixed words.
+  test("a bucket that refuses the key stops the look in fixed words, before anything is made", async () => {
+    const account = fresh();
+    const own = ownBucket({ id: "AKIAOTHER", secret: "another-secret" });
+    const world = await worldOf(account, own.meets);
+    const found = await installer.find(KEY, ON_OWN_BUCKET.where, world.reach, "install");
+
+    expect([found, account.uploads.length, JSON.stringify(found).includes(KEY_GIVEN.id)]).toEqual([{ state: "refused", why: "unreachable", words: `${BUCKET_WORDS} could not be read: the bucket refused the key` }, 0, false]);
+  });
+
+  // Drift: a key that may list the bucket and not write to it would otherwise be written onto a Worker that serves nothing, with the row saying the bucket was lax.
+  test("a bucket whose key may list and not write fails its row in fixed words, and the run makes no Worker", async () => {
+    const account = fresh();
+    const own = ownBucket();
+    const refusing = async (request: Request): Promise<Response> => (request.method === "PUT" ? new Response(null, { status: 403 }) : own.fake.fetch(request));
+    const readOnly = { bucket: { origins: [OWN_BUCKET.endpoint], fetch: refusing } };
+    const run = await installed(account, "domain", APPLY, readOnly, ON_OWN_BUCKET.where);
+
+    expect([shown(run.done).filter((row) => row.startsWith("Bucket |")), run.done.ok && run.done.ready, account.uploads.length]).toEqual([[`Bucket | fail | ${BUCKET_WORDS}: the key may list the bucket and not write to it`], false, 0]);
+  });
+
+  // Drift: a folder that holds objects is somebody's. An install that went on over it unasked would adopt an occupied folder without consent; adopted, the run goes on over it, and removes only what it wrote.
+  test("a folder that holds objects is found as a leftover with the ways out and no page to clear it at, and a run that adopts it goes on", async () => {
+    const account = fresh();
+    const own = ownBucket();
+    own.fake.objects.set("poplin/notes/old.txt", { bytes: new TextEncoder().encode("old"), type: "text/plain", etag: '"old"', sha256: undefined });
+    const run = await installed(account, "domain", APPLY, own.meets, ON_OWN_BUCKET.where);
+    const found = run.found.state === "leftover" ? { words: run.found.words, address: run.found.address } : run.found;
+
+    expect([found, shown(run.done).filter((row) => row.startsWith("Bucket |")), run.done.ok && run.done.ready]).toEqual([
+      { words: `${BUCKET_WORDS} holds objects that are no install's. Pick an empty folder with --prefix, or rerun with --adopt to take the folder as it is: the install writes beside them and removes only what it wrote.`, address: undefined },
+      [`Bucket | leave | ${BUCKET_WORDS}`],
+      true,
+    ]);
+  });
+
 });
 
 /** An account an uninstall left its data in: the bucket and the database, which holds two users and settings that are not the ones an install starts with, and no Worker. */
@@ -448,7 +670,7 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("an install on the d
 
     const world = await worldOf(account);
     const found = await installer.find(KEY, KINDS[kind].where, world.reach, "install");
-    const mended = found.state === "whole" ? await installer.repair(found, KINDS[kind].where, { run: DRY, update: false, addUser: undefined }, world.reach, () => undefined) : undefined;
+    const mended = found.state === "whole" ? await installer.repair(found, KINDS[kind].where, { run: DRY, update: false, addUser: undefined, rotate: false }, world.reach, () => undefined) : undefined;
 
     expect(mended?.ok === true ? mended.rows.filter((row) => row.state !== "leave" && row.state !== "leave-out") : mended).toEqual([]);
   });
@@ -495,7 +717,7 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("an install on the d
     const { done } = await installed(other, kind, APPLY);
     const unread =
       "D1 database | leave | poplin (matched by its name alone; poplin's by its schema steps; its schema does not match this CLI, so its users were not read and --user is used. " +
-      `When the install responds, npx poplin doctor --repair ${kind === "domain" ? "--domain example.com" : "--no-domain"} syncs the login to its stored users)`;
+      "When the install responds, the repair syncs the login to its stored users) (npx poplin doctor --repair)";
 
     expect([shown(done)[2], shown(done).filter((row) => row.startsWith("First user")), usersAt(other).login]).toEqual([unread, [], [LOGIN]]);
 
@@ -528,9 +750,9 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("an install on the d
 
 // Drift: a run that stopped after its upload has made records and routes under a domain, or forwarders without one. Gone on with as the other kind, or removed as it, those stay in the account, and no command has a row for them.
 test.each([
-  ["domain", "no-domain", "POST /zones/zone-1/workers/routes", "This account has an incomplete install under example.com. Pass --domain example.com.", "--domain example.com"],
-  ["no-domain", "domain", `PUT /accounts/${ACCOUNT}/workers/scripts/poplin-private`, "This account has an incomplete install without a domain. Pass --no-domain.", "--no-domain"],
-] as const)("a run that stopped after its upload, %s, is gone on with and removed as that kind alone: a look for the other kind (%s) is refused and changes nothing, and its own kind removes what it made", async (kind, other, refuse, words, give) => {
+  ["domain", "no-domain", "POST /zones/zone-1/workers/routes", "This account has an incomplete install under example.com. Pass --domain example.com --storage r2."],
+  ["no-domain", "domain", `PUT /accounts/${ACCOUNT}/workers/scripts/poplin-private`, "This account has an incomplete install without a domain. Pass --no-domain --storage r2."],
+] as const)("a run that stopped after its upload, %s, is gone on with and removed as that kind alone: a look for the other kind (%s) is refused and changes nothing, and its own kind removes what it made", async (kind, other, refuse, words) => {
   const account = fresh({ refuse, refuseAs: { status: 400, code: 10001 } });
   const stopped = await installed(account, kind, APPLY);
   delete account.refuse;
@@ -538,7 +760,8 @@ test.each([
   const world = await worldOf(account);
   const looked = await installer.find(KEY, KINDS[other].where, world.reach, "install");
 
-  expect([stopped.done.ok && stopped.done.ready, looked, world.asked.filter((entry) => entry.method !== "GET")]).toEqual([false, { state: "refused", why: "other_place", words, give }, []]);
+  // The refusal carries the install's own place, whole: the words of the command that goes on are the CLI's, read off it.
+  expect([stopped.done.ok && stopped.done.ready, looked, world.asked.filter((entry) => entry.method !== "GET")]).toMatchObject([false, { state: "refused", why: "other_place", words, where: { kind, storage: { kind: "r2" } } }, []]);
   expect(made).toEqual(kind === "domain" ? { records: 2, forwarders: 0 } : { records: 0, forwarders: 1 });
 
   const own = await installer.find(KEY, KINDS[kind].where, world.reach, "install");
@@ -548,7 +771,8 @@ test.each([
 });
 
 // Drift: the token a repair asks for has no storage permission, and an install's and a removal's have it. A look that read the buckets for every work blocks a repair on its own token, and one that read them for none misses the bucket a removal takes.
-test.each(["domain", "no-domain"] as const)("a run that stopped after its upload, %s, is found started by a repair's look with a token that may not list the buckets, which an install's and a removal's look are blocked for", async (kind) => {
+// A removal's look is not blocked either: whether a run goes on without the list is its own plan's to decide, which knows whether the data stays (remove.test pins both ways).
+test.each(["domain", "no-domain"] as const)("a run that stopped after its upload, %s, is found started by a repair's look and a removal's with a token that may not list the buckets, which an install's look is blocked for", async (kind) => {
   const account = fresh({ refuse: kind === "domain" ? "POST /zones/zone-1/workers/routes" : `PUT /accounts/${ACCOUNT}/workers/scripts/poplin-private`, refuseAs: { status: 400, code: 10001 } });
   await installed(account, kind, APPLY);
   account.refuse = `GET /accounts/${ACCOUNT}/r2/buckets`;
@@ -558,12 +782,12 @@ test.each(["domain", "no-domain"] as const)("a run that stopped after its upload
 
   for (const work of ["repair", "install", "remove"] as const) looks.push((await installer.find(KEY, KINDS[kind].where, world.reach, work)).state);
 
-  expect([looks, world.asked.filter((entry) => entry.method !== "GET")]).toEqual([["started", "blocked", "blocked"], []]);
+  expect([looks, world.asked.filter((entry) => entry.method !== "GET")]).toEqual([["started", "blocked", "started"], []]);
 });
 
 // Drift: Cloudflare gives a new account no subdomain, and takes no cron trigger in an account without one, also for a Worker that answers under a domain. An install that made its Worker first stopped at the trigger, and so did every run after it.
 describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("an account with no workers.dev subdomain, %s", (kind) => {
-  const named: Where = { ...KINDS[kind].where, subdomain: NAMED };
+  const named: Where = { ...KINDS[kind].where, subdomain: { value: NAMED, from: "line" } };
 
   test("a run that was given no name makes nothing and asks for one, a dry run alike: the question names its option, says what the name is for at that kind of install, and takes a name by the rule of an install without a domain", async () => {
     const account = fresh({ subdomain: undefined });
@@ -630,7 +854,7 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("an account with no 
     const look = await worldOf(account);
     const repairs = await installer.find(KEY, KINDS[kind].where, look.reach, "repair");
     const unnamed = await installed(account, kind, DRY);
-    const again = await installed(account, kind, APPLY, {}, { ...KINDS[kind].where, subdomain: given });
+    const again = await installed(account, kind, APPLY, {}, { ...KINDS[kind].where, subdomain: given === undefined ? undefined : { value: given, from: "line" } });
     const name = given ?? byHand ?? "";
     const stood = [`Account subdomain | ${state} | ${name}.workers.dev`, "R2 bucket | leave | poplin-sites", "D1 database | leave | poplin", `Worker | leave | poplin, runs ${RELEASE}`, "Cron trigger | change | */15 * * * *"];
 
@@ -650,7 +874,7 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("an account with no 
 // Drift: a run goes on with a Worker that stands and uploads none. Only the release its code states says whether it is the one this run would have uploaded, and a row that says nothing of one that is behind leaves the install behind unseen.
 // The repair its row names is of this install alone, by its place: a bare update would run on whichever install the machine is logged in to.
 test.each([
-  ["an older release", "0.2.0", `Worker | leave | poplin, runs 0.2.0; ${RELEASE} is available: once the install is complete, npx poplin@latest doctor --repair --update --domain example.com deploys it`, "0.2.0"],
+  ["an older release", "0.2.0", `Worker | leave | poplin, runs 0.2.0; ${RELEASE} is available: once the install is complete, the repair that updates deploys it (npx poplin@latest doctor --repair --update)`, "0.2.0"],
   ["a newer release", "0.4.0", "Worker | leave | poplin, runs 0.4.0", "0.4.0"],
   ["no release", undefined, "Worker | leave | poplin, version unknown", undefined],
 ] as const)("a run that goes on with a Worker whose code states %s leaves it, and its row names the release it runs, the repair that takes one that is behind to the newest, or that the version is unknown", async (_what, stated, row, release) => {
@@ -674,7 +898,7 @@ describe("what stops a run before it changes anything", () => {
   ] as const)("%s: nothing is made, the account's subdomain neither", async (_, website, outcome) => {
     const account = fresh({ subdomain: undefined });
     const before = structuredClone(account);
-    const { done, calls } = await installed(account, "domain", APPLY, { website }, { ...KINDS.domain.where, subdomain: NAMED });
+    const { done, calls } = await installed(account, "domain", APPLY, { website }, { ...KINDS.domain.where, subdomain: { value: NAMED, from: "line" } });
 
     expect(done).toMatchObject(outcome);
     expect([calls.writes, account]).toEqual([[], before]);
@@ -748,27 +972,60 @@ describe("the provider's own answers", () => {
     ["a domain by the variable", { env: { POPLIN_DOMAIN: "example.com" } }, { kind: "domain", domain: "example.com", account: undefined }],
     ["none by the variable", { env: { POPLIN_DOMAIN: "none" } }, { kind: "no-domain", account: undefined }],
     ["an option over its variable", { flags: [["no-domain", true]], env: { POPLIN_DOMAIN: "example.com" } }, { kind: "no-domain", account: undefined }],
-    ["an account by its option", { flags: [["no-domain", true], ["account", ACCOUNT]] }, { kind: "no-domain", account: ACCOUNT }],
-    ["an account by the variable", { flags: [["domain", "example.com"]], env: { POPLIN_ACCOUNT: ACCOUNT } }, { kind: "domain", domain: "example.com", account: ACCOUNT }],
-    ["a subdomain by its option, in lowercase", { flags: [["no-domain", true], ["subdomain", "Your-Name"]] }, { kind: "no-domain", account: undefined, subdomain: NAMED }],
-    ["a subdomain by the variable", { flags: [["domain", "example.com"]], env: { POPLIN_SUBDOMAIN: NAMED } }, { kind: "domain", domain: "example.com", account: undefined, subdomain: NAMED }],
+    ["an account by its option, which a command named next repeats", { flags: [["no-domain", true], ["account", ACCOUNT]] }, { kind: "no-domain", account: { value: ACCOUNT, from: "line" } }],
+    ["an account by the variable, which the next run's environment holds too", { flags: [["domain", "example.com"]], env: { POPLIN_ACCOUNT: ACCOUNT } }, { kind: "domain", domain: "example.com", account: { value: ACCOUNT, from: "variable" } }],
+    ["a subdomain by its option, in lowercase, which an install named next repeats", { flags: [["no-domain", true], ["subdomain", "Your-Name"]] }, { kind: "no-domain", account: undefined, subdomain: { value: NAMED, from: "line" } }],
+    ["a subdomain by the variable, left to the environment", { flags: [["domain", "example.com"]], env: { POPLIN_SUBDOMAIN: NAMED } }, { kind: "domain", domain: "example.com", account: undefined, subdomain: { value: NAMED, from: "variable" } }],
     ["a subdomain variable that is set to nothing as none given", { flags: [["no-domain", true]], env: { POPLIN_SUBDOMAIN: "" } }, { kind: "no-domain", account: undefined, subdomain: undefined }],
+    [
+      "a bucket of the person's own by its options, with its key from the variables",
+      { flags: [["no-domain", true], ...OWN_BUCKET_FLAGS], env: KEY_ENV },
+      { kind: "no-domain", account: undefined, subdomain: undefined, storage: { kind: "s3", bucket: OWN_BUCKET }, storageKey: KEY_GIVEN },
+    ],
+    ["a new key from the variables alone, as a repair takes it", { flags: [["domain", "example.com"]], env: KEY_ENV }, { kind: "domain", domain: "example.com", account: undefined, storageKey: KEY_GIVEN }],
   ] as const)("reads %s", (_, given, where) => {
     const read = placeOf(given);
+    const shown = read.kind === "domain" ? { kind: read.kind, domain: read.layout.domain, account: read.account, subdomain: read.subdomain, storage: read.storage, storageKey: read.storageKey } : read;
 
-    expect<unknown>(read.kind === "domain" ? { kind: read.kind, domain: read.layout.domain, account: read.account, subdomain: read.subdomain } : read).toEqual(where);
+    expect<unknown>(shown).toEqual({ storage: { kind: "r2" }, storageKey: undefined, ...where });
   });
 
-  // Drift: a command named as the next step carries these words, and the next run reads them. Words that read back as another place would send that run to an install that is not there.
-  test.each([
-    ["under a domain", { flags: [["domain", "Example.com"]], env: { POPLIN_ACCOUNT: ACCOUNT } }, ["--domain", "example.com"]],
-    ["without a domain", { env: { POPLIN_DOMAIN: "none" } }, ["--no-domain"]],
-  ] as const)("writes the place of an install %s as the option a line gives it by, with no account, and reads it back as the same place", (_, given, words) => {
-    const where = placeOf(given);
-    const [flag = "", value] = installer.placeWords(where);
+  // Drift: the key is asked for at the terminal and named to a program, by the same questions. One left out of the list a program sees stops that program one answer at a time; one asked with the place's own question would be the place's answer.
+  test("with a bucket of the person's own and no key, the key's question is open beside the place's, is asked once the place is answered, and asks the secret after the id", () => {
+    const open = (given: Parameters<typeof placeOf>[0]): string[] => {
+      const read = installer.read({ flags: new Map(given.flags ?? []), env: given.env ?? {}, work: "install" });
 
-    expect(installer.placeWords(where)).toEqual([...words]);
-    expect(placeOf({ flags: [[flag.slice(2), value ?? true]] })).toEqual({ ...where, account: undefined });
+      return read.ok || read.why !== "open" ? [] : read.open.map((question) => `${question.key}: ${question.give}`);
+    };
+    const read = installer.read({ flags: new Map(OWN_BUCKET_FLAGS), env: {}, work: "install" });
+    const [place] = read.ok || read.why !== "open" ? [] : read.open;
+    const asked = place?.answer("example.com");
+    const [id] = asked === undefined || asked.ok || asked.why !== "open" ? [] : asked.open;
+    const idGiven = id?.answer(KEY_GIVEN.id);
+    const [secret] = idGiven === undefined || idGiven.ok || idGiven.why !== "open" ? [] : idGiven.open;
+    const whole = secret?.answer(KEY_GIVEN.secret);
+
+    expect([open({ flags: OWN_BUCKET_FLAGS }), open({ flags: [["no-domain", true], ...OWN_BUCKET_FLAGS] }), open({ flags: OWN_BUCKET_FLAGS, env: { POPLIN_STORAGE_KEY_ID: KEY_GIVEN.id } })]).toEqual([
+      ["where: pass --domain <name> or --no-domain, or set POPLIN_DOMAIN", "storage_key: set POPLIN_STORAGE_KEY_ID and POPLIN_STORAGE_KEY_SECRET"],
+      ["storage_key: set POPLIN_STORAGE_KEY_ID and POPLIN_STORAGE_KEY_SECRET"],
+      ["where: pass --domain <name> or --no-domain, or set POPLIN_DOMAIN", "storage_key_secret: set POPLIN_STORAGE_KEY_SECRET"],
+    ]);
+    const placed = whole?.ok && whole.where.kind === "domain" ? [whole.where.layout.domain, whole.where.storageKey] : whole;
+
+    expect<unknown>([id?.key, id?.secret, secret?.key, secret?.secret, placed]).toEqual(["storage_key", undefined, "storage_key_secret", true, ["example.com", KEY_GIVEN]]);
+  });
+
+  // Drift: a repair's line names no bucket, so no question can ask for the other half of the key; dropped, a half would leave the Worker's key as it was with the run saying nothing.
+  // A removal reads no key at all: half a key in the environment stopped an uninstall's dry run on a usage error about a key it never uses.
+  test.each([
+    ["the id alone", { POPLIN_STORAGE_KEY_ID: KEY_GIVEN.id }, "POPLIN_STORAGE_KEY_ID is set and POPLIN_STORAGE_KEY_SECRET is not: the key's two variables are set together"],
+    ["the secret alone", { POPLIN_STORAGE_KEY_SECRET: KEY_GIVEN.secret }, "POPLIN_STORAGE_KEY_SECRET is set and POPLIN_STORAGE_KEY_ID is not: the key's two variables are set together"],
+  ])("refuses %s of the key where no bucket is named, for an install and a repair, in one line that quotes no value, with the place kept beside the refusal; a removal reads past it", (_name, env, refused) => {
+    const readFor = (work: "install" | "repair" | "remove"): ReturnType<typeof installer.read> => installer.read({ flags: new Map([["domain", "example.com"]]), env, work });
+    const [install, repair, remove] = [readFor("install"), readFor("repair"), readFor("remove")];
+    const kept = (read: ReturnType<typeof installer.read>): unknown => (!read.ok && read.why === "refused" && read.at !== undefined && "kind" in read.at ? { ...read, at: read.at.kind } : read);
+
+    expect([kept(install), kept(repair), remove.ok, JSON.stringify([install, repair, remove]).includes(KEY_GIVEN.secret)]).toEqual([{ ok: false, why: "refused", refused, at: "domain" }, { ok: false, why: "refused", refused, at: "domain" }, true, false]);
   });
 
   test.each([
@@ -779,19 +1036,42 @@ describe("the provider's own answers", () => {
     ["an account that is no id", { flags: [["no-domain", true], ["account", "mine"]] }, "--account requires an account id: 32 lowercase hex characters"],
     ["a subdomain option with an empty name", { flags: [["no-domain", true], ["subdomain", ""]] }, "A workers.dev subdomain needs a name, such as your-name"],
   ] as const)("refuses %s", (_, given, refused) => {
-    expect(installer.read({ flags: new Map<string, string | true>(given.flags), env: {} })).toEqual({ ok: false, why: "refused", refused });
+    expect(installer.read({ flags: new Map<string, string | true>(given.flags), env: {}, work: "install" })).toMatchObject({ ok: false, why: "refused", refused });
+  });
+
+  // Drift: a refusal of the place itself, a domain that is none or both forms of one answer, dropped the account and the storage from the step the refusal named.
+  test.each([
+    ["a domain that is none", [["domain", "not a domain"]], "not a domain is not a domain name"],
+    ["both forms of the place", [["domain", "example.com"], ["no-domain", true]], "--domain and --no-domain are mutually exclusive"],
+    ["a domain with no name", [["domain", true]], "--domain requires a domain name, such as example.com"],
+  ] as const)("a refusal of %s keeps the answers beside the place, the key excluded", (_name, flags, refused) => {
+    const read = installer.read({ flags: new Map<string, string | true>([...flags, ["account", "0123456789abcdef0123456789abcdef"], ...OWN_BUCKET_FLAGS]), env: KEY_ENV, work: "install" });
+
+    expect(read).toMatchObject({ ok: false, why: "refused", refused, at: { account: { value: "0123456789abcdef0123456789abcdef", from: "line" }, storage: { kind: "s3", bucket: { bucket: "my-bucket" } }, storageKey: undefined } });
+  });
+
+  // Drift: a refusal of one answer beside the place dropped the place and the other answers from the step the refusal named, and a person who ran that step landed where the environment said.
+  test("a refusal of one answer beside the place keeps the place and every other answer the rules take beside it", () => {
+    const read = installer.read({ flags: new Map<string, string | true>([["no-domain", true], ["account", "mine"], ["subdomain", "team"]]), env: {}, work: "install" });
+
+    expect(read).toEqual({
+      ok: false,
+      why: "refused",
+      refused: "--account requires an account id: 32 lowercase hex characters",
+      at: { kind: "no-domain", account: undefined, subdomain: { value: "team", from: "line" }, storage: { kind: "r2" }, storageKey: undefined },
+    });
   });
 
   // Drift: the provider asks nothing itself. A run that may not ask must be able to name the option, and one that may must get a place from what was typed.
   test("with neither option the one open question names its option and its variable, and takes a domain, or nothing for none", () => {
-    const read = installer.read({ flags: new Map(), env: {} });
+    const read = installer.read({ flags: new Map(), env: {}, work: "install" });
     const [question] = read.ok || read.why !== "open" ? [] : read.open;
 
     expect([question?.key, question?.name, question?.give]).toEqual(["where", "domain", "pass --domain <name> or --no-domain, or set POPLIN_DOMAIN"]);
     expect([question?.answer(""), question?.answer(" example.com ")]).toMatchObject([{ ok: true, where: { kind: "no-domain" } }, { ok: true, where: { kind: "domain", layout: { domain: "example.com" } } }]);
     expect(question?.answer("no domain")).toEqual({ ok: false, why: "refused", refused: "no domain is not a domain name" });
     // A variable set to nothing must not read as the word for none: a run would then install at another kind of address than the person meant.
-    expect(installer.read({ flags: new Map(), env: { POPLIN_DOMAIN: "" } })).toMatchObject({ ok: false, why: "open" });
+    expect(installer.read({ flags: new Map(), env: { POPLIN_DOMAIN: "" }, work: "install" })).toMatchObject({ ok: false, why: "open" });
   });
 
   // Drift: an install makes the bucket, which no repair does, so its token needs one permission more than the Domain screen's: ten with a domain, six without.
@@ -819,10 +1099,13 @@ describe("the provider's own answers", () => {
     expect(mending.map((form) => [names(form).length, names(form).includes("Workers R2 Storage: Edit"), keys(form).includes("workers_r2")])).toEqual([[9, false, false], [5, false, false]]);
     expect(installer.form(KINDS.domain.where, "remove", "needed")).toMatchObject({ link: domain.link, summary: domain.summary, before: domain.before });
     // The help of each kind of work lists what a run of that work is told it needs, a permission a line, in the name of its row on the form: a repair's list that held the bucket's permission asked for a wider token than the run takes.
-    const listed = (work: "install" | "repair" | "remove"): string[] => installer.tokenHelp[work].filter((line) => !line.includes("optional")).map((line) => line.replace(" (--domain)", ""));
+    const listed = (work: "install" | "repair" | "remove"): string[] => installer.tokenHelp[work].filter((line) => !line.includes("optional")).map((line) => line.replace(/ \((--domain|--storage r2)\)$/, ""));
     const rows = (work: "install" | "repair" | "remove"): string[] => names(installer.form(KINDS.domain.where, work, "needed")).map((name) => (name === "API Tokens: Edit" ? "Account API Tokens: Edit" : name));
     expect((["install", "repair", "remove"] as const).map((work) => [...listed(work)].sort())).toEqual((["install", "repair", "remove"] as const).map((work) => rows(work).sort()));
     expect([listed("repair").includes("Workers R2 Storage: Edit"), installer.tokenHelp.install.filter((line) => line.length > 74)]).toEqual([false, []]);
+    // The bucket's permission is of an install whose files go to the bucket the install makes: the help marks it with the option, and the form of an install on a bucket of the person's own asks for none.
+    const own = installer.form(ON_OWN_BUCKET.where, "install", "needed");
+    expect([installer.tokenHelp.install.includes("Workers R2 Storage: Edit (--storage r2)"), names(own).includes("Workers R2 Storage: Edit"), keys(own).includes("workers_r2"), names(own).length]).toEqual([true, false, false, 9]);
     expect([domain, none].map((form) => new URL(form.link).searchParams.get("name"))).toEqual(["poplin install", "poplin install"]);
     expect([installer.token("short"), installer.token("has a space in it, so it is none"), installer.token(TOKEN)]).toEqual([undefined, undefined, KEY]);
   });
@@ -852,5 +1135,157 @@ describe("the provider's own answers", () => {
     expect([optional(install), optional(removal)]).toEqual([["Single Redirect: Edit", "Zone WAF: Edit", "Bot Management: Edit", "Notifications: Edit"], ["Single Redirect: Edit", "Zone WAF: Edit", "Notifications: Edit"]]);
     expect([removal.before.includes("Add more: Zone > Bot Management: Edit"), installer.form(KINDS.domain.where, "remove", "needed").leftOut.length]).toEqual([false, 3]);
     expect([helped("install").sort(), helped("remove").sort()]).toEqual([optional(install).sort(), optional(removal).sort()]);
+  });
+});
+
+// Drift: a stop inside an SDK call was a dropped connection, which the SDK tried again and the provider turned into "unreachable": an S3 install stopped at the zone lookup after the Worker upload exited 5, its seven
+// rows dropped. The run through the command and the provider together, as a person meets it.
+describe("a run a person stops, through the command and the provider together", () => {
+  const LINE = "install cloudflare --domain example.com --storage s3 --bucket my-bucket --endpoint https://s3.example.com --region us-east-1 --user owner@example.com --yes --json";
+
+  test("an install stopped during the zone lookup after the Worker upload ends as the cancel it is, its rows kept, and sends nothing after the call the stop aborted", async () => {
+    const account = fresh();
+    const own = ownBucket();
+    const world = await worldOf(account, own.meets);
+    const cli = cliAccount();
+    let uploaded = false;
+    let stoppedAt: number | undefined;
+    const fetch: Reach["fetch"] = async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (request.method === "PUT" && path.includes("/workers/scripts/")) uploaded = true;
+
+      if (uploaded && request.method === "GET" && path.endsWith("/zones")) {
+        stoppedAt ??= world.asked.length;
+        cli.stop?.();
+
+        throw new DOMException("The operation was aborted.", "AbortError");
+      }
+
+      return world.reach.fetch(input, init);
+    };
+    const ran = await runLine(LINE, cli, { env: { POPLIN_INSTALL_TOKEN: TOKEN, ...KEY_ENV }, providers: [installer as Installer<unknown, unknown>], reach: { ...world.reach, fetch } });
+    const value = jsonOf(ran);
+    // The zone lookups the SDK tried are the ones the fake answered and the one the stop aborted: the SDK tried that one once, with no wait, since the stop is on its request.
+    const tried = ran.reached.filter((address) => new URL(address).pathname.endsWith("/zones")).length;
+    const answered = world.asked.filter((entry) => entry.path.split("?")[0] === "/zones").length;
+
+    expect([ran.code, value.problem, value.run, (value.rows as unknown[]).length >= 7, stoppedAt !== undefined && world.asked.length - stoppedAt, tried - answered, ran.slept]).toEqual([1, "stopped", "apply", true, 0, 1, []]);
+  });
+
+  // Drift: a stop during the settings change that writes the minted key and STORAGE_KEY was a failed write: the run said no answer from Cloudflare, that STORAGE_KEY was not written, and to delete a kept key that
+  // may be live, while the change may have landed. A stop is a stop: the rows said stand, and nothing is claimed of a change the stop cut short.
+  test("an install stopped during the settings change that writes its keys ends as the cancel it is, its rows kept, and claims nothing of the change the stop cut short", async () => {
+    const account = fresh();
+    const own = ownBucket();
+    const world = await worldOf(account, own.meets);
+    const cli = cliAccount();
+    let stoppedAt: number | undefined;
+    const fetch: Reach["fetch"] = async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (request.method === "PATCH" && path.endsWith("/settings") && (await request.clone().text()).includes("STORAGE_KEY")) {
+        stoppedAt ??= world.asked.length;
+        cli.stop?.();
+
+        throw new DOMException("The operation was aborted.", "AbortError");
+      }
+
+      return world.reach.fetch(input, init);
+    };
+    const ran = await runLine(LINE, cli, { env: { POPLIN_INSTALL_TOKEN: TOKEN, ...KEY_ENV }, providers: [installer as Installer<unknown, unknown>], reach: { ...world.reach, fetch } });
+    const value = jsonOf(ran);
+    const said = JSON.stringify([value.rows, ran.out, ran.err]);
+
+    expect([ran.code, value.problem, (value.rows as unknown[]).length >= 1, stoppedAt !== undefined && world.asked.length - stoppedAt, said.includes("not written"), said.includes("for you to delete"), said.includes("no answer from Cloudflare")]).toEqual([
+      1,
+      "stopped",
+      true,
+      0,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  // Drift: a stop during the making of a key was an answer cut short: the run went on to the next key, or to the change that writes them, after the person had stopped it, and said two keys were cut short.
+  test.each([1, 2])("an install stopped during the making of key %i ends as the cancel it is, tells of no key cut short, and makes no key after it", async (which) => {
+    const account = fresh();
+    const world = await worldOf(account);
+    const cli = cliAccount();
+    let creations = 0;
+    let stoppedAt: number | undefined;
+    const fetch: Reach["fetch"] = async (input, init) => {
+      const request = new Request(input, init);
+      if (request.method === "POST" && new URL(request.url).pathname.endsWith("/tokens")) {
+        creations += 1;
+        if (creations === which) {
+          stoppedAt ??= world.asked.length;
+          cli.stop?.();
+
+          throw new DOMException("The operation was aborted.", "AbortError");
+        }
+      }
+
+      return world.reach.fetch(input, init);
+    };
+    const line = "install cloudflare --domain example.com --user owner@example.com --yes --json";
+    const ran = await runLine(line, cli, { env: { POPLIN_INSTALL_TOKEN: TOKEN }, providers: [installer as Installer<unknown, unknown>], reach: { ...world.reach, fetch } });
+    const value = jsonOf(ran);
+    const said = JSON.stringify([value.rows, ran.out, ran.err]);
+
+    expect([ran.code, value.problem, (value.rows as unknown[]).length >= 1, stoppedAt !== undefined && world.asked.length - stoppedAt, creations, said.includes("cut short")]).toEqual([1, "stopped", true, 0, which, false]);
+  });
+
+  // Drift: a wait Cloudflare asks for is the rider's, on the command's clock, which the person's stop ends; one slept by the SDK's own timer, as a 503 with `retry-after` was, ran a stopped command past the time it
+  // has, and so did one named as a time of day, which the SDK read for itself. The zone lookup itself answers the wait, intercepted by its path, since the fake answers the zones before it reads what is refused;
+  // the stop comes during the actual wait, twelve seconds, named as a count or as a time of day on the command's clock, which the stand-in starts at the epoch, longer than that time.
+  test.each([
+    ["429, in seconds", 429, "12"],
+    ["503, in seconds", 503, "12"],
+    ["503, as a time of day", 503, "Thu, 01 Jan 1970 00:00:12 GMT"],
+  ])("a stop during the wait a %s on the zone lookup asked for ends the run at once, as the cancel it is, within a stopped run's time", async (_what, status, retryAfter) => {
+    const account = fresh();
+    const world = await worldOf(account);
+    const cli = cliAccount();
+    const refused: string[] = [];
+    const fetch: Reach["fetch"] = async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (request.method !== "GET" || !path.endsWith("/zones")) return world.reach.fetch(input, init);
+
+      refused.push(path);
+
+      return new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: "wait" }], messages: [], result: null }), { status, headers: { "content-type": "application/json", "retry-after": retryAfter } });
+    };
+    const started = Date.now();
+    const line = "install cloudflare --domain example.com --user owner@example.com --yes --json";
+    const ran = await runLine(line, cli, { env: { POPLIN_INSTALL_TOKEN: TOKEN }, providers: [installer as Installer<unknown, unknown>], reach: { ...world.reach, fetch }, stops: true });
+    const took = Date.now() - started;
+    const value = jsonOf(ran);
+
+    expect([ran.code, value.problem, ran.slept, took < LAST_WORDS_MS, refused, ran.err.includes("Cloudflare asked to wait. Retrying in 12 s")]).toEqual([1, "stopped", [12_000], true, ["/client/v4/zones"], true]);
+  });
+
+  // Drift: a time of day was read against the platform's clock, not the command's: a command on a clock of its own waited the floor, and a second answer naming the same time waited the whole time again.
+  test("a time of day is read on the command's clock: the same time named twice waits what is left until it, then the least", async () => {
+    const account = fresh();
+    const world = await worldOf(account);
+    const cli = cliAccount();
+    let answered = 0;
+    const fetch: Reach["fetch"] = async (input, init) => {
+      const request = new Request(input, init);
+      if (request.method !== "GET" || !new URL(request.url).pathname.endsWith("/zones") || answered >= 2) return world.reach.fetch(input, init);
+
+      answered += 1;
+
+      return new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: "wait" }], messages: [], result: null }), { status: 503, headers: { "content-type": "application/json", "retry-after": "Thu, 01 Jan 1970 00:00:12 GMT" } });
+    };
+    const line = "install cloudflare --domain example.com --user owner@example.com --yes --json";
+    const ran = await runLine(line, cli, { env: { POPLIN_INSTALL_TOKEN: TOKEN }, providers: [installer as Installer<unknown, unknown>], reach: { ...world.reach, fetch } });
+    const waits = ran.err.filter((said) => said.startsWith("Cloudflare asked to wait"));
+
+    // The stand-in's clock starts at the epoch, twelve seconds before the time named, and moves on by what the rider waits.
+    expect([answered, ran.slept.slice(0, 2), waits]).toEqual([2, [12_000, 1000], ["Cloudflare asked to wait. Retrying in 12 s", "Cloudflare asked to wait. Retrying in 1 s"]]);
   });
 });

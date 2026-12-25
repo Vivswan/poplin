@@ -3,7 +3,7 @@
 // The provider is no real one: its options, its words, and its token's form are its own, so the command is proven to work through the interface alone.
 
 import type { Login } from "../../../../core/src/auth/logins";
-import type { Found, Given, Installed, Installer, Mend, Question, Read, Removable, Removal, RemovalRow, Removed, Repaired, Row, Run, Startable, Token, TokenForm, Unanswered, Whole } from "../../../../core/src/install/installer";
+import type { Found, Given, Installed, Installer, Mend, Question, Reach, Read, Removable, Removal, RemovalRow, Removed, Repaired, Row, Run, Startable, Token, TokenForm, Unanswered, VariableOnly, Whole } from "../../../../core/src/install/installer";
 import type { Io } from "../../../src/commands/records";
 import { run } from "../../../src/commands/run";
 import type { InstallEnds } from "../../../src/install/records";
@@ -59,6 +59,12 @@ export interface Account {
   /** What a run throws in place of working. */
   crash: Error | undefined;
 
+  /** Whether the person stops the command once the install said its rows, which the install then returns as it stands. */
+  stopsAfterRows?: true;
+
+  /** Stops the command, as the person does: set by the run for the install that stops after its rows. */
+  stop?: () => void;
+
   /** The place of each look, in order. */
   readonly finds: Where[];
 
@@ -75,19 +81,19 @@ export interface Account {
   changes: number;
 
   /** What a removal comes to, in place of the rows of a whole install; given the removal, so a test can refuse what was typed. */
-  removed: ((removal: Removal) => Removed) | undefined;
+  removed: ((removal: Removal) => Removed<Where>) | undefined;
 
   /** What each call of `remove` was handed. */
   readonly removals: { readonly found: Removable<Place>; readonly where: Where; readonly removal: Removal }[];
 
   /** What a repair comes to; one that leaves every row of the fresh install unless given. */
-  repaired: Repaired | undefined;
+  repaired: Repaired<Where> | undefined;
 
   /** What each call of `repair` was handed. */
   readonly repairs: { readonly found: Whole<Place>; readonly where: Where; readonly mend: Mend }[];
 
-  /** The seconds the host asks a removal to wait before its rows, which the removal waits through its reach with the line that says so; no wait unless given. */
-  rests: number | undefined;
+  /** A wait the host asks for, waited through the call's reach with the line that says so; none unless given: in which call (in `find`, each look after the first), for how many seconds, and whether after the rows the call said, before them unless said. */
+  rests: { readonly in: "find" | "install" | "repair" | "remove"; readonly seconds: number; readonly afterRows?: true } | undefined;
 }
 
 /** How one command line is run. */
@@ -130,6 +136,9 @@ interface Options {
 
   /** Whether the person stops the command while the browser starts; they do not unless said. */
   readonly stopsAtBrowser?: boolean;
+
+  /** What the run reaches the world through, in place of the stand-in's own: a provider's fake world, for a run through the command and the provider together; the waits stay the stand-in's. */
+  readonly reach?: Pick<Reach, "fetch" | "fetchDespiteStop" | "now">;
 
   /** What the new install answers a request of the login offer with; no answer unless given. */
   readonly answers?: (request: Request) => Response | undefined;
@@ -197,8 +206,15 @@ function aliasRefusal(alias: string): string | undefined {
   return alias.includes(" ") ? "The account's name is one word" : undefined;
 }
 
+/** The words of the place alone: none where the place is still open and only what was given beside it is known. */
+function placePart(where: Where | Said): readonly string[] {
+  if (!("kind" in where)) return [];
+
+  return where.kind === "place" ? ["--place", where.name] : ["--no-place"];
+}
+
 /** Read the made-up provider's own options and variables: a place, none, or the question that is still open. */
-function readGiven(given: Given): Read<Where> {
+function readGiven(given: Given): Read<Where, Said> {
   const [typed, alias] = [given.flags.get("account") ?? given.env.POPLIN_ACCOUNT, given.flags.get("alias") ?? given.env.POPLIN_ALIAS];
   const said = { account: typeof typed === "string" ? typed : undefined, alias: typeof alias === "string" ? alias : undefined };
   const refused = said.alias === undefined ? undefined : aliasRefusal(said.alias);
@@ -209,7 +225,8 @@ function readGiven(given: Given): Read<Where> {
   if (given.flags.has("no-place")) return readPlace("none", said);
 
   const named = given.flags.get("place") ?? given.env.POPLIN_PLACE;
-  if (typeof named !== "string" || named === "") return { ok: false, why: "open", open: [placeQuestion(said)] };
+  // What the line gave beside the place goes with the question: a stop there repeats it, and the run that goes on asks for the place alone.
+  if (typeof named !== "string" || named === "") return { ok: false, why: "open", open: [placeQuestion(said)], at: said };
 
   return readPlace(named, said);
 }
@@ -250,7 +267,7 @@ export function installedOf(rows: readonly Row[], more: Partial<Pick<Extract<Ins
 }
 
 /** What a repair of some rows comes to. */
-export function repairedOf(rows: readonly Row[], more: Partial<Pick<Extract<Repaired, { readonly ok: true }>, "blocked" | "steps" | "ready">> = {}): Extract<Repaired, { readonly ok: true }> {
+export function repairedOf(rows: readonly Row[], more: Partial<Pick<Extract<Repaired<Where>, { readonly ok: true }>, "blocked" | "steps" | "ready">> = {}): Extract<Repaired<Where>, { readonly ok: true }> {
   return { ok: true, rows, steps: more.steps ?? [], blocked: more.blocked ?? [], address: ADDRESS, ready: more.ready ?? true };
 }
 
@@ -275,8 +292,20 @@ export function emptyAccount(): Account {
 }
 
 /** What a removal of some rows comes to; the install's address is what a person types. */
-export function removedOf(rows: readonly RemovalRow[], more: Partial<Pick<Extract<Removed, { readonly ok: true }>, "blocked" | "ready">> = {}): Extract<Removed, { readonly ok: true }> {
+export function removedOf(rows: readonly RemovalRow[], more: Partial<Pick<Extract<Removed<Where>, { readonly ok: true }>, "blocked" | "ready">> = {}): Extract<Removed<Where>, { readonly ok: true }> {
   return { ok: true, rows, blocked: more.blocked ?? [], confirm: new URL(ADDRESS).host, ready: more.ready ?? true };
+}
+
+/** The key options the stand-in refuses on the line, each with what to set instead. Its variables carry its id, so two stand-ins answer the same flag with different lines. */
+function keyOptions(variable: string): VariableOnly[] {
+  const fix = `Fix: set POPLIN_${variable}_KEY_ID and POPLIN_${variable}_SECRET`;
+  const why = "a secret on the line lands in the shell's history";
+
+  return [
+    { flag: "--storage-key-id", work: "install", fix: `${fix}, or answer the questions` },
+    { flag: "--storage-key-secret", work: "install", fix: `${fix}, or answer the questions: ${why}` },
+    { flag: "--storage-key-secret", work: "repair", fix: `${fix} together, for a new key: ${why}` },
+  ];
 }
 
 /**
@@ -284,7 +313,15 @@ export function removedOf(rows: readonly RemovalRow[], more: Partial<Pick<Extrac
  *
  * A dry run and a run say the same rows; only a run counts a change for each row it made or changed.
  */
-export function standIn(account: Account, id = "stand-in"): Installer<Where, Place> {
+export function standIn(account: Account, id = "stand-in"): Installer<Where, Place, Said> {
+  const variable = id.toUpperCase().replaceAll("-", "_");
+  const rested = async (reach: Reach, call: NonNullable<Account["rests"]>["in"], when: "before" | "after"): Promise<void> => {
+    const { rests } = account;
+    if (rests === undefined || rests.in !== call || (rests.afterRows === true) !== (when === "after") || (call === "find" && account.finds.length < 2)) return;
+
+    await reach.sleep(rests.seconds * 1000, `Stand-In Host asked to wait. Retrying in ${rests.seconds} s`);
+  };
+
   return {
     id,
     name: "Stand-In Host",
@@ -297,34 +334,46 @@ export function standIn(account: Account, id = "stand-in"): Installer<Where, Pla
     ],
     usage: "(--place <name> | --no-place)",
     tokenHelp: { install: ["Programs: Edit", "Places: Read (--place)"], repair: ["Programs: Edit", "Places: Read (--place)"], remove: ["Programs: Edit", "Places: Read (--place)"] },
+    secretVariables: [`POPLIN_${variable}_SECRET`],
+    variableOnly: keyOptions(variable),
     token: (text) => (/^tok_[a-z0-9]{8}$/.test(text) ? (text as Token) : undefined),
     read: readGiven,
-    placeWords: (where) => (where.kind === "place" ? ["--place", where.name] : ["--no-place"]),
+    placeWords: (where, work) => [
+      ...placePart(where),
+      ...(where.account === undefined ? [] : ["--account", where.account]),
+      ...(work === "install" && where.alias !== undefined ? ["--alias", where.alias] : []),
+    ],
     form: (where, work, rights) => {
       account.tokensFor.push(rights === "every" ? `${work}, every right` : work);
 
       return formAt(where, rights);
     },
-    find: async (_token, where, _reach, work) => {
+    find: async (_token, where, reach, work) => {
       account.finds.push(where);
       account.looks.push(work);
+      await rested(reach, "find", "before");
       const scene = account.scenes.length > 1 ? account.scenes.shift() : account.scenes[0];
       if (scene === undefined) throw new Error("the account has no scene");
 
-      return scene;
+      // A held name and a started install carry the place the command named next goes on at: the one asked, as a provider answers it where its own program says nothing more.
+      return scene.state === "held" || scene.state === "started" ? { ...scene, where } : scene;
     },
-    install: async (found, where, login, mode, _reach, say) => {
+    install: async (found, where, login, mode, reach, say) => {
       account.runs.push({ found, where, login, run: mode });
       if (account.crash !== undefined) throw account.crash;
 
       const open = account.unanswered.shift();
       if (open !== undefined) return open;
 
+      await rested(reach, "install", "before");
       const installed = account.installed ?? installedOf(FRESH);
       if (!installed.ok) return installed;
 
       for (const row of installed.rows) say(row);
 
+      if (account.stopsAfterRows === true) account.stop?.();
+
+      await rested(reach, "install", "after");
       if (mode === "apply") account.changes += installed.rows.filter((row) => row.state === "make" || row.state === "change").length;
 
       return installed;
@@ -333,24 +382,26 @@ export function standIn(account: Account, id = "stand-in"): Installer<Where, Pla
       account.removals.push({ found, where, removal });
       if (account.crash !== undefined) throw account.crash;
 
-      if (account.rests !== undefined) await reach.sleep(account.rests * 1000, `Stand-In Host asked to wait. Retrying in ${account.rests} s`);
-
+      await rested(reach, "remove", "before");
       const removed = account.removed?.(removal) ?? removedOf(WHOLE);
       if (!removed.ok) return removed;
 
       for (const row of removed.rows) say(row);
 
+      await rested(reach, "remove", "after");
       if (removal.run === "apply") account.changes += removed.rows.filter((row) => row.state === "remove").length;
 
       return removed;
     },
-    repair: async (found, where, mend, _reach, say) => {
+    repair: async (found, where, mend, reach, say) => {
       account.repairs.push({ found, where, mend });
+      await rested(reach, "repair", "before");
       const repaired = account.repaired ?? repairedOf(FRESH.map((row) => (row.state === "make" ? { ...row, state: "leave" } : row)));
       if (!repaired.ok) return repaired;
 
       for (const row of repaired.rows) say(row);
 
+      await rested(reach, "repair", "after");
       if (mend.run === "apply") account.changes += repaired.rows.filter((row) => row.state === "make" || row.state === "change").length;
 
       return repaired;
@@ -416,6 +467,7 @@ export async function runLine(line: string, account: Account, options: Options =
   const typed = [...(options.typed ?? [])];
   const statuses = [...(options.statuses ?? [401])];
   const stop = new AbortController();
+  account.stop = () => stop.abort();
   let clock = 0;
   const sleep = async (milliseconds: number): Promise<void> => {
     ran.slept.push(milliseconds);
@@ -426,22 +478,47 @@ export async function runLine(line: string, account: Account, options: Options =
 
     throw new Error("the command was interrupted");
   };
+  /** The stand-in's own reach: the install's address answers each question of the wait by the statuses given. */
+  const ownReach: Reach = {
+      // A rule in front of the install turns away a question with no token header at all, whatever a header holds, before the install answers: the stand-in has one, so the wait is seen to send a token that is none.
+    fetch: async (input, init) => {
+      ran.reached.push(String(input));
+      clock += options.questionMs ?? 0;
+      if (!new Headers(init?.headers).has("Authorization")) return new Response(null, { status: 403 });
+
+      return new Response(null, { status: statuses.length > 1 ? statuses.shift() : statuses[0] });
+    },
+    fetchDespiteStop: async (input) => {
+      ran.reached.push(String(input));
+
+      return new Response(null, { status: 200 });
+    },
+    stopped: stop.signal,
+    now: () => clock,
+    sleep,
+  };
+  /** A reach the test gave, as the command's own ends hold one: each request stopped with the run, one made after the stop refused unsent, and the stop itself beside it. */
+  const givenReach = (given: NonNullable<Options["reach"]>): Reach => ({
+    fetch: async (input, init) => {
+      // Every attempt is counted, the ones the stop refuses unsent among them, so a test sees what the SDK tried.
+      ran.reached.push(input instanceof Request ? input.url : String(input));
+      const signal = init?.signal == null ? stop.signal : AbortSignal.any([init.signal, stop.signal]);
+      signal.throwIfAborted();
+
+      return given.fetch(input, { ...init, signal });
+    },
+    fetchDespiteStop: given.fetchDespiteStop,
+    stopped: stop.signal,
+    // One clock for the command and the world it reaches: the world's, moved on by what the stand-in's waits took, so a wait the command times by its clock ends as it would.
+    now: () => given.now() + clock,
+    // The waits are the command's own, which the person stops as they stop the stand-in's.
+    sleep,
+  });
   const ends: InstallEnds = {
     providers: async () => options.providers ?? [standIn(account) as Installer<unknown, unknown>],
     screen: screenOf(ran, typed, options.links ?? false),
     input: async () => options.stdin ?? "",
-    reach: {
-      // A rule in front of the install turns away a question with no token header at all, whatever a header holds, before the install answers: the stand-in has one, so the wait is seen to send a token that is none.
-      fetch: async (input, init) => {
-        ran.reached.push(String(input));
-        clock += options.questionMs ?? 0;
-        if (!new Headers(init?.headers).has("Authorization")) return new Response(null, { status: 403 });
-
-        return new Response(null, { status: statuses.length > 1 ? statuses.shift() : statuses[0] });
-      },
-      now: () => clock,
-      sleep,
-    },
+    reach: options.reach === undefined ? ownReach : givenReach(options.reach),
     sleep,
   };
   const io: Io = {

@@ -4,11 +4,10 @@ import type { Api } from "@poplin/app/src/api/api";
 import type { Install } from "@poplin/core/src/actions/records";
 import type { Job } from "@poplin/core/src/jobs/jobs";
 import { hc } from "hono/client";
-import type { Bindings } from "../../../../src/shared/worker/bindings";
 import type { Outside } from "../../../../src/shared/worker/start";
 import { INSTALL_OBJECTS } from "../../../../src/shared/install/install-objects";
 import { emptyAccount, TOKEN } from "../../install/support/fake-install";
-import { emptyTally, type Tally, talliedBindings } from "./call-tally";
+import { emptyTally, type R2Bindings, type Tally, talliedBindings } from "./call-tally";
 import { ADMIN, type ApiCalls, accessHeaders, ask, BINDINGS, cloudflareOf, installOf, instance, OWNER, type Published, page, publish, send, type TestFile, tokenOf, type Worker, type World, world } from "./install";
 
 /** How long ago the login of a row's session began: past the minutes in which a page still writes the login's Activity line. */
@@ -41,7 +40,7 @@ export interface Stage {
 /** The instance a row's request is sent to, and the counted bindings every request to it carries. */
 export interface Measured {
   readonly worker: Worker;
-  readonly bindings: Bindings;
+  readonly bindings: R2Bindings;
   readonly w: World;
 }
 

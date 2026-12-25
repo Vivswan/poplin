@@ -14,7 +14,7 @@ const HELD = { [TOKEN_VARIABLE]: TOKEN };
 
 /** Read one command line as the command does: the words after `poplin uninstall`. */
 function parsed(line: string, env: Readonly<Record<string, string | undefined>> = HELD, canAsk = false): ReturnType<typeof parseUninstall> {
-  return parseUninstall(words(`poplin ${line}`).slice(1), PROVIDERS, env, canAsk);
+  return parseUninstall(words(`poplin ${line}`).slice(1), PROVIDERS, env, canAsk, "linux");
 }
 
 /** The mode of a line that came to a plan; the lines of one that was refused. */
@@ -34,15 +34,16 @@ describe("the proof of a removal", () => {
     ["uninstall stand-in --no-place --dry-run --keep-data", { asking: "never", mode: { mode: "dry-run", data: "keep" } }],
     ["uninstall stand-in --no-place --confirm poplin.example.com", { asking: "never", mode: { mode: "apply", confirm: { by: "flag", typed: "poplin.example.com" }, data: "remove" } }],
     ["uninstall stand-in --no-place --confirm=poplin.example.com --keep-data --yes", { asking: "never", mode: { mode: "apply", confirm: { by: "flag", typed: "poplin.example.com" }, data: "keep" } }],
-    ["uninstall stand-in --no-place", { missing: ["confirm"] }],
-    ["uninstall stand-in", { missing: ["where", "confirm"] }],
+    ["uninstall stand-in --no-place", { asking: "never", mode: { mode: "apply", confirm: { by: "none" }, data: "remove" } }],
+    ["uninstall stand-in --no-place --yes", { asking: "never", mode: { mode: "apply", confirm: { by: "none" }, data: "remove" } }],
+    ["uninstall stand-in", { missing: ["where"] }],
   ])("a line that asks nothing: %s", (line, plan) => {
     expect(read(line)).toEqual(plan);
   });
 
-  test("a line with no token and no proof names both, and --yes alone is refused in its own words: without this an agent reads --yes as a yes", () => {
-    expect(read("uninstall stand-in --no-place", {})).toEqual({ missing: ["token", "confirm"] });
-    expect(read("uninstall stand-in --no-place --yes")).toEqual({ problem: "usage", exit: 2, lines: ["--yes does not confirm an uninstall", "Fix: pass --confirm <text>, which a run with --dry-run prints"] });
+  // The proof is the plan's to judge: a line that gave none hands the provider none, which runs where its plan asks for no word and refuses where it names one.
+  test("a line with no token names it, and no proof is not a missing answer at the line: without this a plan that asks for no word could not be run by an agent", () => {
+    expect(read("uninstall stand-in --no-place", {})).toEqual({ missing: ["token"] });
   });
 
   test("on a terminal the proof is typed unless the line gave it, and a dry run asks for none: without this a person is asked to confirm a list", () => {

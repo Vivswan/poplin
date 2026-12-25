@@ -6,6 +6,7 @@
 // A text of the install or of a provider may name a button of the dashboard, which a terminal does not have: the command that does the same stands in its place.
 // The one JSON value of a command is never rewritten, so a program reads the same value however the command was started.
 
+import { rewriteOutsideQuotes } from "../commands/line/util";
 import { COMMANDS, PROVIDER_COMMANDS } from "../commands/command-table";
 import type { Screen } from "./screen";
 
@@ -18,8 +19,8 @@ const AFTER = [...[...COMMANDS, ...PROVIDER_COMMANDS].map((spec) => `${spec.name
 /** The colour sequences a painted text may hold between two of its words. */
 const PAINT = "(?:\\x1b\\[[\\d;]*m)*";
 
-/** A command as a text names it, with `npx` before it or without, painted or not. `poplin@latest` is not one: it names a version on purpose. */
-const NAMED = new RegExp(`(?<=^|\\W|\\x1b\\[[\\d;]*m)(?:npx )?poplin(${PAINT}) (?=${PAINT}(?:${AFTER}))`, "g");
+/** A command as a text names it, `npx` before it or not, painted or not: `poplin` at a command's start, before one of its commands or a path; not `poplin@latest`, a version named on purpose, nor the word as an option's value or in a longer name. */
+const NAMED = new RegExp(`(?<=^|[^\\w=.-]|\\x1b\\[[\\d;]*m)(?<!--[\\w-]+ )(?:npx )?poplin(${PAINT}) (?=${PAINT}(?:${AFTER}))`, "g");
 
 /** The buttons of the dashboard a text may name, each with the command that does the same. The longer wording stands first. */
 const BUTTONS: readonly (readonly [said: RegExp, command: string])[] = [
@@ -48,9 +49,8 @@ export function runnerOf(env: Readonly<Record<string, string | undefined>>): Run
  * @returns the text with each command it names started as this process was, and each button of the dashboard named as the command that does the same
  */
 export function pasted(text: string, runner: Runner): string {
-  const commands = BUTTONS.reduce((said, [button, command]) => said.replace(button, command), text);
-
-  return commands.replace(NAMED, `${runner}$1 `);
+  // A name a sentence quotes, an object's in a bucket, is no command, whatever it spells: each quoted name is left as it is.
+  return rewriteOutsideQuotes(text, (piece) => BUTTONS.reduce((said, [button, command]) => said.replace(button, command), piece).replace(NAMED, `${runner}$1 `));
 }
 
 /** The same screen, with every line, question, and choice worded for the person at this terminal. */

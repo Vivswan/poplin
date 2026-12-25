@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Bindings } from "../../../src/shared/worker/bindings";
 import { R2Store } from "../../../src/shared/storage/r2";
 
-const BINDINGS: Bindings = env;
+const BINDINGS: Bindings & { readonly SITES: R2Bucket } = env;
 const BUCKET = BINDINGS.SITES;
 const TEXT = { contentType: "text/plain" } as const;
 const DIGITS = "0123456789";

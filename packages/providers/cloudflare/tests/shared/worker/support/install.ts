@@ -15,6 +15,7 @@ import type * as v from "valibot";
 import { D1Driver } from "../../../../src/shared/database/d1";
 import { R2Store } from "../../../../src/shared/storage/r2";
 import type { Bindings } from "../../../../src/shared/worker/bindings";
+import type { R2Bindings } from "./call-tally";
 import type { Outside } from "../../../../src/shared/worker/start";
 import { createWorker } from "../../../../src/shared/worker/worker";
 import { type Certs, certs, NOW, type Signer, sign, signer } from "../../login/support/access";
@@ -22,7 +23,7 @@ import { type Account, answer } from "../../install/support/fake-install";
 import { type Asked, bodyOf } from "../../install/support/replies";
 
 /** The bindings of wrangler.jsonc, simulated, but for the Workflow: a test that gives an instance none measures an install that runs each round of a job in a request. A test of the jobs binds one itself. */
-export const BINDINGS: Bindings = { ...env, JOBS: undefined };
+export const BINDINGS: R2Bindings = { ...env, JOBS: undefined };
 
 /** Where the dashboard, the login, and the API answer in wrangler.jsonc's example values. */
 export const ADMIN = "https://poplin.example.com";
@@ -134,11 +135,12 @@ export function cloudflareOf(account: Account, asked: Asked[]): NonNullable<Outs
  *
  * @param cloudflare - what answers a repair's calls; left out, a call to Cloudflare fails the test
  * @param latest - what answers the day's question about the newest version; left out, a website that has no such file
+ * @param bucket - what answers a bucket of the person's own; left out, the runtime's own fetch, which the tests' runtime refuses
  */
-export function instance(from: World, cloudflare?: Outside["cloudflare"], latest: Outside["latest"] = NO_WEBSITE): Worker {
+export function instance(from: World, cloudflare?: Outside["cloudflare"], latest: Outside["latest"] = NO_WEBSITE, bucket?: Outside["bucket"]): Worker {
   const unasked: NonNullable<Outside["cloudflare"]> = async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in"));
 
-  return createWorker({ now: () => from.clock.now, fetch: from.certs.fetch, cloudflare: cloudflare ?? unasked, latest });
+  return createWorker({ now: () => from.clock.now, fetch: from.certs.fetch, cloudflare: cloudflare ?? unasked, latest, bucket });
 }
 
 export async function ask(worker: Worker, url: string, init: RequestInit = {}, bindings: Bindings = BINDINGS): Promise<Response> {
@@ -268,7 +270,7 @@ export function send(worker: Worker, url: string, body: unknown, headers: Record
 }
 
 /** The bindings with every call to the database and the bucket counted. Preparing a statement calls nothing. */
-export function countedBindings(tally: Tally): Bindings {
+export function countedBindings(tally: Tally): R2Bindings {
   const counting = <Target extends object>(target: Target): Target =>
     new Proxy(target, {
       get(inner, name) {
@@ -293,7 +295,7 @@ export function countedBindings(tally: Tally): Bindings {
  *
  * @returns bindings for one invocation; the next one takes its own
  */
-export function freePlanBindings(tally: Tally): Bindings {
+export function freePlanBindings(tally: Tally): R2Bindings {
   const counted = countedBindings(tally);
   let queries = 0;
   const capped = new Proxy(counted.DB, {

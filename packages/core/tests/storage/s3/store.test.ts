@@ -194,6 +194,14 @@ describe("S3Store", () => {
     expect<unknown>(await store.head(objectKey("site/v1/index.html"))).toEqual({ kind: "missing" });
   });
 
+  // Drift: a taken delete waited for its answer's body to be dropped, so a body whose cancel never settles held the caller, a probe cleaning up after a stop among them, for good.
+  test("a delete the bucket took whose answer's body is never dropped still ends: the status is the answer, and the body is not waited for", async () => {
+    const stuck = new Response(new ReadableStream({ cancel: () => new Promise<void>(() => undefined) }), { status: 200 });
+    const store = new S3Store(BY_PATH, KEY, { fetch: async () => stuck, now: () => NOW });
+
+    expect(await store.delete(objectKey("site/v1/index.html"))).toBeUndefined();
+  });
+
   // Drift: the bucket's refusals come as XML codes; one read as another would turn a corrupt upload into a server error, or a server error into a silent skip.
   test.each([
     ["BadDigest", 400, "declared", HashMismatch],

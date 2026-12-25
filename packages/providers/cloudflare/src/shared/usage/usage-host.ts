@@ -59,6 +59,9 @@ interface Parts {
 
   /** The install's kept key; `undefined` for an install that keeps none. */
   readonly key: KeptKey | undefined;
+
+  /** Whether the install keeps its files in a bucket at Cloudflare, whose figures are read; `false` for a bucket of the person's own, which has none there. */
+  readonly bucket: boolean;
 }
 
 /** The reading an instance last began: when, and its answer once it is there. */

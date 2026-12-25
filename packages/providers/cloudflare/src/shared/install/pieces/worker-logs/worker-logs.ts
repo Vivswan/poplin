@@ -79,12 +79,15 @@ async function readObservability(connection: Connection, worker: OwnWorker): Pro
   return settings.failure === "refused" && settings.status === NO_WORKER ? { ok: true, value: undefined } : settings;
 }
 
-/** Write a Worker's observability as the setting asks, from the one it was read with. A connection's rider does not make the write again after a wait: it would put back what was read before it. */
+/**
+ * Write a Worker's observability as the setting asks, from the one it was read with. The write is sent once: neither a connection's rider nor the SDK makes it again after a wait, a busy answer's too, since it
+ * would put back what was read before it, so an answer that asks to wait is the write's answer, and a run stopped after it waits for nothing.
+ */
 function writeObservability(connection: Connection, worker: OwnWorker, base: unknown, kept: boolean): Promise<CloudflareResult<unknown>> {
   const observability = observabilityOf(base, kept);
   const unridden: Connection = { ...connection, ride: undefined };
 
-  return callCloudflare(unridden, (api) => new BaseSettings(api).edit(worker.script, { account_id: worker.accountId, observability }));
+  return callCloudflare(unridden, (api) => new BaseSettings(api).edit(worker.script, { account_id: worker.accountId, observability }), "once");
 }
 
 /**

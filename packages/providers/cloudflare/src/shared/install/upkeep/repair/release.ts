@@ -14,7 +14,7 @@
 // A dry run fetches and checks the same files, and sends Cloudflare nothing.
 
 import { OWN_SCHEMA } from "@poplin/core/src/database/open";
-import type { Reach, Row, Whole } from "@poplin/core/src/install/installer";
+import type { Reach, Row, Then, Whole } from "@poplin/core/src/install/installer";
 import { isAbove } from "@poplin/core/src/records/release";
 import type { LastUpdate } from "@poplin/core/src/records/update";
 import { newestRelease, type Release } from "../../../release/update/newest-release";
@@ -32,8 +32,8 @@ const SCRIPT = INSTALL_OBJECTS.worker;
 /** The option of a repair that also updates, as a line gives it and a row names it. */
 const UPDATE = "--update";
 
-/** The command of the newest poplin that goes on where this one stops: the repair alone, and the repair that also updates. */
-export const NEWEST_POPLIN = { mend: "npx poplin@latest doctor --repair", update: `npx poplin@latest doctor --repair ${UPDATE}` } as const;
+/** What a row says to run after where only the newest poplin goes on: its repair that updates. The command words it at the place of the run, with the choices of its line. */
+const NEWEST_UPDATE: Then = { step: "repair", poplin: "newest", update: true };
 
 /** What the row of the database's steps is called. */
 const STEPS = "Database steps";
@@ -47,7 +47,7 @@ const WORDS = {
   unreachable: "the release files could not be downloaded. Rerun this command",
   no_release: "the project website lists no release. Rerun this command",
   bad_release: "the release files failed validation. Nothing was uploaded",
-  newer_release: `this release requires a newer CLI: ${NEWEST_POPLIN.update}`,
+  newer_release: "this release requires a newer CLI: the newest poplin's repair that updates deploys it",
   token: "Cloudflare refused the account token",
   silent: "no answer from Cloudflare. The release may be deployed: rerun this command",
   part: "the Worker's bindings were read incompletely. Rerun this command",
@@ -147,7 +147,7 @@ async function uploaded(asked: Asked, release: Release, from: string): Promise<E
   const right = asked.rights.nameOf("Worker variable");
   if (put.refusal === "lacks_right") return { state: "unplaced", rows: [workerRow("block", `${change}: ${LACKS} ${right}`, right)] };
 
-  if (put.refusal === "needs_hand") return { state: "unplaced", rows: [workerRow("block", `${change}: ${WORDS.newer_release}`)] };
+  if (put.refusal === "needs_hand") return { state: "unplaced", rows: [{ ...workerRow("block", `${change}: ${WORDS.newer_release}`), after: NEWEST_UPDATE }] };
 
   if (put.refusal === "version_refused") return { state: "unplaced", rows: [workerRow("fail", `${change}: ${put.load ? WORDS.load : `refused with status ${put.status}`}`)] };
 
@@ -160,7 +160,7 @@ async function uploaded(asked: Asked, release: Release, from: string): Promise<E
 async function taken(asked: Asked, from: string): Promise<Settled> {
   const release = await newestRelease(asked.reach);
   // A release this code cannot read as an upload, or of another schema than its own, is one whose steps it cannot run and whose pieces it cannot mend: the newest poplin does both.
-  if (release === "newer_release" || (typeof release !== "string" && release.schema !== OWN_SCHEMA)) return { state: "stop", words: `This CLI cannot deploy the latest release. Run the latest CLI: ${NEWEST_POPLIN.update}` };
+  if (release === "newer_release" || (typeof release !== "string" && release.schema !== OWN_SCHEMA)) return { state: "stop", words: "This CLI cannot deploy the latest release: the latest CLI's repair does." };
 
   if (typeof release === "string") return { state: "unplaced", rows: [workerRow("fail", `, runs ${from}: ${WORDS[release]}`)] };
 
@@ -186,11 +186,7 @@ export async function syncRelease(asked: Asked): Promise<Settled> {
 
   if (version === newest) return left(`, runs ${version}`);
 
-  if (newest !== undefined && isAbove(version, newest)) {
-    const command = asked.update ? NEWEST_POPLIN.update : NEWEST_POPLIN.mend;
-
-    return { state: "stop", words: `The install runs ${version}, newer than the latest release this CLI knows, ${newest}. Nothing is downgraded. Run the latest CLI: ${command}` };
-  }
+  if (newest !== undefined && isAbove(version, newest)) return { state: "stop", words: `The install runs ${version}, newer than the latest release this CLI knows, ${newest}. Nothing is downgraded: the latest CLI's repair goes on with it.` };
 
   if (!asked.update) return newest === undefined ? left(`, runs ${version}`) : left(`, runs ${version}; ${newest} ${WORDS.out}`, { runs: version, out: newest });
 

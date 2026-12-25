@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 import { answered, ORIGIN } from "../../../../app/tests/api/support/install";
 import { readZip, writeZip, type ZipEntry } from "../../../../cli/tests/backup/support/zips";
+import { word } from "../../../../cli/tests/commands/support/command-line";
 import { type Bench, cleanUp, folderOf, jsonOf, openBench, published, scratch } from "../../../../cli/tests/commands/support/harness";
 import { type Compared, compareBackups, differenceLines, IGNORED } from "../../live/compare-backups";
 
@@ -40,12 +41,12 @@ type Change = (entries: readonly ZipEntry[]) => ZipEntry[];
  */
 async function seeded(bench: Bench): Promise<void> {
   const folder = folderOf("notes", { "index.html": "<title>Notes</title>", "css/site.css": "body{}", LICENSE: "free to read" });
-  const notes = (jsonOf(await bench.run(`${folder} --json`)).site as { label: string }).label;
+  const notes = (jsonOf(await bench.run(`${word(folder)} --json`)).site as { label: string }).label;
 
   for (const title of ["Second", "Third"]) {
     writeFileSync(join(folder, "index.html"), `<title>${title}</title>`);
     writeFileSync(join(folder, `${title.toLowerCase()}.txt`), title);
-    await bench.run(`${folder} --site ${notes}`);
+    await bench.run(`${word(folder)} --site ${notes}`);
   }
 
   await bench.run(`rollback ${notes}`);
@@ -63,7 +64,7 @@ async function seeded(bench: Bench): Promise<void> {
 /** Export an install into a zip in a folder of its own; answers the zip's path. */
 async function exportedZip(bench: Bench, form: string): Promise<string> {
   const zip = join(scratch(), "backup.zip");
-  expect((await bench.run(`export ${form} --out ${zip}`)).code).toBe(0);
+  expect((await bench.run(`export ${form} --out ${word(zip)}`)).code).toBe(0);
 
   return zip;
 }
@@ -75,7 +76,7 @@ async function drilled(form: string): Promise<{ readonly from: Bench; readonly i
   await seeded(from);
 
   const first = await exportedZip(from, form);
-  const ran = await into.run(`import ${first} --settings --users`);
+  const ran = await into.run(`import ${word(first)} --settings --users`);
   expect([ran.code, ran.err, ran.out.at(-1)]).toEqual([0, [], `${SEEDED} imported, 0 skipped, 0 failed`]);
 
   return { from, into, first, second: await exportedZip(into, form) };

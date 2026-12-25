@@ -54,9 +54,9 @@ const STEPS = {
 
 /** The parser of each command, which reads the words after the command's own. */
 const PARSERS: Readonly<Record<ProviderCommand, (words: readonly string[]) => Parsed<unknown>>> = {
-  install: (words) => parseInstall(words, [installer], {}, false),
-  uninstall: (words) => parseUninstall(words, [installer], {}, false),
-  repair: (words) => parseRepair(words, [installer], {}, false),
+  install: (words) => parseInstall(words, [installer], {}, false, "linux"),
+  uninstall: (words) => parseUninstall(words, [installer], {}, false, "linux"),
+  repair: (words) => parseRepair(words, [installer], {}, false, "linux"),
 };
 
 /** Every command that works at a provider, by the word a parsed line carries. */

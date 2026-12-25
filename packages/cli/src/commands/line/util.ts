@@ -66,6 +66,32 @@ export function flagValue(flags: Flags, name: string): string | undefined {
   return value;
 }
 
+/** A string as JSON writes one, as a pattern: between double quotes, with any quote inside it escaped. */
+export const JSON_STRING = String.raw`"(?:[^"\\]|\\.)*"`;
+
+/** A name a sentence quotes, as JSON writes one. A text split by it keeps each quoted span as one piece, at the odd places. */
+const QUOTED_SPAN = new RegExp(`(${JSON_STRING})`);
+
+/** Split a text where a pattern matches outside its quoted spans: a quoted name is one token, whatever it holds. */
+export function splitOutsideQuotes(text: string, at: RegExp): string[] {
+  const lines = [""];
+  for (const [index, piece] of text.split(QUOTED_SPAN).entries()) {
+    const parts = index % 2 === 1 ? [piece] : piece.split(at);
+    lines[lines.length - 1] += parts[0] ?? "";
+    lines.push(...parts.slice(1));
+  }
+
+  return lines;
+}
+
+/** Rewrite the pieces of a text outside its quoted spans, each quoted name left as it is, whatever it spells. */
+export function rewriteOutsideQuotes(text: string, rewrite: (piece: string) => string): string {
+  return text
+    .split(QUOTED_SPAN)
+    .map((piece, index) => (index % 2 === 1 ? piece : rewrite(piece)))
+    .join("");
+}
+
 /**
  * Decide whether a word names a file or folder rather than a command or a site. The answer is the same on every system, and no disk is read.
  *
@@ -89,12 +115,30 @@ export function nearest(typed: string, known: readonly string[]): string | undef
 }
 
 /**
- * Take every token out of a text.
+ * Take every token out of a text, the longest first: a token that starts another, as a reply does the retry that adds to its end, then leaves nothing of the longer one behind.
  *
  * @param tokens - the tokens this machine holds; each is replaced wherever it stands
  */
 export function hide(text: string, tokens: ReadonlySet<string>): string {
-  return [...tokens].reduce((safe, token) => safe.replaceAll(token, HIDDEN), text);
+  return [...tokens].sort((one, other) => other.length - one.length).reduce((safe, token) => safe.replaceAll(token, HIDDEN), text);
+}
+
+/**
+ * The forms a text can take in a line that repeats it: as it is, trimmed, and each as JSON escapes it. A blank text has none: it discloses nothing, and an empty form would be found between every two characters.
+ */
+export function formsOf(text: string): string[] {
+  if (text.trim() === "") return [];
+
+  return [...new Set([text, text.trim()].flatMap((form) => [form, JSON.stringify(form).slice(1, -1)]))];
+}
+
+/**
+ * Add a secret to the set every line is shown without, in the forms a line can repeat it in: as typed, trimmed, since a reader of it trims it, and each as JSON escapes it, since a refusal may quote it so.
+ *
+ * @param value - the secret as it was typed or as a variable holds it
+ */
+export function keepSecret(secrets: Set<string>, value: string): void {
+  for (const form of formsOf(value)) secrets.add(form);
 }
 
 /**
@@ -133,16 +177,10 @@ export function guardedScreen(screen: Screen, secrets: ReadonlySet<string>): Scr
 }
 
 /**
- * Write a value as JSON with every token taken out of its texts and its keys.
+ * Write a value as JSON with every token taken out of its texts. Its keys stay as they are: they are the value's own shape, which a reader looks a field up by, and a token is never one.
  *
  * @returns one line that stays JSON however deep the value goes, and whatever a token holds
  */
 export function written(value: unknown, tokens: ReadonlySet<string>): string {
-  return JSON.stringify(value, (_key, item: unknown) => {
-    if (typeof item === "string") return hide(item, tokens);
-
-    if (typeof item !== "object" || item === null || Array.isArray(item)) return item;
-
-    return Object.fromEntries(Object.entries(item).map(([key, held]) => [hide(key, tokens), held]));
-  });
+  return JSON.stringify(value, (_key, item: unknown) => (typeof item === "string" ? hide(item, tokens) : item));
 }

@@ -192,3 +192,26 @@ test.each([
     ],
   ]);
 });
+
+// Drift: the host's storage figures are of the bucket it made. An install whose files are in a bucket of the person's own would otherwise show five rows of a bucket it does not use, each leading to the host's page of it.
+test("an install whose files are in a bucket of the person's own shows no line of the host's storage, and its own stored bytes lead nowhere", async () => {
+  const figures = { at: 1_700_000_000_000, requests: 3, errors: 0, stopped: 0, slowestMs: 1, rowsRead: 9, rowsWritten: 2, databaseBytes: 1_000 };
+  const value: HostFigures = { ...figures, storedBytes: 5_000_000, files: 212, unfinishedUploads: 3, storageWrites: 41_200, storageReads: 310_000, jobsStarted: 0, jobsDone: 0, jobsFailed: 0, jobsRunning: 0 };
+  const storage = { kind: "own-bucket", bucket: "my-bucket", endpoint: "https://s3.example.com", prefix: "poplin/", direct_uploads: true } as const;
+  const opened = await openConsole("", undefined, { usage: { ...USAGE_HOST, official: async () => ({ ok: true, value }) }, storage });
+  const answer = (await (await opened.get("/data/usage")).json()) as Answer;
+  const storageRows = ["host_stored", "host_files", "host_uploads", "storage_writes", "storage_reads"];
+  const stored = answer.lines.find((line) => line.what === "stored");
+
+  expect([answer.lines.filter((line) => storageRows.includes(String(line.what))), stored?.link, answer.lines.some((line) => line.what === "host_requests")]).toEqual([[], null, true]);
+});
+
+// Drift: before this change the stored line led to the host's storage page whenever the host's figures were not read; on an own bucket that page is of a bucket the install does not use.
+test("an install whose files are in a bucket of the person's own leads nowhere from its stored bytes even where the host's figures are not read", async () => {
+  const storage = { kind: "own-bucket", bucket: "my-bucket", endpoint: "https://s3.example.com", prefix: "poplin/", direct_uploads: false } as const;
+  const opened = await openConsole("", undefined, { usage: { ...USAGE_HOST, official: async () => ({ ok: false, refusal: "unreachable" }) }, storage });
+  const answer = (await (await opened.get("/data/usage")).json()) as Answer;
+  const stored = answer.lines.find((line) => line.what === "stored");
+
+  expect([stored?.link, answer.lines.some((line) => String(line.what).startsWith("host_"))]).toEqual([null, false]);
+});

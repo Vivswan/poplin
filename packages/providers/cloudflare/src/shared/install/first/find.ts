@@ -7,28 +7,33 @@
 //   4  the database    `poplin`, by its name
 //   5  the bucket      `poplin-sites`, by its name; a refusal here says the token lacks the storage right, or that storage is switched off
 //                      a repair's look reads none: a repair makes no bucket, so its token is asked for no storage permission
+//                      nor does a look for an install that keeps its files in a bucket of the person's own: one named so, or one whose Worker says so
 //   6  Access          whether the login product is switched on, which no API does
 //
-// The Worker is poplin's when `WORKER_NAME` is its own name and its bucket, database, and Workflow are bound. It is set once `ZONE` reads as an install and `ACCOUNT_ID` is there.
+// The Worker is poplin's when `WORKER_NAME` is its own name and its bucket, database, and Workflow are bound; the bucket is `SITES`, or `STORAGE`, the one of the person's own. It is set once `ZONE` reads as an install and `ACCOUNT_ID` is there.
 // Until then it also carries `INSTALL_PLACE`, which its first upload states: without it nothing says which kind of install the run that made it was.
 // For about a second after an upload, Cloudflare's settings can list a Worker without the bindings its new version holds. So a Worker that reads as not poplin's is read again, by the one settled read every piece uses, before it is told as held.
 // Its sentence names the wait first: where the settings trail longer, the Worker is poplin's own, and the same command goes on a minute later.
 // Nothing here changes anything. Of the texts the account holds, an answer tells three, each read first: the place as a domain, the version as a released one, and an account's name on one line.
 
-import type { Blocked, Found, Question, Reach, Read, Token } from "@poplin/core/src/install/installer";
+import { bucketText } from "@poplin/app/src/console/settings/storage-fact";
+import { type Blocked, type Found, optionWords, type Question, type Reach, type Read, type Token } from "@poplin/core/src/install/installer";
 import { newestPinned } from "@poplin/core/src/records/release";
 import { BaseAccounts } from "cloudflare/resources/accounts/accounts";
 import { BaseDatabase } from "cloudflare/resources/d1/database/database";
+import { dequal } from "dequal/lite";
 import { projectReleases } from "../../release/publish/release-source";
 import { readRelease } from "../../release/update/release-mark";
 import { isAccessOff, readLoginFacts } from "../pieces/access/access";
-import { listBuckets, planBucket } from "../pieces/bucket/bucket";
-import { type CloudflareFailure, type CloudflareResult, type Connection, callCloudflare, everyItem, findZones } from "../client";
+import { isJurisdiction, listBuckets, planBucket } from "../pieces/bucket/bucket";
+import { type KeptStorage, type NamedBucket, type OwnBucket, type PartlyBucket, type ReadStorage, readStorageBinding, type StorageAnswer, type StorageKey } from "../pieces/bucket/own-bucket";
+import { type CloudflareFailure, type CloudflareResult, type Connection, callCloudflare, everyItem, findZones, isDenied } from "../client";
 import { planDatabase } from "../pieces/database/database";
-import { INSTALL_OBJECTS } from "../install-objects";
+import { INSTALL_KEYS, INSTALL_OBJECTS, KEY_KINDS } from "../install-objects";
+import type { Bucket } from "../key/rights";
 import { workflowNameOf } from "../../jobs/workflow-name";
 import type { DomainLayout } from "../../../with-domain/layout";
-import { type ListedBinding, readSettled } from "../pieces/variables/variables";
+import { jsonValueOf, type ListedBinding, readSettled } from "../pieces/variables/variables";
 import { readStartedPlace } from "../kind/started-place";
 import { riderOf } from "./waits";
 import { type BoundInstall, readInstallBinding } from "../kind/zone-binding";
@@ -36,27 +41,27 @@ import { type BoundInstall, readInstallBinding } from "../kind/zone-binding";
 /** The name of the install's Worker. */
 const SCRIPT = INSTALL_OBJECTS.worker;
 
-/** The first status that is a failure of Cloudflare's own, which says nothing of the token. */
-const SERVER_FAILURE = 500;
-
 /** Cloudflare's dashboard, where a person does what no API does. */
 const DASHBOARD = "https://dash.cloudflare.com";
 
 /** The buckets of an account as a look that reads none has them: no bucket of poplin's name is told. */
 const NO_BUCKETS: Awaited<ReturnType<typeof listBuckets>> = { ok: true, value: [] };
 
-/** What the Worker of an install is bound to beside its name, each as a person is told it. */
+/** What the Worker of an install is bound to beside its name, each as a person is told it: the bucket is one of two bindings, the install's own or the person's. */
 const BOUND = [
-  { name: INSTALL_OBJECTS.bucketBinding, type: "r2_bucket", told: `${INSTALL_OBJECTS.bucketBinding} (R2 bucket ${INSTALL_OBJECTS.bucket})` },
-  { name: INSTALL_OBJECTS.databaseBinding, type: "d1", told: `${INSTALL_OBJECTS.databaseBinding} (D1 database ${INSTALL_OBJECTS.database})` },
-  { name: INSTALL_OBJECTS.jobsBinding, type: "workflow", told: `${INSTALL_OBJECTS.jobsBinding} (Workflow ${workflowNameOf(SCRIPT)}, class ${INSTALL_OBJECTS.jobsClass})` },
+  {
+    any: [
+      { name: INSTALL_OBJECTS.bucketBinding, type: "r2_bucket" },
+      { name: INSTALL_OBJECTS.storageBinding, type: "json" },
+    ],
+    told: `${INSTALL_OBJECTS.bucketBinding} (R2 bucket ${INSTALL_OBJECTS.bucket}) or ${INSTALL_OBJECTS.storageBinding} (a bucket of your own)`,
+  },
+  { any: [{ name: INSTALL_OBJECTS.databaseBinding, type: "d1" }], told: `${INSTALL_OBJECTS.databaseBinding} (D1 database ${INSTALL_OBJECTS.database})` },
+  { any: [{ name: INSTALL_OBJECTS.jobsBinding, type: "workflow" }], told: `${INSTALL_OBJECTS.jobsBinding} (Workflow ${workflowNameOf(SCRIPT)}, class ${INSTALL_OBJECTS.jobsClass})` },
 ] as const;
 
 /** What a Worker that is not set carries beside those, as a person is told it. */
 const PLACE_TOLD = `${INSTALL_OBJECTS.placeBinding} (plain text: the domain the install was started under, or none)`;
-
-/** The command that takes an install whose Worker has its bindings back, as its sentence names it. */
-const HELD_COMMANDS = { install: "npx poplin install cloudflare", repair: "npx poplin doctor --repair" } as const;
 
 /** A list as a sentence says it. */
 const LISTED = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
@@ -66,10 +71,13 @@ const CONTROL_RUN = /\p{Cc}+/gu;
 
 /** What each state is told in. */
 const WORDS = {
+  badStorage: "This account's Worker has a STORAGE variable that names no bucket this install can use: set it right on the Worker's Settings page, or install again",
+  badKey: "This account's Worker has a binding of a key's name that is no secret, which the install reads as no key: set it right on the Worker's Settings page, or install again",
   token: "Cloudflare refused the account token, or it can access no account.",
   otherAccount: "The account token cannot access that account.",
   unreachable: "Cloudflare gave no valid response.",
   held: `This account has a Worker named ${SCRIPT} that is not marked as poplin's, so nothing changes it. If you just installed or updated poplin, wait a minute and rerun. Otherwise rename it in the Cloudflare dashboard, then rerun.`,
+  twoBuckets: `This account's Worker binds both ${INSTALL_OBJECTS.bucketBinding}, the bucket poplin made, and ${INSTALL_OBJECTS.storageBinding}, a bucket of your own: remove one on the Worker's Bindings page, then rerun`,
   storage: "R2 is not enabled for this account, or the account token cannot use it. Enable R2 in the Cloudflare dashboard, and check that the token has Workers R2 Storage: Edit.",
   loginOff: "Access is not enabled for this account. Open Zero Trust and choose a plan (Free works). Until then nobody can log in.",
   lacks: "The account token lacks",
@@ -78,11 +86,15 @@ const WORDS = {
 /**
  * Where an install goes: under a domain of the person's own, or on the account's free address.
  *
- * `account` is the account a person named, where the token shows more than one. `subdomain` is the name they gave for the account's free address, which an install makes in an account that has none.
+ * `account` is the account a person named, where the token shows more than one, and `subdomain` the name they gave for the account's free address, which an install makes in an account that has none, each with what chose it.
+ * `storage` is where the files go, which an install alone is asked; `storageKey` is the key of a bucket of the person's own where the line gave one, which an install writes and a repair writes anew.
  */
 export type Where =
-  | { readonly kind: "domain"; readonly layout: DomainLayout; readonly account: string | undefined; readonly subdomain: string | undefined }
-  | { readonly kind: "no-domain"; readonly account: string | undefined; readonly subdomain: string | undefined };
+  | { readonly kind: "domain"; readonly layout: DomainLayout; readonly account: Chosen<string> | undefined; readonly subdomain: Chosen<string> | undefined; readonly storage: StorageAnswer; readonly storageKey: StorageKey | undefined }
+  | { readonly kind: "no-domain"; readonly account: Chosen<string> | undefined; readonly subdomain: Chosen<string> | undefined; readonly storage: StorageAnswer; readonly storageKey: StorageKey | undefined };
+
+/** A selector a run was given, and by what: the line, an option or a person's answer to a question, which a command named next repeats; or the variable, which the next run's environment holds as well. */
+export type Chosen<Value> = { readonly value: Value; readonly from: "line" | "variable" };
 
 /** What a token showed: the way to Cloudflare with it, the account the install is in or goes to, and in `runs` the release the code of its Worker states, where one stands and states one. It holds the token, so a place written as JSON writes nothing. */
 export interface Place {
@@ -92,16 +104,50 @@ export interface Place {
   readonly toJSON: () => undefined;
 }
 
+/**
+ * Reads the folder of a bucket of the person's own before an install: empty, held with the line that says so, or unread with the line that says why.
+ *
+ * @param resumed - whether the install was started before, so its own objects hold the folder, and an object it cannot read is moved out, not left for another folder
+ * @param records - whether a database of poplin's name is left in the account: the records it keeps name the install's files, so a held folder beside them is the files', to take with them
+ */
+type HeldFolderLook = (resumed: boolean, records: Records) => Promise<FolderLook>;
+
 /** How a refusal is read, and a permission named, by the table of rights both kinds of install share: the caller hands it over, so this file loads no kind's code. */
-interface Rights {
+export interface Rights {
   /** Whether the provider refused a read for a permission the token lacks, and for nothing else. */
   readonly lacks: (failure: CloudflareFailure) => boolean;
 
   /** The permission a token needs first for one object, as the token form names it. */
   readonly nameOf: (object: "D1 database" | "R2 bucket" | "Access application" | "Worker variable") => string;
 
-  /** Whether the look reads the account's buckets: only where the token it is made with is asked for the storage permission. */
-  readonly buckets: boolean;
+  /** Whether the look reads the account's buckets, and how it reads a refused listing: `needed`, `wanted`, or `none`, as `Buckets` says. */
+  readonly buckets: Buckets;
+
+  /** The look at the folder of a bucket of the person's own before an install; absent where the install goes to R2 or has no key yet. */
+  readonly heldFolder?: HeldFolderLook;
+
+  /** The work the look is for: an install's line names where the files go, and a run that goes on with an unfinished install is held to its choice; a repair's and a removal's read it from the Worker, and a removal's next step takes no storage option. */
+  readonly work: "install" | "repair" | "remove";
+}
+
+/**
+ * How a look reads the account's buckets, as `Rights.buckets` says it: `needed` where the run cannot go on without them, an install on the bucket poplin makes; `wanted` for a removal, whose own plan decides
+ * what a refused listing means, with the data choice in hand, so the look reads a denial as no bucket of poplin's; `none` for a token never asked for the storage permission.
+ */
+export type Buckets = "needed" | "wanted" | "none";
+
+/** Where a Worker's files go, as its bindings say, read once for every reader of the look: a bucket of the person's own, the one poplin made, or `undefined` for a Worker that binds neither. */
+type Stored = StorageAnswer | undefined;
+
+/**
+ * What a Worker of poplin's name is bound to, read once for every reader of its bindings, the look's and the removal's: where its files go, its database, the keys its secrets record;
+ * and `held`, why the Worker holds every run, where it does.
+ */
+export interface Bound {
+  readonly files: { readonly kind: "r2"; readonly bucket: Bucket } | { readonly kind: "s3"; readonly bucket: OwnBucket } | undefined;
+  readonly databaseId: string | undefined;
+  readonly keyBindings: readonly string[];
+  readonly held: string | undefined;
 }
 
 /** What `find` answers. */
@@ -114,13 +160,14 @@ interface Shown {
 }
 
 /** The pages of the dashboard a person is sent to, for one account. */
-function pagesOf(accountId: string): { readonly worker: string; readonly database: string; readonly storage: string; readonly login: string; readonly tokens: string } {
+export function pagesOf(accountId: string): { readonly worker: string; readonly database: string; readonly storage: string; readonly login: string; readonly tokens: string; readonly accountTokens: string } {
   return {
     worker: `${DASHBOARD}/${accountId}/workers/services/view/${SCRIPT}`,
     database: `${DASHBOARD}/${accountId}/workers/d1`,
     storage: `${DASHBOARD}/${accountId}/r2/overview`,
     login: `https://one.dash.cloudflare.com/${accountId}`,
     tokens: `${DASHBOARD}/profile/api-tokens`,
+    accountTokens: `${DASHBOARD}/${accountId}/api-tokens`,
   };
 }
 
@@ -163,7 +210,7 @@ function whichAccount(where: Where, shown: readonly Shown[]): Question<Where> {
     answer: (text): Read<Where> => {
       const account = chosen(text, shown);
 
-      return account === undefined ? { ok: false, why: "refused", refused: "The input is not one of the account token's accounts" } : { ok: true, where: { ...where, account } };
+      return account === undefined ? { ok: false, why: "refused", refused: "The input is not one of the account token's accounts" } : { ok: true, where: { ...where, account: { value: account, from: "line" } } };
     },
   };
 }
@@ -186,7 +233,7 @@ async function accountOf(connection: Connection, where: Where): Promise<string |
   const shown = await accountsOf(connection, where);
   if (!shown.ok) return refusedBy(shown);
 
-  const named = where.account === undefined ? shown.value : shown.value.filter((account) => account.id === where.account);
+  const named = where.account === undefined ? shown.value : shown.value.filter((account) => account.id === where.account?.value);
   const [only] = named;
   if (only !== undefined && named.length === 1) return only.id;
 
@@ -206,7 +253,7 @@ function isNamed(bindings: readonly ListedBinding[]): boolean {
 
 /** What a Worker lacks of the things an install's Worker is bound to, each as a person is told it: the three every one has, and where it was started for on one that is not set. */
 function lackedBy(bindings: readonly ListedBinding[]): string[] {
-  const lacked = BOUND.filter((mark) => !bindings.some((binding) => binding.name === mark.name && binding.type === mark.type)).map((mark) => mark.told);
+  const lacked = BOUND.filter((mark) => !mark.any.some((one) => bindings.some((binding) => binding.name === one.name && binding.type === one.type))).map((mark) => mark.told);
   const unplaced = boundInstall(bindings) === undefined && readStartedPlace(bindings) === undefined;
 
   return unplaced ? [...lacked, PLACE_TOLD] : lacked;
@@ -221,22 +268,67 @@ export function isOwn(bindings: readonly ListedBinding[]): boolean {
   return isNamed(bindings) && lackedBy(bindings).length === 0;
 }
 
+/** A place a command's line carries, as this file and its callers hold it, with what the line gave beside it. */
+type Placed = ({ readonly kind: "domain"; readonly layout: Pick<DomainLayout, "domain"> } | { readonly kind: "no-domain" }) & Partial<Pick<Where, "storage" | "account" | "subdomain">>;
+
+/** What a line gave beside the place, where the place itself is still open: the selectors a stop at the place's question repeats. */
+export type Said = Pick<Where, "account" | "subdomain" | "storage" | "storageKey">;
+
+/** The place alone, as a line names one: none, or a domain by its layout. */
+type PlaceAlone = { readonly kind: "no-domain" } | { readonly kind: "domain"; readonly layout: { readonly domain: string } };
+
 /**
- * The option that names a place again, as a command line gives it.
- *
- * @param where - the place, as a person named it or as a run settled it
- * @returns each word of it: `--no-domain`, or `--domain` and the domain
+ * What a line gave beside the place, as far as it was read, which the line that goes on keeps: the place itself where the line named one, the selectors, where the files go, whole or the bucket named in part,
+ * and the key. What was read whole is a `Said`.
  */
-export function placeWords(where: { readonly kind: "domain"; readonly layout: Pick<DomainLayout, "domain"> } | { readonly kind: "no-domain" }): readonly string[] {
+export type Partly = (PlaceAlone | { readonly kind?: undefined }) & Pick<Where, "account" | "subdomain" | "storageKey"> & { readonly storage?: KeptStorage };
+
+/** The words of the place alone. */
+function placePart(where: PlaceAlone): readonly string[] {
   return where.kind === "domain" ? ["--domain", where.layout.domain] : ["--no-domain"];
 }
 
 /**
- * Why a Worker of the name that is not poplin's own stops a run: a stranger, or an install that lost a binding, which is told with what it lacks and the command that takes it once that is back. Neither is told to be deleted.
+ * The words of a place, as the line of a command named next carries it: the one function every such command gets them from, so that no emitter leaves a selector out.
  *
- * @param where - the place a person named, which the command the sentence names carries
+ * @param where - the place, as a person named it or as a run settled it, with each selector the line gave
+ * @returns `--no-domain`, or `--domain` and the domain; then each selector the line chose (an account; on an install's line a subdomain), and on an install's line every storage option
  */
-function heldBy(bindings: readonly ListedBinding[], where: Where): Pick<Extract<FoundHere, { readonly state: "held" }>, "words" | "after"> {
+export function placeWords(where: Placed | Partly, work: "install" | "repair" | "remove"): readonly string[] {
+  // What was given beside a place still open is worded without the place: the run that goes on asks for the place, or is given it, and keeps the rest.
+  const place = "kind" in where && where.kind !== undefined ? placePart(where) : [];
+  // A selector the line chose is repeated, so the next run never lands where the environment says; one the variable chose is the next run's environment too. The subdomain is an install's option alone.
+  const account = chosenWords("--account", where.account);
+  const subdomain = work === "install" ? chosenWords("--subdomain", where.subdomain) : [];
+
+  return work === "install" ? [...place, ...account, ...subdomain, ...storageWords(where.storage)] : [...place, ...account];
+}
+
+/** The option of a selector, where the line chose it; nothing where the variable did, or nothing did. */
+function chosenWords(flag: string, chosen: Chosen<string> | undefined): readonly string[] {
+  return chosen?.from === "line" ? optionWords(flag, chosen.value) : [];
+}
+
+/**
+ * The options that say where the files go, as an install's line takes them, every one written, so that no variable of the environment stands in for one; none where the place says nothing of the files,
+ * and of a bucket named in part the options it was named by.
+ */
+function storageWords(storage: Partly["storage"]): readonly string[] {
+  if (storage === undefined) return [];
+
+  if (storage.kind === "r2") return ["--storage", "r2"];
+
+  const bucket: PartlyBucket = "named" in storage ? storage.named : storage.bucket;
+  const options = [["--storage", "s3"], ["--bucket", bucket.bucket], ["--endpoint", bucket.endpoint], ["--region", bucket.region], ["--addressing", bucket.addressing], ["--prefix", bucket.prefix]] as const;
+
+  return options.flatMap(([flag, value]) => (value === undefined ? [] : optionWords(flag, value)));
+}
+
+/**
+ * Why a Worker of the name that is not poplin's own stops a run: a stranger, or an install that lost a binding, which is told with what it lacks and which run takes it once that is back. Neither is told to be deleted.
+ * The sentence names no command line: the CLI names the run's, at the place of the run with the choices of its line, as `after` says which.
+ */
+function heldBy(bindings: readonly ListedBinding[]): Pick<Extract<FoundHere, { readonly state: "held" }>, "words" | "after"> {
   if (!isNamed(bindings)) return { words: WORDS.held, after: "again" };
 
   const lacked = lackedBy(bindings);
@@ -245,7 +337,7 @@ function heldBy(bindings: readonly ListedBinding[], where: Where): Pick<Extract<
   const after = boundInstall(bindings) === undefined ? "install" : "repair";
   const words =
     `This account has a Worker named ${SCRIPT} that is marked as poplin's but lacks ${LISTED.format(lacked)}. It looks like an install redeployed manually. ` +
-    `Keep it: it may hold the install's keys. Restore ${back} on the Worker's Bindings page, then run ${[HELD_COMMANDS[after], ...placeWords(where)].join(" ")}.`;
+    `Keep it: it may hold the install's keys. Restore ${back} on the Worker's Bindings page, then run the ${after} again.`;
 
   return { words, after };
 }
@@ -253,17 +345,10 @@ function heldBy(bindings: readonly ListedBinding[], where: Where): Pick<Extract<
 /**
  * Read a JSON variable of a Worker, which Cloudflare lists as text or already read.
  *
- * @returns its value; `undefined` for a Worker with no such variable, and for text that is no JSON
+ * @returns its value; `undefined` for a Worker with no such variable; text that is no JSON as it is, which a reader of the value refuses
  */
 export function jsonOf(bindings: readonly ListedBinding[], name: string): unknown {
-  const json = bindings.find((binding) => binding.name === name && binding.type === "json")?.json;
-  if (typeof json !== "string") return json;
-
-  try {
-    return JSON.parse(json);
-  } catch {
-    return undefined;
-  }
+  return jsonValueOf(bindings.find((binding) => binding.name === name && binding.type === "json")?.json);
 }
 
 /**
@@ -278,6 +363,104 @@ export function boundInstall(bindings: readonly ListedBinding[]): BoundInstall |
   return install.value;
 }
 
+/**
+ * The Worker's record of its keys: the key bindings it holds, each a secret of the key's name. A binding of a key's name that is no secret is no record and no key the Worker reads, so the Worker is held for it,
+ * as for a variable of the wrong shape; nothing vouches for a token by it.
+ */
+function keyBindingsOf(bindings: readonly ListedBinding[]): { readonly ok: true; readonly value: readonly string[] } | { readonly ok: false; readonly binding: string } {
+  const names: readonly string[] = KEY_KINDS.map((kind) => INSTALL_KEYS[kind].binding);
+  const wrong = bindings.find((binding) => names.includes(binding.name) && binding.type !== "secret_text");
+  if (wrong !== undefined) return { ok: false, binding: wrong.name };
+
+  return { ok: true, value: names.filter((name) => bindings.some((binding) => binding.name === name)) };
+}
+
+/**
+ * Read the `STORAGE` variable of a Worker, as the Worker reads it: a binding of the name that is no JSON variable names no bucket either.
+ *
+ * @returns the bucket, or why the variable names none; `absent` for a Worker with no binding of the name
+ */
+export function storageBindingOf(bindings: readonly ListedBinding[]): ReadStorage {
+  const binding = bindings.find((one) => one.name === INSTALL_OBJECTS.storageBinding);
+  if (binding !== undefined && binding.type !== "json") return { ok: false, refusal: "bad-shape" };
+
+  return readStorageBinding(jsonOf(bindings, INSTALL_OBJECTS.storageBinding));
+}
+
+/** Whether a Worker binds anything under the name of the bucket poplin makes: the Worker refuses to start with one of any type beside `STORAGE`, so the name is what counts. */
+export function bindsMadeBucket(bindings: readonly ListedBinding[]): boolean {
+  return bindings.some((binding) => binding.name === INSTALL_OBJECTS.bucketBinding);
+}
+
+/**
+ * Where the files of a Worker go, as its `STORAGE` variable or its `SITES` binding says: a bucket of the person's own, or the bucket poplin made as the binding names it, with its jurisdiction;
+ * nothing where neither is bound, a variable under the bucket's name being no bucket.
+ */
+function filesOf(storage: ReadStorage, bindings: readonly ListedBinding[]): Bound["files"] {
+  if (storage.ok) return { kind: "s3", bucket: storage.value };
+
+  const bound = bindings.find((binding) => binding.name === INSTALL_OBJECTS.bucketBinding && binding.type === "r2_bucket");
+  if (bound === undefined) return undefined;
+
+  return { kind: "r2", bucket: { name: bound.bucket_name ?? INSTALL_OBJECTS.bucket, ...(bound.jurisdiction === undefined ? {} : { jurisdiction: bound.jurisdiction }) } };
+}
+
+/**
+ * Why a Worker of poplin's name holds every run, whatever else it lacks: a STORAGE variable that names no bucket this install can use, both buckets bound at once, or a binding of a key's name that is no secret;
+ * `undefined` for none of these.
+ */
+function heldReason(storage: ReadStorage, bindings: readonly ListedBinding[], keys: ReturnType<typeof keyBindingsOf>): string | undefined {
+  if (!storage.ok && storage.refusal !== "absent") return `${WORDS.badStorage} (${storage.refusal})`;
+
+  if (storage.ok && bindsMadeBucket(bindings)) return WORDS.twoBuckets;
+
+  return keys.ok ? undefined : `${WORDS.badKey} (${keys.binding})`;
+}
+
+/**
+ * Read what a Worker of poplin's name is bound to, once: the look and the removal take this one description, so no reader parses a binding apart from the others, and the removal reads it anew before it changes anything.
+ * A run that goes on with the Worker reads and makes its bucket as the binding names it, where it binds it: one made under poplin's name in the account's own jurisdiction beside it would be a second bucket, which no removal reads as the install's.
+ */
+export function boundOf(bindings: readonly ListedBinding[]): Bound {
+  const storage = storageBindingOf(bindings);
+  const database = bindings.find((binding) => binding.name === INSTALL_OBJECTS.databaseBinding && binding.type === "d1");
+  const keys = keyBindingsOf(bindings);
+
+  return { files: filesOf(storage, bindings), databaseId: database?.database_id, keyBindings: keys.ok ? keys.value : [], held: heldReason(storage, bindings, keys) };
+}
+
+/**
+ * Where the files of a Worker go, as the place a run goes on with carries it: the bucket of the person's own without the install's own decision, or the bucket poplin made,
+ * with how the Worker binds it where that is otherwise than the install makes it: by another name, or in a jurisdiction.
+ */
+function storedOf(files: Bound["files"]): Stored {
+  if (files === undefined) return undefined;
+
+  if (files.kind === "r2") return files.bucket.name === INSTALL_OBJECTS.bucket && files.bucket.jurisdiction === undefined ? { kind: "r2" } : { kind: "r2", bound: files.bucket };
+
+  const { direct_uploads: _, ...bucket } = files.bucket;
+
+  return { kind: "s3", bucket };
+}
+
+/** Whether two places are one: both without a domain, or both under the same domain. */
+export function samePlace(one: Where, other: Where): boolean {
+  return one.kind === "domain" ? other.kind === "domain" && other.layout.domain === one.layout.domain : other.kind !== "domain";
+}
+
+/**
+ * The place a run goes on with at a Worker, which every command named next carries: where the Worker answers, as its `ZONE` says once it is set, else where its first upload says it was started for,
+ * else the place named; where the files go as the Worker says it, or as the line said where it says nothing; and no key, which the command reads or asks for on its own.
+ */
+export function placeAt(bindings: readonly ListedBinding[], where: Where, stored: Stored): Where {
+  const kept = { account: where.account, subdomain: where.subdomain, storage: stored ?? where.storage, storageKey: undefined } as const;
+  const bound = boundInstall(bindings);
+  const at = bound === undefined ? readStartedPlace(bindings) : bound;
+  if (at?.kind === "domain") return { kind: "domain", layout: at.layout, ...kept };
+
+  return at === undefined ? { ...where, ...kept } : { kind: "no-domain", ...kept };
+}
+
 /** Where a set install's dashboard is; `undefined` for a Worker that is not set. */
 function dashboardOf(bindings: readonly ListedBinding[]): string | undefined {
   const install = boundInstall(bindings);
@@ -286,21 +469,24 @@ function dashboardOf(bindings: readonly ListedBinding[]): string | undefined {
   return `https://${install.kind === "domain" ? install.layout.adminHostname : install.layout.adminHost}`;
 }
 
-/** Say that an install that was started and not finished was started for another place than the one a person named, with the option that names its own; `undefined` where the two are one. */
-function startedElsewhere(bindings: readonly ListedBinding[], where: Where): Pick<Extract<FoundHere, { readonly why: "other_place" }>, "words" | "give"> | undefined {
-  const started = readStartedPlace(bindings);
-  if (started === undefined) return undefined;
-
-  if (started.kind === "no-domain") {
-    const give = "--no-domain";
-
-    return where.kind === "domain" ? { words: `This account has an incomplete install without a domain. Pass ${give}.`, give } : undefined;
+/**
+ * Say that an install that was started and not finished goes on at another place than the one a person named, or with its files elsewhere than the line says, with the whole line that goes on; `undefined` where the two agree.
+ *
+ * @param at - the place the install goes on at, as the Worker says it
+ * @param work - the work of the look: an install's line names where the files go, which a repair's and a removal's cannot disagree with; the line told to pass is a removal's own where the look is one, and an install's otherwise
+ */
+function elsewhere(at: Where, where: Where, stored: Stored, work: Rights["work"]): Pick<Extract<FoundHere, { readonly why: "other_place" }>, "words" | "where"> | undefined {
+  const give = placeWords(at, work === "remove" ? "remove" : "install").join(" ");
+  const domain = at.kind === "domain" ? at.layout.domain : undefined;
+  if (!samePlace(at, where)) {
+    return { words: `This account has an incomplete install ${domain === undefined ? "without a domain" : `under ${domain}`}. Pass ${give}.`, where: at };
   }
 
-  const named = where.kind === "domain" && where.layout.domain === started.domain;
-  const give = `--domain ${started.domain}`;
+  if (work !== "install" || stored === undefined) return undefined;
 
-  return named ? undefined : { words: `This account has an incomplete install under ${started.domain}. Pass ${give}.`, give };
+  if (stored.kind === "s3" && !sameBucket(stored.bucket, where.storage)) return { words: `This account has an incomplete install whose files go to ${bucketText(stored.bucket)}. Pass ${give}.`, where: at };
+
+  return stored.kind === "r2" && where.storage.kind === "s3" ? { words: `This account has an incomplete install whose files go to the bucket poplin made. Pass ${give}.`, where: at } : undefined;
 }
 
 /** A whole install at its dashboard's address: the release its place read off its bindings, and the newest release the project's website names. */
@@ -323,37 +509,63 @@ function blocksOf(reads: { readonly databases: CloudflareResult<unknown>; readon
   return blocked;
 }
 
-/** An account with no Worker of poplin's: nothing there, or data of poplin's names that an earlier install may have left. */
-function withoutWorker(place: Place, notes: readonly Blocked[], held: { readonly database: boolean; readonly bucket: boolean }): FoundHere {
-  if (!held.database && !held.bucket) return { state: "none", place, notes };
+/** What the look into the folder of a bucket of the person's own found: nothing, objects with the line that says so, or no answer with the line that says why. */
+export type FolderLook = { readonly kind: "empty" } | { readonly kind: "held"; readonly words: string } | { readonly kind: "unread"; readonly words: string };
+
+/** What an account with no Worker holds beside the folder of a bucket of the person's own: records of poplin's name, which say where the install's files are. */
+export interface Records {
+  readonly database: boolean;
+}
+
+/** An account with no Worker of poplin's: nothing there, or data of poplin's names that an earlier install may have left, or objects under the folder of a bucket of the person's own. */
+function withoutWorker(place: Place, notes: readonly Blocked[], held: { readonly database: boolean; readonly bucket: boolean; readonly folder: string | undefined }): FoundHere {
+  if (!held.database && !held.bucket && held.folder === undefined) return { state: "none", place, notes };
 
   const pages = pagesOf(place.accountId);
   const things = [...(held.database ? [`a D1 database named ${INSTALL_OBJECTS.database}`] : []), ...(held.bucket ? [`an R2 bucket named ${INSTALL_OBJECTS.bucket}`] : [])].join(" and ");
   const both = held.database && held.bucket;
-  const words = `This account has ${things} but no poplin Worker. ${both ? "They" : "It"} may hold an earlier install's sites and records. ${both ? "They are" : "It is"} matched by name only.`;
+  const account = things === "" ? undefined : `This account has ${things} but no poplin Worker. ${both ? "They" : "It"} may hold an earlier install's sites and records. ${both ? "They are" : "It is"} matched by name only.`;
+  const words = [account, held.folder].filter((part) => part !== undefined).join(" ");
+  // The folder alone has no page at Cloudflare to clear it at: the words say the ways out.
+  const page = held.database ? pages.database : undefined;
+  const address = page ?? (held.bucket ? pages.storage : undefined);
 
-  return { state: "leftover", place, notes, words, address: held.database ? pages.database : pages.storage };
+  return address === undefined ? { state: "leftover", place, notes, words } : { state: "leftover", place, notes, words, address };
 }
 
-/** What stands in an account with no install, or an unfinished one: the data of poplin's names, and what stops a run before it changes anything. */
-async function standing(place: Place, started: boolean, rights: Rights): Promise<FoundHere> {
+/**
+ * What stands in an account with no install, or an unfinished one: the data of poplin's names, and what stops a run before it changes anything.
+ *
+ * @param started - the place an unfinished install goes on at; `undefined` for an account with no Worker
+ * @param buckets - how the account's buckets are read: never for a start whose Worker keeps its files in a bucket of the person's own, which has no bucket at Cloudflare
+ */
+async function standing(place: Place, started: Where | undefined, rights: Rights, buckets: Buckets): Promise<FoundHere> {
   const { connection, accountId } = place;
   const databases = await callCloudflare(connection, (api) => Array.fromAsync(new BaseDatabase(api).list({ account_id: accountId, name: INSTALL_OBJECTS.database })));
-  const buckets = rights.buckets ? await listBuckets(connection, accountId) : NO_BUCKETS;
+  // A started install's bucket is the one its Worker binds, where it binds it; one bound beyond the API's jurisdictions is read in the account's own here, for the rights alone, and the install's own row says why it cannot go on.
+  const bound = started?.storage.kind === "r2" ? started.storage.bound : undefined;
+  const jurisdiction = bound?.jurisdiction !== undefined && isJurisdiction(bound.jurisdiction) ? bound.jurisdiction : undefined;
+  const read = buckets === "none" ? NO_BUCKETS : await listBuckets(connection, accountId, jurisdiction, bound?.name);
+  // With no Worker to say the files were in the bucket poplin makes, a denied listing, R2 off or a token without the right, says only that none is read: the removal goes on without one.
+  const listed = buckets === "wanted" && !read.ok && isDenied(read) ? NO_BUCKETS : read;
   const login = await readLoginFacts(connection, accountId);
-  const unanswered = [databases, buckets, login].flatMap((read) => (!read.ok && (read.failure !== "refused" || read.status >= SERVER_FAILURE) ? [read] : []))[0];
+  const unanswered = [databases, listed, login].flatMap((answer) => (!answer.ok && !isDenied(answer) ? [answer] : []))[0];
   if (unanswered !== undefined) return refusedBy(unanswered);
 
-  const blocked = blocksOf({ databases, buckets, login }, accountId, rights);
-  if (blocked.length > 0 || !databases.ok || !buckets.ok) return { state: "blocked", blocked };
+  const blocked = blocksOf({ databases, buckets: listed, login }, accountId, rights);
+  if (blocked.length > 0 || !databases.ok || !listed.ok) return { state: "blocked", blocked };
 
   const notes: Blocked[] = login.ok ? [] : [{ what: "login_off", words: WORDS.loginOff, address: pagesOf(accountId).login }];
-  if (started) return { state: "started", place, notes };
-
   const database = planDatabase(databases.value).some((step) => step.kind === "leave");
-  const bucket = planBucket(buckets.value).some((step) => step.kind === "leave");
+  const folder: FolderLook = rights.heldFolder === undefined ? { kind: "empty" } : await rights.heldFolder(started !== undefined, { database });
+  // An unread folder is not an empty one: a run, new or resumed, would write beside what it could not see. A resumed run's own objects hold the folder, which stops nothing.
+  if (folder.kind === "unread") return { state: "refused", why: "unreachable", words: folder.words };
 
-  return withoutWorker(place, notes, { database, bucket });
+  if (started !== undefined) return { state: "started", place, notes, where: started };
+
+  const bucket = planBucket(listed.value).some((step) => step.kind === "leave");
+
+  return withoutWorker(place, notes, { database, bucket, folder: folder.kind === "held" ? folder.words : undefined });
 }
 
 /**
@@ -364,7 +576,7 @@ async function standing(place: Place, started: boolean, rights: Rights): Promise
  * @returns what is there, as one value; a token that is refused or shows no such domain, an install that was started for another place, and an account whose storage is off or whose token lacks a needed permission, are states of their own
  */
 export async function findInstall(token: Token, where: Where, reach: Reach, rights: Rights): Promise<Found<Where, Place>> {
-  const connection: Connection = { key: token, fetch: reach.fetch, sleep: reach.sleep, ride: riderOf(reach.sleep) };
+  const connection: Connection = { key: token, fetch: reach.fetch, sleep: reach.sleep, ride: riderOf(reach.sleep), stopped: reach.stopped, now: reach.now };
   const accountId = await accountOf(connection, where);
   if (typeof accountId !== "string") return accountId;
 
@@ -372,14 +584,36 @@ export async function findInstall(token: Token, where: Where, reach: Reach, righ
   if (!bindings.ok) return rights.lacks(bindings) ? { state: "blocked", blocked: [rightLacking(rights, "Worker variable", accountId)] } : refusedBy(bindings);
 
   const place: Place = { connection, accountId, runs: bindings.value === undefined ? undefined : readRelease(bindings.value), toJSON: () => undefined };
-  if (bindings.value === undefined) return standing(place, false, rights);
+  if (bindings.value === undefined) return standing(place, undefined, rights, rights.buckets);
 
-  if (!isOwn(bindings.value)) return { state: "held", ...heldBy(bindings.value, where), address: pagesOf(accountId).worker };
+  const bound = boundOf(bindings.value);
+  const stored = storedOf(bound.files);
+  const named = isNamed(bindings.value);
+  // Only a Worker marked as poplin's says where a run goes on: a stranger's bindings change neither the place nor the storage of the command named next.
+  const at = named ? placeAt(bindings.value, where, stored) : { ...where, storageKey: undefined };
+  const worker = pagesOf(accountId).worker;
+  // A binding of the wrong shape stops every run at a Worker of poplin's, bindings missing or not: a repair would mend the wrong install, and an install would go on beside it.
+  if (named && bound.held !== undefined) return { state: "held", words: bound.held, after: "again", where: at, address: worker };
+
+  if (!isOwn(bindings.value)) return { state: "held", ...heldBy(bindings.value), where: at, address: worker };
 
   const address = dashboardOf(bindings.value);
   if (address !== undefined) return wholeAt(place, address, reach);
 
-  const other = startedElsewhere(bindings.value, where);
+  const other = elsewhere(at, where, stored, rights.work);
 
-  return other === undefined ? standing(place, true, rights) : { state: "refused", why: "other_place", ...other };
+  return other === undefined ? standing(place, at, rights, bucketsOf(rights.buckets, stored)) : { state: "refused", why: "other_place", ...other };
+}
+
+/**
+ * How the buckets are read for a started Worker: never where its files are in a bucket of the person's own, which has none at Cloudflare; else as the work asked,
+ * since whether a removal goes on without the list is its own plan's to decide, with the data choice in hand.
+ */
+function bucketsOf(buckets: Buckets, stored: Stored): Buckets {
+  return stored?.kind === "s3" ? "none" : buckets;
+}
+
+/** Whether a bucket of the person's own is the one a line names: the same bucket, reached the same way, under the same folder. */
+function sameBucket(stored: NamedBucket, named: StorageAnswer): boolean {
+  return named.kind === "s3" && dequal(stored, named.bucket);
 }

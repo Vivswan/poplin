@@ -29,7 +29,7 @@ import type { Connection } from "../install/client";
 import { type DomainLayout, privateSitesPattern } from "../../with-domain/layout";
 import { type BoundInstall, readInstallBinding } from "../install/kind/zone-binding";
 import { createPathPlug, givePathKey } from "../../without-domain/path-plug";
-import { createDomainPlug, giveKey } from "../../with-domain/zone-plug";
+import { createDomainPlug, giveKey, type PlacedStorage } from "../../with-domain/zone-plug";
 
 /** The guard rules of an install with no zone: there is none to write, so a change of their settings is carried the moment it is stored. None is left waiting, and none is noted as a problem. */
 const NO_RULES: RulesFollow = { holdsKey: () => true, push: async () => ({ ok: true, rules: "none" }) };
@@ -48,12 +48,13 @@ const REFUSALS = {
 /** What a hostname is answered as: the dashboard and its open paths, or a site. */
 type HostPart = "admin" | "site";
 
-/** The Worker's own place at Cloudflare, the two keys the install keeps, and the clock a new upload key is dated by. */
+/** The Worker's own place at Cloudflare, the two keys the install keeps, where it keeps its files, and the clock a new upload key is dated by. */
 interface Own {
   readonly accountId: string;
   readonly script: string;
   readonly kept: KeptKey | undefined;
   readonly uploadKey: UploadKey | undefined;
+  readonly storage: PlacedStorage;
   readonly fetch: Connection["fetch"] | undefined;
   readonly now: () => number;
 }
@@ -93,11 +94,11 @@ export interface InstallHosts {
 /** The hosts a binding names, or what is wrong with it: `absent`, or the rule it breaks followed by a sentence. */
 type ReadHosts = { readonly ok: true; readonly value: InstallHosts } | { readonly ok: false; readonly refusal: string };
 
-/** What a plug of either kind is told of the Worker: where it is, how calls are sent, the clock, and the id of the upload key it holds. */
-function placedOf(own: Own): Pick<Own, "accountId" | "script" | "fetch" | "now"> & { readonly uploadKeyId: string | undefined } {
-  const { accountId, script, fetch, now, uploadKey } = own;
+/** What a plug of either kind is told of the Worker: where it is, how calls are sent, the clock, where its files are, and the id of the upload key it holds. */
+function placedOf(own: Own): Pick<Own, "accountId" | "script" | "fetch" | "now" | "storage"> & { readonly uploadKeyId: string | undefined } {
+  const { accountId, script, fetch, now, uploadKey, storage } = own;
 
-  return { accountId, script, fetch, now, uploadKeyId: uploadKey?.id };
+  return { accountId, script, fetch, now, storage, uploadKeyId: uploadKey?.id };
 }
 
 function domainHosts(layout: DomainLayout): InstallHosts {

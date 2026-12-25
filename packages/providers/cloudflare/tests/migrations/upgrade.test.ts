@@ -293,8 +293,9 @@ describe.each(["domain", "account address"] as const)("the live upgrade of an in
   test("an install that stands is removed by this commit's own poplin uninstall, the files and the database with it, before the older build's install runs once, on an account that holds none", async () => {
     const ran = await upgrade(kind, { standing: true, install: 3 });
     const removed = ran.removal.filter((line) => line.endsWith(": removed") || line.includes(": removed ("));
+    const data = removed.filter((line) => line.startsWith("R2 bucket: ") || line.startsWith("D1 database: "));
 
-    expect([ran.removal[0], ran.removal.at(-1), removed.slice(-2), ran.handed]).toEqual([START_OVER, `Removal: ${removed.length} kinds in 0 seconds`, ["R2 bucket: removed (0 in it)", "D1 database: removed (0 in it)"], NO_INSTALL]);
+    expect([ran.removal[0], ran.removal.at(-1), data, ran.handed]).toEqual([START_OVER, `Removal: ${removed.length} kinds in 0 seconds`, ["R2 bucket: removed (0 in it)", "D1 database: removed (0 in it)"], NO_INSTALL]);
     expect([ran.code, ran.installs, ran.lines]).toEqual([1, 1, ["::error::The upgrade could not be checked: the older build's own install ended with exit code 3."]]);
   });
 
@@ -426,6 +427,6 @@ describe("the wait for this commit's version", () => {
       return says(asked - 1);
     };
 
-    expect([await awaitVersion(COMMIT, asking, { reach: { fetch: async () => new Response(), now: () => now, sleep }, sleep }), asked]).toEqual([ended, requests]);
+    expect([await awaitVersion(COMMIT, asking, { reach: { fetch: async () => new Response(), fetchDespiteStop: async () => new Response(), stopped: new AbortController().signal, now: () => now, sleep }, sleep }), asked]).toEqual([ended, requests]);
   });
 });

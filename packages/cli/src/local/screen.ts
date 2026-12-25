@@ -5,6 +5,7 @@
 //
 // The result goes to stdout and everything else to stderr, so a pipe takes the result alone.
 
+import { JSON_STRING } from "../commands/line/util";
 import { Readline } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { styleText } from "node:util";
@@ -12,7 +13,6 @@ import { styleText } from "node:util";
 import { getColumns, isAccessible } from "@clack/core";
 import { confirm, isCancel, log, password, select, spinner, text, updateSettings } from "@clack/prompts";
 import { Help } from "commander";
-import { type ConsolaInstance, createConsola, LogLevels } from "consola";
 import libraryWidth from "fast-string-width";
 import stringWidth from "string-width";
 
@@ -51,6 +51,70 @@ const STOP_KEYS: ReadonlySet<string> = new Set(["\u0003", "\u001b", END_OF_INPUT
 
 /** The library's folding of a text at its spaces, measured in the cells of a terminal. It breaks no word: one wider than the line stands alone on a row. */
 const FOLDER = Object.assign(new Help(), { minWidthToWrap: MIN_FOLD, displayWidth: (shown: string): number => stringWidth(shown) });
+
+/** A span a line keeps whole, whatever it holds: a name as JSON quotes it, or a word as the shell takes it, between single quotes with a space or the line's edge before it and a space, the edge, or a sentence's mark after it. */
+const KEPT_SPAN = new RegExp(`(${JSON_STRING}|(?<!\\S)'[^']*'(?=[\\s.,;:)\\]!?]|$))`);
+
+/** The mark and the colour each tone is shown with: every marked line is written by this module, by its tone, so that no logging library's formatting reaches what a line holds, a pair of backticks in a name among it. */
+const MARKS: Readonly<Record<Exclude<Tone, "plain" | "laid">, readonly [mark: string, colour: "green" | "cyan" | "yellow" | "red"]>> = {
+  done: ["\u2714", "green"],
+  note: ["\u2139", "cyan"],
+  warning: ["\u26a0", "yellow"],
+  error: ["\u2716", "red"],
+};
+
+/** Whether a line holds a span it keeps whole: such a line is folded by this module with the span unbroken, since the library's folder breaks and trims at its own breaks. */
+function holdsSpan(line: string): boolean {
+  return KEPT_SPAN.test(line);
+}
+
+/**
+ * The words of a line that holds a span, with the whitespace between them: a word is a run of characters with no whitespace in it, a span and what touches it, punctuation or a bracket, one word.
+ *
+ * @returns the words, and the run of whitespace before each word but the first, so a gutter between two words on one row stays as it was
+ */
+function wordsWithSpans(line: string): { readonly words: string[]; readonly gaps: string[] } {
+  const words: string[] = [];
+  const gaps: string[] = [];
+  let word = "";
+  for (const [index, piece] of line.split(KEPT_SPAN).entries()) {
+    if (index % 2 === 1) {
+      word += piece;
+      continue;
+    }
+
+    for (const part of piece.split(/(\s+)/).filter((one) => one !== "")) {
+      if (/^\s+$/.test(part)) {
+        words.push(word);
+        gaps.push(part);
+        word = "";
+      } else word += part;
+    }
+  }
+  words.push(word);
+
+  return { words, gaps };
+}
+
+/**
+ * Fold a line that holds a span to a width, at the whitespace outside its spans, each span one unbreakable word with what touches it; the whitespace between two words on one row stays as it was.
+ *
+ * @returns the rows, each as wide as the width allows; a word wider than the width stands alone on its row
+ */
+function foldedWithSpans(line: string, width: number): string[] {
+  const { words, gaps } = wordsWithSpans(line);
+  const rows: string[] = [];
+  let row = words[0] ?? "";
+  for (const [at, word] of words.slice(1).entries()) {
+    const next = `${row}${gaps[at] ?? " "}${word}`;
+    if (row.trim() !== "" && stringWidth(next) > width) {
+      rows.push(row);
+      row = word;
+    } else row = next;
+  }
+
+  return [...rows, row];
+}
 
 /** The look where nobody watches: plain lines of at most the assumed width. */
 export const PLAIN_LOOK: Look = { width: ASSUMED_WIDTH, colour: false };
@@ -143,6 +207,7 @@ interface Said {
 
 /** A piece of work that the spinner draws on one row of the terminal. */
 interface Drawn {
+  /** Tells a drawn piece from a said one. */
   readonly draws: true;
 
   /** Whether a line took the row in this turn, and the work has not said since that it goes on. */
@@ -172,8 +237,10 @@ interface Spinning {
  * So a piece that is one of the first two, whoever wrote it, is held until the next piece comes.
  */
 class Joined extends Writable {
+  /** The terminal's stream the pieces go to. */
   readonly #to: NodeJS.WriteStream;
 
+  /** The pieces held back until the next one comes. */
   #held = "";
 
   constructor(to: NodeJS.WriteStream) {
@@ -205,20 +272,6 @@ class Joined extends Writable {
   }
 }
 
-/** Write one line through consola, by its tone. An error and a warning are kept on one line, with no badge. */
-function say(consola: ConsolaInstance, tone: Tone, line: string): void {
-  const ways: Readonly<Record<Tone, () => void>> = {
-    done: () => consola.success(line),
-    note: () => consola.info(line),
-    warning: () => consola.warn({ message: line, badge: false }),
-    error: () => consola.error({ message: line, badge: false }),
-    plain: () => consola.log(line),
-    laid: () => consola.log(line),
-  };
-
-  ways[tone]();
-}
-
 /**
  * Fold one line to a width, at its spaces.
  *
@@ -228,11 +281,15 @@ function say(consola: ConsolaInstance, tone: Tone, line: string): void {
 function folded(line: string, width: number, hang: number | undefined): string[] {
   if (stringWidth(line) <= width) return [line];
 
+  // A line that holds a span is folded here, the span whole: the library's folder breaks and trims at its own breaks.
+  const breaker = holdsSpan(line) ? foldedWithSpans : (text: string, room: number): string[] => FOLDER.boxWrap(text, room).split("\n");
   const indent = hang ?? line.length - line.trimStart().length;
   const head = line.slice(0, indent);
-  if (stringWidth(head) !== indent || width - indent < MIN_FOLD) return FOLDER.boxWrap(line, width).split("\n");
+  // A span that fits the terminal but not under the line's column is folded at the full width, so a row holding it never overflows the terminal.
+  const widest = holdsSpan(line) ? Math.max(...wordsWithSpans(line.slice(indent)).words.map((word) => stringWidth(word))) : 0;
+  if (stringWidth(head) !== indent || width - indent < MIN_FOLD || widest > width - indent) return breaker(line, width);
 
-  const [first = "", ...rest] = FOLDER.boxWrap(line.slice(indent), width - indent).split("\n");
+  const [first = "", ...rest] = breaker(line.slice(indent), width - indent);
 
   return [`${head}${first}`, ...rest.map((row) => `${" ".repeat(indent)}${row}`)];
 }
@@ -303,18 +360,16 @@ function writer(stream: NodeJS.WriteStream, colour: boolean): (tone: Tone, line:
   const laid = (text: string): void => void stream.write(`${stream.isTTY === true && stream.columns !== undefined ? foldedText(text, stream.columns) : text}\n`);
   if (!colour) return (tone, line, hang) => (tone === "laid" ? laid(line) : plain(line, hang));
 
-  // Every level goes to the one stream, with a mark, each line as often as it is said and no wider than the terminal: which stream a line is for and whether it shows are the caller's choice, whatever the environment says.
-  // The options stand in a constant because the types TypeScript reads are the browser build's, which name no `fancy`.
-  const marked = { fancy: true, level: LogLevels.info, throttle: 0, stdout: stream, stderr: stream, formatOptions: { date: false, compact: true, columns: width() } };
-  const consola = createConsola(marked);
-
+  // Every marked line goes to the one stream with its tone's mark, as often as it is said and no wider than the terminal, written by this module: which stream a line is for and whether it shows are the caller's choice,
+  // whatever the environment says, and what a line holds reaches the terminal as it is.
   return (tone, line, hang) => {
     if (tone === "laid") return laid(line);
     if (tone === "plain") return plain(line, hang);
 
     const [first = "", ...rest] = folded(line, width() - MARK_WIDTH, hang);
+    const [mark, paint] = MARKS[tone];
 
-    say(consola, tone, [first, ...rest.map((row) => `${" ".repeat(MARK_WIDTH)}${row}`)].join("\n"));
+    stream.write(`${styleText(paint, mark, ALWAYS)} ${[first, ...rest.map((row) => `${" ".repeat(MARK_WIDTH)}${row}`)].join("\n")}\n`);
   };
 }
 

@@ -13,6 +13,7 @@
 //   rounds of jobs running    GET .../workflows/{name}/instances?status=running, the install's own Workflow            now
 //
 // The free limits are the account's, so every figure but the last is of the whole account, whatever else runs in it.
+// An install whose files are in a bucket of the person's own asks the two questions of R2 not at all: it has no bucket at Cloudflare, and the Usage screen shows the bytes its own records count.
 // Cloudflare answers nothing of a query when one dataset in it fails, so each dataset is asked for by itself: one that gives nothing leaves its figures out and the others stand.
 // https://developers.cloudflare.com/analytics/graphql-api/
 
@@ -137,6 +138,9 @@ interface Asking {
 
   /** The name of the install's own Workflow, which runs its jobs. */
   readonly workflow: string;
+
+  /** Whether the install keeps its files in a bucket at Cloudflare, whose figures are asked for; `false` for a bucket of the person's own. */
+  readonly bucket: boolean;
 }
 
 /** Why an answer Cloudflare sent holds no groups: the key may not read the dataset, or the answer is none this code can read. */
@@ -171,7 +175,11 @@ function refused<Value>(asked: Asked<Value>): asked is KeyRefusal {
   return typeof asked === "string";
 }
 
-/** Why no figure can be shown, where that is so: the install keeps no key or Cloudflare no longer takes it, whatever else answered, or no question came back with a value. */
+/**
+ * Why no figure can be shown, where that is so: the install keeps no key or Cloudflare no longer takes it, whatever else answered, or no question came back with a value.
+ *
+ * @param queries - every question that was asked; one that was not is no part of the answer
+ */
 function refusalOf(queries: readonly Asked<Groups>[], running: Asked<number>): Extract<Keyed<never>, { readonly ok: false }> | undefined {
   const ofKey = [...queries, running].find((asked) => asked === "no_key" || asked === "key_refused");
   if (ofKey !== undefined && refused(ofKey)) return { ok: false, refusal: ofKey };
@@ -182,9 +190,9 @@ function refusalOf(queries: readonly Asked<Groups>[], running: Asked<number>): E
   return queries.includes("lacks_right") ? { ok: false, refusal: "lacks_right", right: USAGE_RIGHT } : { ok: false, refusal: "unreachable" };
 }
 
-/** One figure of an answer: its groups added up, or none for an answer that holds no groups, so the figure is left out. */
-function figureOf(asked: Asked<Groups>, pick: (group: Group) => number): number | undefined {
-  if (refused(asked)) return undefined;
+/** One figure of an answer: its groups added up, zero where it holds none; `undefined` for a question that was not asked or an answer that was refused, so the figure is left out. */
+function figureOf(asked: Asked<Groups> | undefined, pick: (group: Group) => number): number | undefined {
+  if (asked === undefined || refused(asked)) return undefined;
 
   return asked.groups.reduce((sum, group) => sum + pick(group), 0);
 }
@@ -219,19 +227,19 @@ export async function readFigures(asking: Asking, now: number): Promise<Keyed<Ho
   const day = moment.slice(0, DATE_LENGTH);
   const dayAgo = new Date(now - DAY_MS).toISOString();
   const times = { now: moment, dayStart: `${day}T00:00:00Z`, dayAgo, dayBefore: dayAgo.slice(0, DATE_LENGTH), monthStart: `${moment.slice(0, MONTH_LENGTH)}-01T00:00:00Z` };
-  const [running, ...queries] = await Promise.all([
+  const ofBucket = async <Value>(asked: () => Promise<Value>): Promise<Value | undefined> => (asking.bucket ? asked() : undefined);
+  const [running, requests, rows, sizes, stored, calls, jobs] = await Promise.all([
     askRunning(asking),
     ask(asking, QUERIES.requests, { dayStart: times.dayStart, now: times.now }),
     ask(asking, QUERIES.rows, { day }),
     ask(asking, QUERIES.sizes, { dayBefore: times.dayBefore }),
-    ask(asking, QUERIES.stored, { dayAgo: times.dayAgo, now: times.now }),
-    ask(asking, QUERIES.calls, { monthStart: times.monthStart, now: times.now }),
+    ofBucket(() => ask(asking, QUERIES.stored, { dayAgo: times.dayAgo, now: times.now })),
+    ofBucket(() => ask(asking, QUERIES.calls, { monthStart: times.monthStart, now: times.now })),
     ask(asking, QUERIES.jobs, { dayStart: times.dayStart }),
   ] as const);
-  const failed = refusalOf(queries, running);
+  const failed = refusalOf([requests, rows, sizes, ...[stored, calls].flatMap((asked) => (asked === undefined ? [] : [asked])), jobs], running);
   if (failed !== undefined) return failed;
 
-  const [requests, rows, sizes, stored, calls, jobs] = queries;
   const value: HostFigures = {
     at: now,
     requests: figureOf(requests, (group) => group.sum.requests),

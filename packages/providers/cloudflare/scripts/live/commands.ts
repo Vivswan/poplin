@@ -133,6 +133,8 @@ export function reachOf(published: Published, pass: Reach["fetch"]): Reach {
 
       return page === undefined ? pass(input, init) : new Response(page);
     },
+    fetchDespiteStop: (input, init) => pass(input, init),
+    stopped: new AbortController().signal,
     now: Date.now,
     sleep: (milliseconds) => Bun.sleep(milliseconds),
   };

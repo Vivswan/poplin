@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { COMMANDS } from "../../../src/commands/command-table";
 import { parseCommand } from "../../../src/commands/line/parse-command";
-import { words } from "../support/command-line";
+import { word, words } from "../support/command-line";
 
 const ID = "k3f9x2ab71qz";
 const LABEL = `report--${ID}`;
@@ -139,11 +139,11 @@ describe("parseCommand", () => {
     ["poplin ~/site", { ...CREATE, path: "~/site" }],
     ["poplin /srv/site", { ...CREATE, path: "/srv/site" }],
     ["poplin sites/report", { ...CREATE, path: "sites/report" }],
-    ["poplin C:\\work\\report", { ...CREATE, path: "C:\\work\\report" }],
-    ["poplin .\\report --dry-run", { ...CREATE, path: ".\\report", dryRun: true }],
-    ["poplin \\\\server\\share\\report", { ...CREATE, path: "\\\\server\\share\\report" }],
+    ["poplin 'C:\\work\\report'", { ...CREATE, path: "C:\\work\\report" }],
+    ["poplin '.\\report' --dry-run", { ...CREATE, path: ".\\report", dryRun: true }],
+    ["poplin '\\\\server\\share\\report'", { ...CREATE, path: "\\\\server\\share\\report" }],
     ["poplin C:report", { ...CREATE, path: "C:report" }],
-    ["poplin .\\list", { ...CREATE, path: ".\\list" }],
+    ["poplin '.\\list'", { ...CREATE, path: ".\\list" }],
     ["poplin list", { kind: "list", trash: false, ...PLAIN }],
     ["poplin publish report", { ...CREATE, path: "report" }],
     [`poplin ./${SWAPPED}`, { ...CREATE, path: `./${SWAPPED}` }],
@@ -203,7 +203,7 @@ describe("parseCommand", () => {
     ["poplin ./one ./two", refusal('Unexpected argument "./two"', "Usage: poplin publish <path>")],
     ["poplin list extra", refusal('Unexpected argument "extra"', "Usage: poplin list")],
     ["poplin delete ./report", refusal('"./report" is a path, not a site. See: poplin list')],
-    ["poplin delete .\\report", refusal('".\\\\report" is a path, not a site. See: poplin list')],
+    ["poplin delete '.\\report'", refusal('".\\\\report" is a path, not a site. See: poplin list')],
     [
       "poplin show Report",
       refusal(
@@ -223,7 +223,7 @@ describe("parseCommand", () => {
       refusal('Invalid <site> "https://example.com/report.html": it is a URL, but not a site URL such as https://report--k3f9x2ab71qz-p-poplin.example.com', SITE_FORMS),
     ],
     [
-      "poplin show <https://example.com/report.html>",
+      "poplin show '<https://example.com/report.html>'",
       refusal('Invalid <site> "<https://example.com/report.html>": it is a URL, but not a site URL such as https://report--k3f9x2ab71qz-p-poplin.example.com', SITE_FORMS),
     ],
     ["poplin show report.html", refusal('Invalid <site> "report.html": it is not a site URL such as report--k3f9x2ab71qz-p-poplin.example.com', SITE_FORMS)],
@@ -350,4 +350,12 @@ describe("parseCommand", () => {
     expect(kinds).toEqual(COMMANDS.map((spec) => spec.name));
     expect(kinds.filter((kind) => !KINDS.has(kind))).toEqual([]);
   });
+});
+
+// Drift: a Windows path written bare on a fixture line lost its backslashes to the reader, which reads a line as a POSIX shell does, and the command was told a folder of one word with no separators.
+// A fixture spells a path as `word` does: every test that puts one on a line goes through it, so the suite passes on Windows only with them.
+test("a path with backslashes reaches the command whole when the line spells it as word does, and loses them written bare", () => {
+  const path = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\poplin-cli-2372rZ\\guide";
+
+  expect([words(`poplin publish ${word(path)}`), words(`poplin publish ${path}`)]).toEqual([["publish", path], ["publish", path.replaceAll("\\", "")]]);
 });

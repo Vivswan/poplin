@@ -1,11 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import fc from "fast-check";
 
 import type { Login } from "../../../../core/src/auth/logins";
-import type { Blocked, Found, Installer, Row, Token } from "../../../../core/src/install/installer";
+import type { Blocked, Found, Installer, Question, Read, Row, Token } from "../../../../core/src/install/installer";
 import { TOKEN_VARIABLE } from "../../../src/install/ask";
 import { pasted } from "../../../src/local/invoked";
 import { jsonOf } from "../../commands/support/harness";
 import { ADDRESS, type Account, accountQuestion, aliasQuestion, emptyAccount, FORM, FRESH, installedOf, type Place, type Ran, repairedOf, runLine, standIn, TOKEN, type Where } from "../support/stand-in";
+
+/** What marks a secret of the property below as one no line holds by chance. */
+const MARK = "zq7";
+
+/** The secret the stand-in's variable holds in that property, with blanks around it. */
+const ENV_SECRET = `  ${MARK}env  `;
 
 /** The environment of a run whose token is in its variable. */
 const HELD = { [TOKEN_VARIABLE]: TOKEN };
@@ -163,7 +170,7 @@ describe("--json", () => {
       "blocked       Program               the token lacks Programs: Edit",
       "The token lacks a permission. Add this one: Programs: Edit",
       "  https://host.example.com/tokens",
-      "A run would be incomplete: 1 blocked",
+      "A run would be incomplete: 1 blocked. Fix the above, then rerun this command.",
     ]);
   });
 
@@ -210,10 +217,10 @@ describe("what a look finds", () => {
       `poplin 0.1.0 is already installed at ${ADDRESS} and needs no repair. Nothing changed.`,
       `Next: npx poplin login --server ${ADDRESS}`,
       "  check   npx poplin doctor",
-      "  update  npx poplin update              (0.2.0 is available)",
-      "  remove  npx poplin uninstall stand-in",
+      "  update  npx poplin update                         (0.2.0 is available)",
+      "  remove  npx poplin uninstall stand-in --no-place",
     ]);
-    expect<unknown>([account.runs, account.changes, account.repairs.map((asked) => [asked.where, asked.mend])]).toEqual([[], 0, [[{ kind: "none" }, { run: "dry-run", update: false, addUser: undefined }]]]);
+    expect<unknown>([account.runs, account.changes, account.repairs.map((asked) => [asked.where, asked.mend])]).toEqual([[], 0, [[{ kind: "none" }, { run: "dry-run", update: false, addUser: undefined, rotate: false }]]]);
   });
 
   // Drift: the line once named the repair for every install that is there. A person whose install was whole was sent to mend it, when the way on was to log in.
@@ -223,12 +230,12 @@ describe("what a look finds", () => {
     ["has an object a repair is stopped at", repairedOf([STOPPED_AT], { ready: false }), { mend: "something" }, " and needs a repair", [`Next: ${REPAIR.command}`], REPAIR],
     [
       "answers at another place than the one named",
-      { ok: false, why: "elsewhere", words: "The install here is at a place: give --place example.com." },
+      { ok: false, why: "elsewhere", words: "The install here is at a place: give --place example.com.", where: { kind: "place", name: "example.com" } },
       { mend: "unread", unread: "The install here is at a place: give --place example.com." },
       "",
-      // The place of the line is the wrong one, so the repair named holds none: the sentence names the option.
-      ["The repair check failed: The install here is at a place: give --place example.com.", "Next: npx poplin doctor --repair --dry-run"],
-      { step: "repair", command: "npx poplin doctor --repair" },
+      // The place of the line is the wrong one: the repair named carries the install's own, as the provider gives it.
+      ["The repair check failed: The install here is at a place: give --place example.com.", "Next: npx poplin doctor --repair --place example.com --dry-run"],
+      { step: "repair", command: "npx poplin doctor --repair --place example.com --dry-run" },
     ],
     [
       "holds records of another version",
@@ -236,16 +243,18 @@ describe("what a look finds", () => {
       { mend: "unread", unread: "The install's records are of a newer poplin." },
       "",
       ["The repair check failed: The install's records are of a newer poplin.", "Next: npx poplin@latest doctor --repair --no-place --dry-run"],
-      { step: "repair", command: "npx poplin@latest doctor --repair --no-place" },
+      { step: "repair", command: "npx poplin@latest doctor --repair --no-place --dry-run" },
     ],
-  ] as const)("a whole install that %s is the problem already_installed with the way on that is true of it, in a run and in a dry run: without this an agent cannot tell it from a failure", async (_name, repaired, mend, state, way, next) => {
+  ] as const)("a whole install that %s is already_installed, with the way on that is true of it, in a run and a dry run, whose repair is one too: without this an agent cannot tell it from a failure", async (_name, repaired, mend, state, way, next) => {
     const account = { ...accountWith({ state: "whole", place: PLACE, version: undefined, address: ADDRESS, newest: undefined }), repaired };
     const run = await runLine(`${RUN} --json`, account, { env: HELD });
     const dry = await runLine(`${RUN} --dry-run --json`, account, { env: HELD });
+    // A dry run never names a live command: the repair it names is a dry run, where the run's is not one already.
+    const dryNext = next.step === "repair" && !next.command.endsWith("--dry-run") ? { step: "repair", command: `${next.command} --dry-run` } : next;
 
     expect([run.code, dry.code]).toEqual([1, 1]);
     expect(jsonOf(run)).toEqual({ ok: false, problem: "already_installed", next, found: { version: null, address: ADDRESS, newest: null, ...mend }, run: "apply", ready: false });
-    expect(jsonOf(dry)).toMatchObject({ problem: "already_installed", next, run: "dry-run", ready: false });
+    expect(jsonOf(dry)).toMatchObject({ problem: "already_installed", next: dryNext, run: "dry-run", ready: false });
     expect(run.err.slice(0, 1 + way.length)).toEqual([`poplin (unknown version) is already installed at ${ADDRESS}${state}. Nothing changed.`, ...way]);
   });
 
@@ -282,7 +291,7 @@ describe("what a look finds", () => {
   });
 
   test("an install that was started is gone on with, with no question: without this a run that died half way could never be finished", async () => {
-    const account = accountWith({ state: "started", place: PLACE, notes: [] });
+    const account = accountWith({ state: "started", place: PLACE, notes: [], where: { kind: "none" } });
     const ran = await runLine(`${RUN} --no-wait`, account, { env: HELD });
 
     expect(ran.code).toBe(0);
@@ -292,7 +301,7 @@ describe("what a look finds", () => {
 
   // Drift: a run that goes on with a program that was there names the release that program states. One that states none must not read as a known version, and its last line has to say what brings it to one.
   test("a run that names no release ends by saying the version is unknown, and names the update of this install by its address: the last line and the JSON value both", async () => {
-    const account = accountWith({ state: "started", place: PLACE, notes: [] });
+    const account = accountWith({ state: "started", place: PLACE, notes: [], where: { kind: "none" } });
     account.installed = { ...installedOf(FRESH), release: undefined };
     const ran = await runLine(`${RUN} --no-wait`, account, { env: HELD });
     const said = await runLine(`${RUN} --no-wait --json`, { ...account, runs: [] }, { env: HELD });
@@ -301,11 +310,16 @@ describe("what a look finds", () => {
   });
 
   test.each([
-    ["a held name", { state: "held", words: "A program named poplin is in this account and is not poplin's. Rename or delete it, then run this again.", address: "https://host.example.com/programs", after: "again" }, 1, "name_held"],
+    [
+      "a held name",
+      { state: "held", words: "A program named poplin is in this account and is not poplin's. Rename or delete it, then run this again.", address: "https://host.example.com/programs", after: "again", where: { kind: "none" } },
+      1,
+      "name_held",
+    ],
     ["a block", { state: "blocked", blocked: [{ what: "storage_off", words: "Storage is not switched on for this account", address: "https://host.example.com/storage" }] }, 1, "blocked"],
     ["a refused token", { state: "refused", why: "token", words: "the account token was refused" }, 1, "token_refused"],
     ["a place the token does not show", { state: "refused", why: "no_domain", words: "the account token shows no such place" }, 1, "no_domain"],
-    ["an install that was started for another place", { state: "refused", why: "other_place", words: "an install was started here for another place", give: "--place example.com" }, 1, "other_place"],
+    ["an install that was started for another place", { state: "refused", why: "other_place", words: "an install was started here for another place", where: { kind: "place", name: "example.com" } }, 1, "other_place"],
     ["a provider that gives no answer", { state: "refused", why: "unreachable", words: "the host gave no answer" }, 5, "unreachable"],
   ] as const)("%s stops the command before any change, with its own exit and problem: without this the exit code tells a script the wrong thing", async (_name, scene, code, problem) => {
     const account = accountWith(scene);
@@ -362,7 +376,16 @@ describe("an answer the provider asks for once it has read the account", () => {
     const ran = await runLine("install stand-in --no-place --alias mine --user you@example.com --yes --json", script, { env: HELD });
 
     expect([ran.code, ran.err, script.changes]).toEqual([1, ["The name mine is taken. Choose another. Nothing changed.", "Fix: pass --alias <name> or set POPLIN_ALIAS"], 0]);
-    expect(jsonOf(ran)).toMatchObject({ ok: false, problem: "answer_refused", next: AGAIN, run: "apply", ready: false });
+    // The same command again carries the name the line gave, as every selector of the line.
+    expect(jsonOf(ran)).toMatchObject({ ok: false, problem: "answer_refused", next: { step: "install", command: "npx poplin install stand-in --no-place --alias mine" }, run: "apply", ready: false });
+  });
+
+  // Drift: the name a person gave at the question is as much the run's as one the line gave. A dry run whose next step left it out named a run that asks it again, or takes the environment's name.
+  test("the name given at the question is in the next step a dry run names, so the run it names lands on that name", async () => {
+    const account = { ...emptyAccount(), unanswered: [open] };
+    const ran = await runLine("install stand-in --no-place --user you@example.com --dry-run --json", account, { env: HELD, asks: true, typed: ["mine"] });
+
+    expect([ran.code, ran.asked, (jsonOf(ran).next as { readonly command: string }).command]).toEqual([0, [asked], "npx poplin install stand-in --no-place --alias mine"]);
   });
 
   test("a person who ends the question stops the command with nothing changed", async () => {
@@ -370,6 +393,150 @@ describe("an answer the provider asks for once it has read the account", () => {
     const ran = await runLine("install stand-in --no-place --user you@example.com", account, { env: HELD, asks: true, typed: [undefined] });
 
     expect([ran.code, ran.err, account.changes]).toEqual([1, ["Cancelled. Nothing changed."], 0]);
+  });
+
+  // Drift: a question of something beside the place, left open by the line, dropped the place from the stop: the command it named asked for the place again, or took the environment's.
+  test("a line read as a place with a question of something else open names the place in the next step: of a run that asks nothing, and of a person who ends the question", async () => {
+    const account = emptyAccount();
+    const keyed = { ...standIn(account), read: (): Read<Where> => ({ ok: false, why: "open", open: [aliasQuestion({ kind: "none" })], at: { kind: "none" } }) } as Installer<unknown, unknown>;
+    const quiet = await runLine("install stand-in --user you@example.com --json", account, { env: HELD, providers: [keyed] });
+    const ended = await runLine("install stand-in --user you@example.com --json", account, { env: HELD, asks: true, typed: [undefined], providers: [keyed] });
+
+    expect([quiet.code, jsonOf(quiet).problem, jsonOf(quiet).missing, (jsonOf(quiet).next as { readonly command: string }).command]).toEqual([2, "missing_answer", ["alias"], "npx poplin install stand-in --no-place"]);
+    expect([ended.code, jsonOf(ended).problem, (jsonOf(ended).next as { readonly command: string }).command]).toEqual([1, "stopped", "npx poplin install stand-in --no-place"]);
+  });
+
+  // Drift: a person who ended a question of something else, a key, after the place question had been answered, got a stop that named no place: the loop kept the place of the plan alone, not the one the earlier answer gave.
+  test("a question of something else that follows the place question keeps the place answered, so a person who ends it stops at that place", async () => {
+    const account = emptyAccount();
+    const placed = (name: string): Where => ({ kind: "place", name });
+    const question: Question<Where> = { key: "where", name: "place", ask: "Place:", give: "pass --place <name>", answer: (text) => ({ ok: false, why: "open", open: [aliasQuestion(placed(text))], at: placed(text) }) };
+    const twice = { ...standIn(account), read: (): Read<Where> => ({ ok: false, why: "open", open: [question] }) } as Installer<unknown, unknown>;
+    const ran = await runLine("install stand-in --user you@example.com --json", account, { env: HELD, asks: true, typed: ["example.com", undefined], providers: [twice] });
+
+    expect([ran.code, jsonOf(ran).problem, (jsonOf(ran).next as { readonly command: string }).command]).toEqual([1, "stopped", "npx poplin install stand-in --place example.com"]);
+  });
+
+  // Drift: the stop of a wait a person ended inside the run was built from the place before the question: the name given at it was lost, and the command named a run that asks it again.
+  test("the name given at the question is in the next step of a wait the person ended after it, so the run it names lands on that name", async () => {
+    const account: Account = { ...emptyAccount(), unanswered: [open], rests: { in: "install", seconds: 20 } };
+    const ran = await runLine("install stand-in --no-place --user you@example.com --json", account, { env: HELD, asks: true, typed: ["mine"], stops: true });
+
+    expect([ran.code, jsonOf(ran).problem, (jsonOf(ran).next as { readonly command: string }).command]).toEqual([1, "stopped", "npx poplin install stand-in --no-place --alias mine"]);
+  });
+
+  // Drift: the stop of a wait a person ended during the look after the account question was built before the answer: its command named no account, and a rerun asked again or landed in the environment's.
+  test("the account chosen at its question is in the next step of a wait the person ended during the look after it", async () => {
+    const account: Account = { ...accountWith({ state: "choice", question: accountQuestion({ kind: "none" }) }, { state: "none", place: PLACE, notes: [] }), rests: { in: "find", seconds: 20 } };
+    const ran = await runLine("install stand-in --no-place --user you@example.com --json", account, { env: HELD, asks: true, typed: ["1"], stops: true });
+
+    expect([ran.code, jsonOf(ran).problem, (jsonOf(ran).next as { readonly command: string }).command]).toEqual([1, "stopped", "npx poplin install stand-in --no-place --account first"]);
+  });
+
+  // Drift: an install that said a failed row after the person stopped the run, a cleanup that failed among them, was followed by a look into the account, which the stop aborted: the run ended as no answer,
+  // the rows and the step lost.
+  test("an install stopped after its rows is reported on its rows, with the install again as the step, and no look follows", async () => {
+    const account: Account = { ...emptyAccount(), installed: installedOf([...FRESH, STOPPED_AT], { ready: false }), stopsAfterRows: true };
+    const ran = await runLine(`${RUN} --json`, account, { env: HELD });
+
+    expect([ran.code, jsonOf(ran).ok, jsonOf(ran).ready, (jsonOf(ran).rows as unknown[]).length, (jsonOf(ran).next as { readonly command: string }).command, account.finds.length]).toEqual([
+      1,
+      false,
+      false,
+      FRESH.length + 1,
+      "npx poplin install stand-in --no-place",
+      1,
+    ]);
+  });
+
+  // Drift: the place the run reached after its rows was recorded as a fresh progress, which dropped the rows: a wait the person stopped after them emitted the stop with no rows.
+  test("a wait the person stops after the rows keeps the rows in the stop, with the kind of run", async () => {
+    const ran = await runLine(`${RUN} --json`, emptyAccount(), { env: HELD, statuses: [503], stops: true });
+
+    expect([ran.code, jsonOf(ran).problem, jsonOf(ran).run, (jsonOf(ran).rows as unknown[]).length]).toEqual([1, "stopped", "apply", MADE.length]);
+  });
+
+  // Drift: the block of a release this CLI cannot place named the newest poplin's install in its words, while the next step named this poplin's: an older poplin on the path ran it and met the block again.
+  // Then the words named no command and the terminal said "rerun this command", the step being an install like the line's: the step is told apart by its command, and a dry run that would be incomplete names it too.
+  test("a run blocked by a release this CLI cannot place names the newest poplin's install as its next step, a dry run with --dry-run, in the one JSON value and on the terminal alike", async () => {
+    const blocked = { what: "newer_release", words: "This release requires a newer CLI: the newest poplin's install goes on from here", address: "https://host.example.com/releases" } as const;
+    const held = (): Account => ({ ...emptyAccount(), installed: installedOf(FRESH, { blocked: [blocked], ready: false }) });
+    const [dry, run] = [await runLine("install stand-in --no-place --user you@example.com --dry-run --json", held(), { env: HELD }), await runLine("install stand-in --no-place --user you@example.com --no-wait --json", held(), { env: HELD })];
+    const [dryLines, runLines] = [await runLine("install stand-in --no-place --user you@example.com --dry-run", held(), { env: HELD }), await runLine("install stand-in --no-place --user you@example.com --no-wait", held(), { env: HELD })];
+    const [newestDry, newest] = ["npx poplin@latest install stand-in --no-place --dry-run", "npx poplin@latest install stand-in --no-place"];
+
+    expect([dry.code, (jsonOf(dry).next as { readonly command: string }).command, run.code, (jsonOf(run).next as { readonly command: string }).command]).toEqual([1, newestDry, 1, newest]);
+    expect([dryLines.out.some((line) => line.endsWith(`Fix the above, then run ${newestDry}.`)), runLines.out.some((line) => line === `Next: run ${newest}`)]).toEqual([true, true]);
+  });
+
+  // Drift: a line that gave the account, the alias, and the rest but no place stopped, lacking the place, with a step that carried none of them: a person who gave the place then was asked the rest again, or took the environment's.
+  test.each([
+    ["install stand-in --account first --alias mine --user you@example.com --json", "npx poplin install stand-in --account first --alias mine"],
+    ["doctor --repair --account first --yes --json", "npx poplin doctor --repair --account first"],
+    ["uninstall stand-in --account first --yes --json", "npx poplin uninstall stand-in --account first"],
+  ])("%s, with no place and nobody to ask, stops lacking the place with a step that keeps what the line gave beside it", async (line, command) => {
+    const ran = await runLine(line, emptyAccount(), { env: HELD });
+
+    expect([ran.code, jsonOf(ran).problem, (jsonOf(ran).next as { readonly command: string }).command]).toEqual([2, "missing_answer", command]);
+  });
+
+  // Drift: a token variable that is no token stopped the line as written wrong before its place and its user were read: the step named a bare command, and a person who fixed the variable was asked everything again.
+  test.each([
+    ["install stand-in --no-place --account first --alias mine --user you@example.com --dry-run --json", "npx poplin install stand-in --no-place --account first --alias mine --dry-run"],
+    ["install stand-in --no-place --account first --user not-an-email --dry-run --json", "npx poplin install stand-in --no-place --account first --dry-run"],
+    ["doctor --repair --no-place --account first --update --add-user new@example.com --dry-run --yes --json", "npx poplin doctor --repair --update --no-place --account first --add-user new@example.com --dry-run"],
+    ["uninstall stand-in --no-place --account first --keep-data --dry-run --yes --json", "npx poplin uninstall stand-in --no-place --account first --keep-data --dry-run"],
+  ])("%s with a token variable that is no token, or a login that is none, is refused as written wrong, with a step that keeps every choice the line gave", async (line, command) => {
+    const ran = await runLine(line, emptyAccount(), { env: { [TOKEN_VARIABLE]: "short" } });
+
+    expect([ran.code, jsonOf(ran).problem, (jsonOf(ran).next as { readonly command: string }).command]).toEqual([2, "usage", command]);
+  });
+
+  // A secret may be padded, hold a quote or a backslash, be nothing, or be a word a line holds anyway: `ok` is a key of the JSON value, which a secret hidden by its text alone would eat.
+  // A provider may quote a refused reply as typed or trimmed, as text or as JSON quotes it, at the question or later, from `install()`; the install also reads the secret from the variable the provider declares.
+  // The second reply may start with the first, as a retry that adds to its end does: the first, hidden on its own, would leave the rest of the second in view.
+  test("a secret is in no printed line in any form, however the question or the install quotes it in a refusal, the typing is hidden, and the JSON value keeps its keys", async () => {
+    const secrets = fc.tuple(fc.constantFrom("", " ", "  "), fc.constantFrom("", "ok", `${MARK}key`, `${MARK}"quoted`, `${MARK}\\slashed`, `${MARK} spaced`), fc.constantFrom("", " ", "  ")).map((parts) => parts.join(""));
+    const quotes = fc.constantFrom<(text: string) => string>((text) => text, (text) => text.trim(), (text) => JSON.stringify(text), (text) => JSON.stringify(text.trim()));
+    const refusals = fc.constantFrom("answer", "install");
+    const retries = fc.constantFrom<(first: string) => string>(() => `${MARK}fine`, (first) => `${first}${MARK}fine`);
+
+    await fc.assert(
+      fc.asyncProperty(secrets, quotes, refusals, retries, async (secret, quote, refusal, retry) => {
+        const taken: string[] = [];
+        const question = {
+          ...aliasQuestion({ kind: "none" }),
+          ask: "Key (hidden):",
+          secret: true,
+          answer: (text: string): Read<Where> => {
+            if (refusal === "answer" && taken.length === 0 && text === secret) {
+              taken.push(text);
+
+              return { ok: false, why: "refused", refused: `The key ${quote(text)} is refused` };
+            }
+
+            taken.push(text);
+
+            return { ok: true, where: { kind: "none", alias: text.trim() } };
+          },
+        } as const;
+        const asked = { ...open, question };
+        const later = { ...asked, refused: `The key ${quote(secret)} was refused later` };
+        // The question is put twice either way: refused then taken, or taken then asked anew once the install refused it. The row names every reply the run took, which the set hides, and the variable's secret, never a refused reply, which nothing keeps.
+        const second = retry(secret.trim());
+        const accepted = refusal === "answer" ? [second] : [secret.trim(), second];
+        const echoed: Row = { object: "Key", state: "make", detail: `the keys ${accepted.join(", ")} and ${ENV_SECRET.trim()}` };
+        const account = { ...emptyAccount(), unanswered: refusal === "answer" ? [asked] : [asked, later], installed: installedOf([...FRESH, echoed]) };
+        const env = { ...HELD, POPLIN_STAND_IN_SECRET: ENV_SECRET };
+        const ran = await runLine("install stand-in --no-place --user you@example.com --no-wait --no-log-in --json", account, { env, asks: true, typed: [secret, second] });
+        const printed = [...ran.out, ...ran.err, ...ran.shown, JSON.stringify(jsonOf(ran))];
+
+        // The mark is in every secret but a blank one and `ok`, and in nothing else the run prints: a line that holds it holds some of a secret, in whatever form. The value's keys stand for the rest.
+        expect([printed.filter((line) => line.includes(MARK)), ran.asked, ran.code]).toEqual([[], ["Key (hidden): [secret]", "Key (hidden): [secret]"], 0]);
+        expect(jsonOf(ran)).toMatchObject({ ok: true, run: "apply", ready: true });
+      }),
+      { numRuns: 60 },
+    );
   });
 });
 
@@ -415,7 +582,7 @@ describe("what a run comes to", () => {
     };
 
     expect(await lastLines(whole)).toEqual(["1", `Do these steps in a browser, then run ${REPAIR.command}:`, `Next: run ${REPAIR.command}`]);
-    expect(await lastLines({ state: "started", place: PLACE, notes: [] })).toEqual(["1", "Do these steps in a browser, then rerun this command:", "Next: rerun this command"]);
+    expect(await lastLines({ state: "started", place: PLACE, notes: [], where: { kind: "none" } })).toEqual(["1", "Do these steps in a browser, then rerun this command:", "Next: rerun this command"]);
   });
 
   test("an install that does not answer in 5 minutes exits 1, is said to be installed at a URL that does not respond yet, and offers no login: without this a person is told of an install at an address that shows nothing", async () => {
@@ -550,7 +717,7 @@ describe.each([
     const repair = await runLine(command.replace("npx poplin ", ""), account, { env: HELD });
     const where = place === "--no-place" ? { kind: "none" } : { kind: "place", name: "example.com" };
 
-    expect<unknown>([repair.code, account.finds, account.repairs.map((asked) => [asked.where, asked.mend])]).toEqual([0, [where], [[where, { run: "apply", update: false, addUser: login }]]]);
+    expect<unknown>([repair.code, account.finds, account.repairs.map((asked) => [asked.where, asked.mend])]).toEqual([0, [where], [[where, { run: "apply", update: false, addUser: login, rotate: true }]]]);
   });
 
   // Drift: the line is one a person pastes into a shell. An email with an apostrophe or a dollar sign, pasted bare, opens a quote that never closes or names a variable, and the repair adds nobody or somebody else.
@@ -591,7 +758,7 @@ describe.each([
       { step: "repair", command: `${bare} --add-user ${word}` },
       { step: "repair", command: bare, add: "--add-user <email>" },
     ]);
-    expect(said.out.slice(-2)).toEqual([`Add ${email} as a user: ${bare}`, `Append --add-user <email> to that command yourself, with ${email}: poplin cannot quote this email safely for a Windows shell`]);
+    expect(said.out.at(-1)).toEqual(`Add ${email} as a user: ${bare}; append --add-user <email> yourself: poplin cannot quote this email safely for a Windows shell`);
   });
 
   // Drift: a run that left a piece undone ends by naming the same repair. With the email left out of it and no word of that, the line a person pastes mends the install and lets nobody in.
@@ -599,8 +766,9 @@ describe.each([
     const email = "a&calc@example.com";
     const undone: Account = { ...accountWith(LEFTOVER), scenes: [LEFTOVER, { state: "whole", place: PLACE, version: "0.1.0", address: ADDRESS, newest: "0.1.0" }], installed: { ...installedOf(FRESH), ready: false, unused: email as Login } };
     const said = await runLine(`${line} --yes --no-wait`, undone, { env: HELD, platform: "win32" });
+    const bare = `npx poplin doctor --repair ${place}`;
 
-    expect([said.code, said.out.at(-1)]).toEqual([1, `Append --add-user <email> to that command yourself, with ${email}: poplin cannot quote this email safely for a Windows shell`]);
+    expect([said.code, said.out.includes(`Next: run ${bare}; append --add-user <email> yourself: poplin cannot quote this email safely for a Windows shell`)]).toEqual([1, true]);
     expect(said.out.filter((text) => text.includes("--add-user a")).length).toBe(0);
   });
 
@@ -895,7 +1063,7 @@ describe("no provider", () => {
     const ran = await runLine(RUN, emptyAccount(), { env: HELD, providers: [] });
     const help = await runLine("install --help", emptyAccount(), { providers: [] });
 
-    expect(ran).toMatchObject({ code: 1, err: ["This build of poplin includes no provider", "Fix: use the published package: npx poplin install"] });
+    expect(ran).toMatchObject({ code: 1, err: ["This build of poplin includes no provider", "Fix: use the published package: npx poplin install <provider>"] });
     expect(help.code).toBe(0);
     expect(help.out.join("\n")).toContain("none: this build of poplin includes no provider");
   });

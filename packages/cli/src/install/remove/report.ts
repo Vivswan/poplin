@@ -6,8 +6,9 @@
 import type { RemovalRow, RemovalState, Removed, Run } from "../../../../core/src/install/installer";
 import { countText, type StateWords, wordedRow } from "../../commands/text";
 import type { Line } from "../../local/screen";
-import type { Careful, Next, Provider } from "../records";
-import { againWords, blockedLines, NEXT, nextLine } from "../report";
+import { FIXED, NONE } from "../line/command";
+import type { Commanded, Line as Read, Next, Provider } from "../records";
+import { againWords, blockedLines, nextLine } from "../report";
 
 /** The word of each state in a dry run and in a run, and what kind of line it is. */
 const STATES: Readonly<Record<RemovalState, StateWords>> = {
@@ -30,14 +31,11 @@ const LIST = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 /** What a row of a removal counts: one kind of resource, however many of it the install has. */
 const KIND = "resource type";
 
-/** What a person runs on a machine that is logged in to the install. */
-const LOGOUT = "npx poplin logout";
-
 /** What a person is told of the machines that are logged in, before a removal. */
-const LOGGED_IN = `Uninstall does not log machines out. Run ${LOGOUT} on each machine first.`;
+const LOGGED_IN = `Uninstall does not log machines out. Run ${FIXED.logout} on each machine first.`;
 
 /** What a person is told of those machines after a removal: the install no longer answers, so a logout revokes nothing, and deletes the login a machine stored. */
-const LOGGED_IN_AFTER = `Next: ${LOGOUT} on each machine with a stored login, to delete it`;
+const LOGGED_IN_AFTER = `Next: ${FIXED.logout} on each machine with a stored login, to delete it`;
 
 /** The states a run's last line counts after the kinds it removed, in the order it names them. */
 const COUNTED: readonly RemovalState[] = ["fail", "block", "skip", "stay"];
@@ -46,7 +44,7 @@ const COUNTED: readonly RemovalState[] = ["fail", "block", "skip", "stay"];
 const COUNTED_AS: Readonly<Partial<Record<RemovalState, RemovalState>>> = { "not-run": "skip", keep: "stay" };
 
 /** A removal that worked through its rows. */
-type Listed = Extract<Removed, { readonly ok: true }>;
+type Listed = Extract<Removed<unknown>, { readonly ok: true }>;
 
 function plain(text: string): Line {
   return { tone: "plain", text };
@@ -81,8 +79,8 @@ function leftUnlooked(removed: Listed, run: Run): boolean {
  *
  * @param again - what runs this command again, with the careful choices of its line
  */
-export function afterRemoval(removed: Listed, run: Run, again: Next): Next {
-  return leftUnlooked(removed, run) ? again : NEXT.none();
+export function afterRemoval(removed: Listed, run: Run, again: Commanded): Next {
+  return leftUnlooked(removed, run) ? again : NONE;
 }
 
 /**
@@ -100,13 +98,13 @@ export function unlookedWords(removed: Listed, run: Run): string | undefined {
 /**
  * Say what to do about the kinds a run could not look for.
  *
- * @param careful - the careful choices of the run's line, which the sentence names as the next step's command line holds them
+ * @param line - the run's line, whose careful choices the sentence names as the next step's command line holds them
  * @param provider - the provider, whose name says where a kind is deleted by hand
  * @param kinds - what the sentence calls the kinds: their names, or `them` after a sentence that named them
  * @returns the `Fix:` line; none for a dry run, and where the token looked for every kind
  */
-export function unlookedFix(removed: Listed, run: Run, careful: readonly Careful[], provider: Provider, kinds = LIST.format(unlookedOf(removed))): string | undefined {
-  return leftUnlooked(removed, run) ? `Fix: add ${lackedOf(removed)} and ${againWords(careful)}, or delete ${kinds} at ${provider.name}` : undefined;
+export function unlookedFix(removed: Listed, run: Run, line: Read, provider: Provider, kinds = LIST.format(unlookedOf(removed))): string | undefined {
+  return leftUnlooked(removed, run) ? `Fix: add ${lackedOf(removed)} and ${againWords(line)}, or delete ${kinds} at ${provider.name}` : undefined;
 }
 
 /** The line of the kinds a dry run says the token cannot look for; none where it looks for every kind. */
@@ -133,7 +131,7 @@ export function removalLine(row: RemovalRow, run: Run): Line {
  */
 export function listedLines(removed: Listed, data: "remove" | "keep"): Line[] {
   const kinds = countText(count(removed, ["remove"]), KIND);
-  const proof = plain(`A real run prompts for ${removed.confirm}, or accepts --confirm ${removed.confirm}`);
+  const proof = plain(removed.confirm === undefined ? "A real run prompts for nothing: the plan needs no confirmation word, and its rows say what goes" : `A real run prompts for ${removed.confirm}, or accepts --confirm ${removed.confirm}`);
   const first = plain(LOGGED_IN);
   if (removed.ready) return [proof, first, ...unlookedLines(removed), { tone: "done", text: `A run would remove ${kinds}` }];
 
@@ -146,7 +144,7 @@ export function listedLines(removed: Listed, data: "remove" | "keep"): Line[] {
  * Word what a person is told before the name is typed.
  *
  * @param listed - the list the person was just shown
- * @returns the lines of the warning; the question follows them
+ * @returns the lines of the warning; the question for the word follows them where the plan names one, and the removal where it names none
  */
 export function warningLines(listed: Listed): Line[] {
   const lines = ["An uninstall cannot be undone", LOGGED_IN];
@@ -157,12 +155,12 @@ export function warningLines(listed: Listed): Line[] {
 /**
  * Word what a run came to.
  *
- * @param careful - the careful choices of the run's line, which the sentence of a run that left a kind names as the next step's command line holds them
+ * @param line - the run's line, whose careful choices the sentence of a run that left a kind names as the next step's command line holds them
  * @param provider - the provider, whose name says where a kind the token could not look for is deleted by hand
  * @returns the last lines, the first in one shape for every run: what the run came to, then how many kinds it removed and how many it failed at, was blocked at, skipped, and left unchanged.
  *   A run that removed all it was to names what to do about a kind the token could not look for, and the logout that is left; one that did not names what to run next
  */
-export function removedLines(removed: Listed, careful: readonly Careful[], provider: Provider): Line[] {
+export function removedLines(removed: Listed, line: Read, provider: Provider): Line[] {
   const shown = removed.rows.map((row) => COUNTED_AS[row.state] ?? shownState(row));
   const others = COUNTED.flatMap((state) => {
     const rows = shown.filter((one) => one === state).length;
@@ -170,13 +168,20 @@ export function removedLines(removed: Listed, careful: readonly Careful[], provi
     return rows === 0 ? [] : [`, ${rows} ${STATES[state].apply}`];
   });
   const counts = `${countText(count(removed, ["remove", "gone"]), KIND)} removed${others.join("")}`;
-  if (!removed.ready) return [...blockedLines(removed.blocked), { tone: "error", text: `The run is incomplete: ${counts}` }, nextLine(removed.blocked, againWords(careful))];
+  if (!removed.ready) return [...blockedLines(removed.blocked), { tone: "error", text: `The run is incomplete: ${counts}` }, nextLine(removed.blocked, againWords(line))];
 
-  const fix = unlookedFix(removed, "apply", careful, provider);
+  const fix = unlookedFix(removed, "apply", line, provider);
   const kept = count(removed, ["keep"]) > 0 ? " and the data is kept" : "";
   const done: Line = { tone: fix === undefined ? "done" : "warning", text: `The install is removed${kept}: ${counts}` };
 
   return [done, ...(fix === undefined ? [] : [plain(fix)]), plain(LOGGED_IN_AFTER)];
+}
+
+/** One row of a removal, as its JSON value holds it: its state under `will` in a dry run and under `did` in a run, with whatever else the row says. */
+export function removalRowValue(row: RemovalRow, run: Run): Readonly<Record<string, unknown>> {
+  const { object, state, detail, ...held } = row;
+
+  return { object, [run === "dry-run" ? "will" : "did"]: state, detail, ...held };
 }
 
 /**
@@ -187,9 +192,8 @@ export function removedLines(removed: Listed, careful: readonly Careful[], provi
  * @returns the same value for both, but for `run` and the key of each row's state: `will` in a dry run, `did` in a run. `ok` is whether the command exits with 0, and `next` names this command until a run removed all it was to.
  *   `unlooked` names each kind the token could not look for, which may still be there: after a run that has one, `next` names this command too
  */
-export function removalValue(removed: Listed, run: Run, found: string, again: Next): Readonly<Record<string, unknown>> {
-  const key = run === "dry-run" ? "will" : "did";
-  const rows = removed.rows.map(({ object, state, detail, ...held }) => ({ object, [key]: state, detail, ...held }));
+export function removalValue(removed: Listed, run: Run, found: string, again: Commanded): Readonly<Record<string, unknown>> {
+  const rows = removed.rows.map((row) => removalRowValue(row, run));
   const next = run === "apply" && removed.ready ? afterRemoval(removed, run, again) : again;
 
   return { ok: removed.ready, run, ready: removed.ready, found: { state: found }, confirm: removed.confirm, rows, blocked: removed.blocked, unlooked: unlookedOf(removed), next };

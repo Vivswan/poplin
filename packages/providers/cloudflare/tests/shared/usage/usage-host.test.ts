@@ -20,7 +20,7 @@ const QUERIES = 7;
 const NO_ROWS = { read: 0, written: 0 };
 
 /** The rest of an install: a made-up Workflow, and a database that last said it holds 1.4 MB. */
-const INSTALL = { workflow: "poplin-jobs", databaseBytes: () => 1_400_000 };
+const INSTALL = { workflow: "poplin-jobs", databaseBytes: () => 1_400_000, bucket: true };
 
 describe("Cloudflare's side of the Usage screen", () => {
   // Drift: Cloudflare's dashboard shows an account's pages under its id; a link without it, or to another product's page, would show a person a page of nothing.

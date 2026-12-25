@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { answered, type LayoutInput, ORIGIN } from "../../../../app/tests/api/support/install";
 import { planPublish } from "../../../src/commands/sites/publish";
+import { word } from "../support/command-line";
 import { type Bench, cleanUp, folderOf, isResend, jsonOf, loseAtFinish, openBench, type Ran, stateOf, unfinished, uploadGoneAtResend } from "../support/harness";
 
 /** The pages of the fixture site. The test install takes files of at most 64 bytes. */
@@ -62,7 +63,7 @@ function tooMany(headers: Readonly<Record<string, string>>): Response {
 
 /** Publish the fixture folder as a new site; answers its label. */
 async function publishedLabel(bench: Bench, folder: string): Promise<string> {
-  const made = jsonOf(await bench.run(`${folder} --json`));
+  const made = jsonOf(await bench.run(`${word(folder)} --json`));
 
   return (made.site as { label: string }).label;
 }
@@ -74,7 +75,7 @@ describe("publish", () => {
     const bench = await openBench();
     const folder = folderOf("notes", PAGES);
 
-    const made = await bench.run(folder);
+    const made = await bench.run(word(folder));
     const label = made.out[1]?.split(/ {2,}/)[1] ?? "";
 
     expect(made).toMatchObject({
@@ -86,12 +87,12 @@ describe("publish", () => {
     expect(label).toMatch(/^notes--[0-9a-z]{12}$/);
 
     writeFileSync(join(folder, "index.html"), "<title>Second</title>");
-    const updated = jsonOf(await bench.run(`${folder} --site ${label} --unlisted --json`));
+    const updated = jsonOf(await bench.run(`${word(folder)} --site ${label} --unlisted --json`));
 
     expect(updated.site).toMatchObject({ label, created: false, live_version: 2, access: "unlisted", title: "Second", title_typed: false, files: 4 });
     expect(updated.before).toMatchObject({ live_version: 1, access: "private", title: "Field notes" });
 
-    const human = await bench.run(`${folder} --site ${label}`);
+    const human = await bench.run(`${word(folder)} --site ${label}`);
 
     expect(human.out).toEqual(["uploaded  2 files, 27 B (1 skipped: hidden or node_modules)", `updated   ${label}  version 3`, "unlisted  open to anyone with the URL", "", `https://${label}-u-poplin.example.com`]);
   });
@@ -102,7 +103,7 @@ describe("publish", () => {
     const label = await publishedLabel(bench, folder);
     const titles: unknown[] = [];
 
-    for (const command of [`set ${label} --title "Q3 sales"`, `${folder} --site ${label}`, `${folder} --site ${label} --title "Q4 sales"`, `${folder} --site ${label} --title ""`, `${folder} --site ${label}`]) {
+    for (const command of [`set ${label} --title "Q3 sales"`, `${word(folder)} --site ${label}`, `${word(folder)} --site ${label} --title "Q4 sales"`, `${word(folder)} --site ${label} --title ""`, `${word(folder)} --site ${label}`]) {
       const { site } = jsonOf(await bench.run(`${command} --json`)) as { site: { title: string; title_typed: boolean } };
       titles.push([site.title, site.title_typed]);
     }
@@ -120,7 +121,7 @@ describe("publish", () => {
     const bench = await openBench();
     const page = join(folderOf("pages", { "report.html": "<title>The page</title>" }), "report.html");
 
-    const { site } = jsonOf(await bench.run(`${page} --name sales --public --title "Q3 sales" --search-engines on --embeddable off --expires never --json`));
+    const { site } = jsonOf(await bench.run(`${word(page)} --name sales --public --title "Q3 sales" --search-engines on --embeddable off --expires never --json`));
 
     expect(site).toMatchObject({ name: "sales", public_name: "sales", access: "public", title: "Q3 sales", search_engines: true, embeddable: false, expires: "never", created: true });
     expect((site as { url: string }).url).toBe("https://sales-page.example.com");
@@ -129,10 +130,10 @@ describe("publish", () => {
   // Drift: a publish refused for a taken public name hinted `poplin set <site> ...`, though the refused publish made no site to set.
   test("a new site whose public name another site holds is hinted with the publish's own flag, and no site is made", async () => {
     const bench = await openBench();
-    await bench.run(`${folderOf("docs", { "index.html": "<title>Docs</title>" })} --public`);
+    await bench.run(`${word(folderOf("docs", { "index.html": "<title>Docs</title>" }))} --public`);
     const before = await stateOf(bench);
 
-    const refused = await bench.run(`${folderOf("guide", { "index.html": "<title>Guide</title>" })} --public --public-name docs`);
+    const refused = await bench.run(`${word(folderOf("guide", { "index.html": "<title>Guide</title>" }))} --public --public-name docs`);
 
     expect([refused.code, refused.err]).toEqual([1, ["The public name is taken", "Fix: publish again with --public-name <public name>"]]);
     expect(await stateOf(bench)).toEqual(before);
@@ -143,8 +144,8 @@ describe("publish", () => {
     const folder = folderOf("notes", PAGES);
     const before = await stateOf(bench);
 
-    const human = await bench.run(`${folder} --dry-run --unlisted`, { env: {} });
-    const json = jsonOf(await bench.run(`${folder} --dry-run --site k3f9x2ab71qz --json`, { env: {} }));
+    const human = await bench.run(`${word(folder)} --dry-run --unlisted`, { env: {} });
+    const json = jsonOf(await bench.run(`${word(folder)} --dry-run --site k3f9x2ab71qz --json`, { env: {} }));
 
     expect(human).toMatchObject({
       code: 0,
@@ -178,7 +179,7 @@ describe("publish", () => {
     const folder = folderOf("notes", PAGES);
     loseAtFinish(bench, "first", "site.css");
 
-    const made = await bench.run(folder, { terminal: { asks: false, progress: true } });
+    const made = await bench.run(word(folder), { terminal: { asks: false, progress: true } });
     const counted = made.status.filter((line) => line.startsWith("Publishing notes:"));
 
     expect(made.code).toBe(0);
@@ -216,7 +217,7 @@ describe("publish", () => {
       return Response.json({ ...body, ...row.shown(body.missing) }, { status: answered.status });
     };
 
-    const made = await bench.run(folder);
+    const made = await bench.run(word(folder));
     const firstFinish = bench.sent.findIndex((line) => line.endsWith("/finish"));
     const afterFirstFinish = firstFinish === -1 ? [] : bench.sent.slice(firstFinish);
     const came = {
@@ -237,11 +238,11 @@ describe("publish", () => {
     const before = await stateOf(bench);
     uploadGoneAtResend(bench);
 
-    const failed = await bench.run(folder);
+    const failed = await bench.run(word(folder));
     const calls = bench.sent.map((line) => line.split(" ")[0]).join(" ");
     // The second run meets the same chain: the hook reads the resend off the requests of one run.
     bench.sent.length = 0;
-    const asJson = await bench.run(`${folder} --json`);
+    const asJson = await bench.run(`${word(folder)} --json`);
 
     expect([failed.code, failed.err, failed.status]).toEqual([1, ["The upload ran out or was given up", "Nothing changed. Fix: publish again from the top"], []]);
     expect([asJson.code, jsonOf(asJson).error]).toEqual([1, { code: "not_found", message: "The upload ran out or was given up", about: "upload", hint: "Nothing changed. Fix: publish again from the top" }]);
@@ -255,7 +256,7 @@ describe("publish", () => {
     const refused = { error: { code: "allowance_spent", message: "no", about: "writing" } };
     bench.hook = (request) => (request.method === "PUT" ? Response.json(refused, { status: 503, headers: { "Retry-After": "3600" } }) : undefined);
 
-    const failed = await bench.run(folder);
+    const failed = await bench.run(word(folder));
 
     expect(bench.sent.filter((line) => line.startsWith("PUT ")).length).toBe(1);
     expect([failed.code, failed.err[0]]).toEqual([1, "The install's daily quota is exhausted: writing"]);
@@ -274,7 +275,7 @@ describe("publish", () => {
     bench.sent.length = 0;
     bench.hook = hook;
 
-    const failed = await bench.run(`${folder} --site ${label} --public --json`);
+    const failed = await bench.run(`${word(folder)} --site ${label} --public --json`);
 
     expect(failed.code).toBe(code);
     // A pipe is sent one line for each pause before a file is sent again; what the publish came to follows them.
@@ -301,7 +302,7 @@ describe("publish", () => {
       throw new Error("the connection broke");
     };
 
-    const made = await bench.run(folder);
+    const made = await bench.run(word(folder));
 
     expect(made.code).toBe(0);
     expect(made.out[1]).toMatch(/^created {3}notes--[0-9a-z]{12}$/);
@@ -314,7 +315,7 @@ describe("publish", () => {
     const bench = await openBench();
     const target = path === "" ? folderOf("empty", { "page.html": "x" }) : path;
 
-    const refused = await bench.run(target);
+    const refused = await bench.run(word(target));
 
     expect(refused.code).toBe(1);
     expect(refused.err[0]).toMatch(sentence);
@@ -339,7 +340,7 @@ describe("publish", () => {
     const folder = folderOf("notes", { "index.html": '<a href="/about.html">about</a>', "about.html": '<link href="/css/site.css"><img src="/logo.png">', "css/site.css": "body{}" });
     const before = await stateOf(bench);
 
-    const ran = await bench.run(`${folder} --json`);
+    const ran = await bench.run(`${word(folder)} --json`);
 
     expect([ran.code, ran.err, bench.sent.map((line) => line.split(" ")[0])]).toEqual([code, err, methods]);
     expect(bench.sent[0]).toBe("GET /api/whoami");
@@ -354,7 +355,7 @@ describe("publish", () => {
     const label = await publishedLabel(bench, folder);
     bench.sent.length = 0;
 
-    const updated = await bench.run(`${folder} --site https://private.example.net/${label}/`);
+    const updated = await bench.run(`${word(folder)} --site https://private.example.net/${label}/`);
 
     expect([updated.code, bench.sent.filter((line) => line === "GET /api/whoami")]).toEqual([0, ["GET /api/whoami"]]);
   });
@@ -371,7 +372,7 @@ describe("publish", () => {
       return new Response("<html>bad gateway</html>", { status: 502 });
     };
 
-    const lost = await bench.run(folder);
+    const lost = await bench.run(word(folder));
 
     expect(lost.code).toBe(5);
     expect(lost.err[0]).toBe(`The response is not from a poplin install: status 502 from ${ORIGIN}`);
@@ -384,8 +385,8 @@ describe("publish", () => {
     const bench = await openBench();
     const folder = folderOf("notes", PAGES);
 
-    const piped = await bench.run(folder);
-    const watched = await bench.run(folder, { terminal: { asks: true, progress: true } });
+    const piped = await bench.run(word(folder));
+    const watched = await bench.run(word(folder), { terminal: { asks: true, progress: true } });
 
     expect(piped.status).toEqual([]);
     expect(watched.status[0]).toBe("Publishing notes");
@@ -412,7 +413,7 @@ describe("publish", () => {
       return refused;
     };
 
-    const made = await bench.run(folder, { terminal: { asks: false, progress: true } });
+    const made = await bench.run(word(folder), { terminal: { asks: false, progress: true } });
 
     expect([made.code, made.err, made.waits]).toEqual([0, [], waits]);
     expect(made.status.filter((line) => line.startsWith("Rate limited by the install"))).toEqual(waits.map((ms) => `Rate limited by the install: resuming in ${ms / 1000} s (Ctrl-C cancels)`));
@@ -435,7 +436,7 @@ describe("publish", () => {
       throw Object.assign(new TypeError("The socket connection was closed unexpectedly."), { code: "ECONNRESET" });
     };
 
-    const made = await bench.run(folder);
+    const made = await bench.run(word(folder));
 
     expect({ code: made.code, begins: bench.sent.filter((sent) => sent === "POST /api/uploads").length, stored: (await bench.install.keys()).length }).toEqual(expected);
     expect(made.err.filter((line) => line.includes("resending the request"))).toEqual(["Connection closed before a response: resending the request"]);
@@ -457,7 +458,7 @@ describe("publish", () => {
       throw Object.assign(new TypeError("getaddrinfo ENOTFOUND poplin.example.com"), { code: "ENOTFOUND" });
     };
 
-    const made = await bench.run(folder);
+    const made = await bench.run(word(folder));
     const told = made.err.filter((line) => line === "No connection to the install: retrying once in 1 s").length;
 
     const sites = ((await answered(bench.install.routes.sites.$get())).body.sites as unknown[]).length;
@@ -481,7 +482,7 @@ describe("publish", () => {
     // The rest ends only once every lane has had its answer.
     bench.paused = () => new Promise((resolve) => setTimeout(() => resolve(undefined), 20));
 
-    const made = await bench.run(folder);
+    const made = await bench.run(word(folder));
 
     expect([made.code, made.waits, bench.sent.filter((line) => line.startsWith("PUT")).length]).toEqual([0, [5000], 8]);
   });
@@ -504,7 +505,7 @@ describe("publish", () => {
     };
     bench.paused = async (ran) => (ran.waits.length === 1 ? "interrupted" : "over");
 
-    const failed = await bench.run(folder);
+    const failed = await bench.run(word(folder));
 
     expect([failed.code, failed.waits, bench.sent.filter((line) => line.startsWith("PUT")).length]).toEqual([1, [2000], 4]);
     expect(await stateOf(bench)).toEqual(before);
@@ -537,7 +538,7 @@ describe("publish", () => {
         }, 20);
       });
 
-    const made = await bench.run(folder, { terminal: { asks: false, progress: true } });
+    const made = await bench.run(word(folder), { terminal: { asks: false, progress: true } });
 
     expect([made.code, shown, made.status[2]]).toEqual([0, [["Publishing notes", "Rate limited by the install: resuming in 4 s (Ctrl-C cancels)"]], "Publishing notes: 1/2 files, 14 B of 17 B"]);
   });
@@ -599,7 +600,7 @@ describe("publish", () => {
       });
     using _half = spyOn(Math, "random").mockReturnValue(0.5);
 
-    const made = await bench.run(folder, { terminal: { asks: false, progress: true } });
+    const made = await bench.run(word(folder), { terminal: { asks: false, progress: true } });
 
     expect([made.code, made.waits, during, atFinish, made.status.slice(-row.tail.length)]).toEqual([0, [...row.waits], [row.during], [row.atFinish], [...row.tail]]);
   });
@@ -615,7 +616,7 @@ describe("publish", () => {
     bench.hook = (request) => (request.method === "PUT" ? tooMany({}) : undefined);
     bench.paused = async () => paused;
 
-    const failed = await bench.run(folder);
+    const failed = await bench.run(word(folder));
 
     expect([failed.code, failed.err.slice(0, waits.length), failed.err[waits.length], failed.waits]).toEqual([code, waits.map((wait) => `Rate limited by the install: resuming in ${wait / 1000} s`), line, waits]);
     expect(bench.sent.filter((line) => line.startsWith("PUT")).length).toBe(puts);

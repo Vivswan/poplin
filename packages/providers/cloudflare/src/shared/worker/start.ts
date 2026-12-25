@@ -51,6 +51,15 @@ import { readLastUpdate } from "../release/update/upload";
 import { createLogsFollow } from "../install/pieces/worker-logs/logs-follow";
 import { accessIdentity } from "../login/access-token";
 import { accessKeys } from "../login/keys";
+import type { FreeLimits } from "@poplin/app/src/console/settings/free-limits";
+import type { StorageFact } from "@poplin/app/src/console/settings/storage-fact";
+import { withPrefix } from "@poplin/core/src/storage/prefixed";
+import { S3Store } from "@poplin/core/src/storage/s3/store";
+import { createS3Tickets } from "@poplin/core/src/storage/s3/tickets";
+import type { ObjectStore } from "@poplin/core/src/storage/storage";
+import { type OwnBucket, placeOf, readStorageBinding, readStorageKey, type StorageKey } from "../install/pieces/bucket/own-bucket";
+import { FREE_LIMITS, OWN_BUCKET_LIMITS } from "../limits/free-limits";
+import type { PlacedStorage } from "../../with-domain/zone-plug";
 import { R2Store } from "../storage/r2";
 import { createBucketTickets } from "../storage/r2-tickets";
 import { readAccessBinding } from "../login/access-binding";
@@ -80,6 +89,9 @@ const NOBODY: Identify<string> = async () => ({ ok: false, refusal: NO_ACCESS })
 /** The refusal of Access while its keys cannot be had. */
 const KEYS_UNAVAILABLE = "keys-unavailable";
 
+/** The refusal of a `STORAGE` variable bound beside the bucket poplin makes. */
+const TWO_BUCKETS = "beside-SITES";
+
 /** The version of poplin this Worker was built from: the one the released package states, read when the Worker is bundled. */
 const VERSION: string = version;
 
@@ -93,6 +105,9 @@ export interface Outside {
 
   /** Sends a repair's calls to Cloudflare; the runtime's own fetch when absent. */
   readonly cloudflare?: Connection["fetch"];
+
+  /** Sends the requests to a bucket of the person's own; the runtime's own fetch when absent. */
+  readonly bucket?: (request: Request) => Promise<Response>;
 
   /** What asks the project's website, once a day, which version of poplin is the newest. An update fetches the release's files through it too. */
   readonly latest: Asking;
@@ -108,6 +123,12 @@ export interface Instance {
 
   /** The install as the actions take it: the database, the bucket, the clock, and how an address is written. */
   readonly install: Install;
+
+  /** Where the install keeps its files, for the Settings screen. */
+  readonly storage: StorageFact;
+
+  /** The limits of the plan the install runs on: the provider's free plan, or what is left of it when the files are in a bucket of the person's own. */
+  readonly freeLimits: FreeLimits;
 
   /** The install's address layout: hostnames under a domain, or paths on two hosts. */
   readonly addresses: SiteAddresses;
@@ -172,7 +193,7 @@ export interface Instance {
 
 /** A variable of the Worker that cannot be used. `refusal` says what is wrong with it and never quotes its value. */
 interface RefusedBinding {
-  readonly binding: "ZONE" | "ACCESS" | "FIRST_SETTINGS" | "ACCOUNT_ID" | "WORKER_NAME";
+  readonly binding: "ZONE" | "ACCESS" | "FIRST_SETTINGS" | "ACCOUNT_ID" | "WORKER_NAME" | "STORAGE" | "STORAGE_KEY";
   readonly refusal: string;
 }
 
@@ -181,7 +202,7 @@ interface RefusedBinding {
  *
  * `failed` is a schema step that could not run: `back` puts the code before an update back in place, where the install may go back by itself.
  *
- * `unset` is no fault: the Worker's code is in place, and the install command has not yet written where it answers and its account.
+ * `unset` is no fault: the Worker's code is in place, and the install that writes where it answers, its account, and where its files are has not finished: one of those bindings is missing, the storage's key among them.
  */
 export type Failure =
   | { readonly kind: "binding"; readonly refused: readonly RefusedBinding[] }
@@ -292,6 +313,68 @@ function readKeys(env: Bindings, accountId: string, outside: Outside): Keys {
   return { kept, uploadKey, direct };
 }
 
+/**
+ * Where the Worker keeps its files, read once from its bindings: R2 through its binding, or a bucket of the person's own through the variable and the key the install wrote.
+ * `direct` answers the tickets of an upload whose files go to the bucket straight, `undefined` while they pass through the Worker.
+ */
+interface Storage {
+  readonly store: ObjectStore;
+  readonly fact: StorageFact;
+  readonly placed: PlacedStorage;
+  readonly limits: FreeLimits;
+  readonly direct: () => Tickets | undefined;
+}
+
+/** The files' store of a bucket of the person's own, with the Worker's stream wrapped to the size the upload declared, as R2 needs no wrapping for. */
+function ownStore(bucket: OwnBucket, key: StorageKey, outside: Outside): ObjectStore {
+  const store = new S3Store(placeOf(bucket), key, { fetch: outside.bucket, now: outside.now, fixedLength: (stream, size) => stream.pipeThrough(new FixedLengthStream(size)) });
+
+  return withPrefix(store, bucket.prefix);
+}
+
+/**
+ * Read where the files are, once. An install writes `STORAGE` with the Worker's first upload and its key, `STORAGE_KEY`, in the settings change that follows once the bucket took the key's writes; so the
+ * variable with no key is an install that stopped between the two, not finished, as a Worker with nothing set is.
+ *
+ * @param direct - the R2 bucket's own tickets, where the upload key is old enough
+ * @returns the storage, or why the Worker cannot start
+ */
+function readStorage(env: Bindings, outside: Outside, direct: () => Tickets | undefined): Storage | Started {
+  if (env.STORAGE === undefined) {
+    if (env.SITES === undefined) return { ok: false, failure: { kind: "unset" } };
+
+    // The binding carries no bucket name, and a Worker may be bound to a bucket of another name: the fact names none.
+    return { store: new R2Store(env.SITES), fact: { kind: "provider-bucket" }, placed: { kind: "r2" }, limits: FREE_LIMITS, direct };
+  }
+
+  // Two buckets bound say two places for the files: the install refuses such a Worker, and so does its start, lest it serve one bucket where the other was meant.
+  if (env.SITES !== undefined) return badBinding(INSTALL_OBJECTS.storageBinding, TWO_BUCKETS);
+
+  const bucket = readStorageBinding(env.STORAGE);
+  if (!bucket.ok) return badBinding(INSTALL_OBJECTS.storageBinding, bucket.refusal);
+
+  if (env.STORAGE_KEY === undefined) return { ok: false, failure: { kind: "unset" } };
+
+  const key = readStorageKey(env.STORAGE_KEY);
+  if (key === undefined) return badBinding(INSTALL_OBJECTS.storageKeyBinding, "bad-shape");
+
+  const { endpoint, prefix, direct_uploads } = bucket.value;
+  const tickets = direct_uploads ? createS3Tickets(placeOf(bucket.value), key, { now: outside.now, prefix }) : undefined;
+
+  return {
+    store: ownStore(bucket.value, key, outside),
+    fact: { kind: "own-bucket", bucket: bucket.value.bucket, endpoint, prefix, direct_uploads },
+    placed: { kind: "s3", bucket: bucket.value, held: true, key: undefined },
+    limits: OWN_BUCKET_LIMITS,
+    direct: () => tickets,
+  };
+}
+
+/** The install as the actions take it: the database, the store the bindings named, the clock, and how an address is written. */
+function installOf(database: Database, store: ObjectStore, now: () => number, addresses: SiteAddresses): Install {
+  return { database, store, now, addressOf: addresses.addressOf, publicAddressOf: addresses.publicAddressOf, reservedNames: addresses.reservedNames };
+}
+
 /** Answer a start whose schema step failed: the step is logged, and the failure carries the way back to the code before an update, which nothing has asked for yet. */
 function failedStep(
   opened: Extract<Awaited<ReturnType<typeof openDatabase>>, { readonly kind: "failed" }>,
@@ -347,19 +430,15 @@ export async function startInstance(env: Bindings, outside: Outside, visitorOf: 
 
   const hosts = read.value;
   const { addresses } = hosts;
-  const install: Install = {
-    database,
-    store: new R2Store(env.SITES),
-    now: outside.now,
-    addressOf: addresses.addressOf,
-    publicAddressOf: addresses.publicAddressOf,
-    reservedNames: addresses.reservedNames,
-  };
-  const counters = new CloudflareCounters({ limiter: env.MINUTE_LIMITS, database, rows: driver });
   const { kept, uploadKey, direct } = readKeys(env, own.value.accountId, outside);
+  const storage = readStorage(env, outside, direct);
+  if ("ok" in storage) return storage;
+
+  const install = installOf(database, storage.store, outside.now, addresses);
+  const counters = new CloudflareCounters({ limiter: env.MINUTE_LIMITS, database, rows: driver });
   const logsKept = async (): Promise<boolean> => (await database.readSettings())?.provider_logs !== false;
   const update = createSelfUpdate({ key: kept, worker: own.value, version: VERSION, last: env.LAST_UPDATE, now: outside.now, fetch: outside.latest.fetch, logsKept });
-  const { key, domain, rules, alerts } = hosts.sideOf({ ...own.value, kept, uploadKey, fetch: outside.cloudflare, now: outside.now });
+  const { key, domain, rules, alerts } = hosts.sideOf({ ...own.value, kept, uploadKey, storage: storage.placed, fetch: outside.cloudflare, now: outside.now });
   const carried = { follow: createUsersFollow(kept, own.value.accountId, alerts), endLogins: createEndLogins(kept, own.value.accountId), rules, logs: createLogsFollow(kept, own.value, "every time") };
   const api = createApi({
     ...install,
@@ -373,12 +452,14 @@ export async function startInstance(env: Bindings, outside: Outside, visitorOf: 
     update,
     ...carried,
     jobs: workflowJobs(env.JOBS),
-    direct,
+    direct: storage.direct,
   });
 
   const instance: Instance = {
     hosts,
     install,
+    storage: storage.fact,
+    freeLimits: storage.limits,
     addresses,
     counters,
     servedByName: new Map(),
@@ -391,7 +472,7 @@ export async function startInstance(env: Bindings, outside: Outside, visitorOf: 
     dailyLogs: createLogsFollow(kept, own.value, "where it differs"),
     login: createLoginRepair(kept, { ...own.value, adminHost: hosts.adminHost, privateSites: hosts.privateSites }),
     keepAlerts: (emails) => keepAlerts(kept, own.value.accountId, alerts, emails),
-    usage: createUsageHost({ accountId: own.value.accountId, unwrittenRows: (day) => driver.heldRows(day), databaseBytes: () => driver.heldBytes(), workflow: workflowNameOf(own.value.script), key: kept }),
+    usage: createUsageHost({ accountId: own.value.accountId, unwrittenRows: (day) => driver.heldRows(day), databaseBytes: () => driver.heldBytes(), workflow: workflowNameOf(own.value.script), key: kept, bucket: storage.placed.kind === "r2" }),
     version: VERSION,
     updatedAt: readLastUpdate(env.LAST_UPDATE)?.at,
     jobs: workflowJobs(env.JOBS),

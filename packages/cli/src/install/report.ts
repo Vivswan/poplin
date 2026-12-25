@@ -3,12 +3,14 @@
 //   a dry run    would create   <object>   <detail>
 //   a run        created        <object>   <detail>
 
+import { splitOutsideQuotes } from "../commands/line/util";
 import type { Login } from "../../../core/src/auth/logins";
-import type { Blocked, Found, Installed, OptionRow, Repaired, Row, RowState, Run, TokenForm } from "../../../core/src/install/installer";
+import type { Blocked, Found, Installed, OptionRow, Repaired, Row, RowState, Run, Then, TokenForm, Way } from "../../../core/src/install/installer";
 import { HELP_FLAG, VERSION_FLAG } from "../commands/command-table";
 import { columns, countText, type StateWords, wordedRow } from "../commands/text";
 import type { BlockRow, Line } from "../local/screen";
-import type { Careful, Next, Provider, Stop } from "./records";
+import { carefulWords, commandWords, FIXED, poplinOf, render, STEP } from "./line/command";
+import type { Commanded, Line as Read, Next, Provider, Step, Stop } from "./records";
 
 /** The word of each state in a dry run and in a run, and what kind of line it is. */
 const STATES: Readonly<Record<RowState, StateWords>> = {
@@ -63,55 +65,40 @@ const INDENT = "  ";
 /** How some parts are joined into one phrase: `a and b`, `a, b, and c`. */
 const LIST = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 
-/** A word a shell reads as it is written, with no quote around it. It holds no equals sign: zsh takes a word that starts with one as a command to look up. */
-const PLAIN_WORD = /^[A-Za-z0-9@%+:,./_-]+$/;
-
-/** A word cmd.exe and PowerShell both read as it is written, as does the command file `npx` runs through, which reads its arguments by cmd.exe's rules again whatever quotes stood around them. */
-const WINDOWS_WORD = /^[A-Za-z0-9][A-Za-z0-9@+./_-]*$/;
-
-/** The platform whose terminals read a pasted line by the rules of cmd.exe or of PowerShell: a run cannot tell which. */
-const WINDOWS = "win32";
-
-/** The option of a repair's user, as a line that leaves it out names it for a person to add. */
-const ADD_USER = "--add-user <email>";
-
 /** The sentence every stop before the first change ends in, on the screen and in the one JSON value alike. */
 export const UNCHANGED = "Nothing changed";
 
 /** What a help lists in place of the providers where the built package carries none. */
 export const NO_PROVIDER = "none: this build of poplin includes no provider";
 
-/** Every step a command can name as the next, with its command line: the provider where the line got as far as one, each option in `named` (a place, a user, a repair's update, never a consent), then each careful choice. */
-export const NEXT = {
-  install: (provider: Provider | undefined, careful: readonly Careful[] = [], named: readonly string[] = []): Next => ({ step: "install", command: lineOf(["npx poplin install", provider?.id, ...named], careful) }),
-  repair: (poplin: "this" | "newest" = "this", careful: readonly Careful[] = [], named: readonly string[] = []): Next => ({
-    step: "repair",
-    command: lineOf([poplin === "newest" ? "npx poplin@latest doctor --repair" : "npx poplin doctor --repair", ...named], careful),
-  }),
-  uninstall: (provider: Provider | undefined, careful: readonly Careful[] = [], named: readonly string[] = []): Next => ({ step: "uninstall", command: lineOf(["npx poplin uninstall", provider?.id, ...named], careful) }),
-  login: (address: string): Next => ({ step: "login", command: `npx poplin login --server ${address}` }),
-  none: (): Next => ({ step: "none", command: null }),
-} satisfies Readonly<Record<Next["step"], (...given: never[]) => Next>>;
+/**
+ * The rows of a run as the command shows and values them: a row that says to run something after names the command, worded at the place of the run with the choices of its line, in its detail.
+ *
+ * @param nextOf - words what a row says to run after, as the command named next
+ */
+export function withThen(nextOf: (after: Then) => Commanded): (row: Row) => Row {
+  return (row) => (row.after === undefined ? row : { ...row, detail: `${row.detail} (${commandWords(nextOf(row.after))})` });
+}
 
 /** How the last lines of a run are worded: what a run that left nothing undone is called, what to run after it, which goes on from what stands, what runs the same command again, and the repair of an install whose address stays silent. */
 export interface Ending {
   readonly done: string;
   readonly next: Next;
-  readonly again: Next;
-  readonly repair: Next;
+  readonly again: Commanded;
+  readonly repair: Commanded;
 }
 
-/** A stop that came while a plan's open answers were settled, with the place the run knew by then: none while that was still to ask. */
+/** A stop that came while a plan's open answers were settled, with the line at the place the run knew by then: none while that was still to ask. */
 export interface Unsettled {
   readonly stop: Stop;
-  readonly place: readonly string[];
+  readonly line: Read;
 }
 
 /**
  * What follows once the token has the optional permissions a run's rows need: the run a dry run speaks of, the step the run's later lines name, this command run again, or another command, as a step names it.
  * It reads those pieces anew, and promises none of them.
  */
-export type FollowUp = "run" | "next" | "again" | { readonly other: Next };
+export type FollowUp = "run" | "next" | "again" | { readonly other: Commanded };
 
 function plain(text: string): Line {
   return { tone: "plain", text };
@@ -126,36 +113,24 @@ export function followed(sentence: string, tail: string): string {
   return `${sentence.replace(/\.$/, "")}. ${tail}`;
 }
 
-/**
- * The careful choices a command named next keeps after a run that worked through its rows.
- *
- * @param ready - whether the run left nothing undone, or a dry run says a run would leave nothing
- * @returns every choice, but for `--dry-run` once a dry run is ready: the run is what follows it
- */
-export function carried(careful: readonly Careful[], ready: boolean): readonly Careful[] {
-  return ready ? careful.filter((choice) => choice !== "--dry-run") : careful;
-}
+/** Say `rerun this command` with each careful choice the line carried, so the sentence names what the next step's command line holds; with no line, the bare words. */
+export function againWords(line?: Read): string {
+  const choices = line === undefined ? [] : carefulWords(line);
 
-/** The careful choice of a line by how its run goes: `--dry-run` of a dry run, and none of a run. */
-export function carefulOf(run: Run): readonly Careful[] {
-  return run === "dry-run" ? ["--dry-run"] : [];
-}
-
-/** Say `rerun this command` with each careful choice the line carried, so the sentence names what the next step's command line holds. */
-export function againWords(careful: readonly Careful[]): string {
-  return careful.length === 0 ? "rerun this command" : `rerun this command with ${careful.join(" and ")}`;
+  return choices.length === 0 ? "rerun this command" : `rerun this command with ${choices.join(" and ")}`;
 }
 
 /**
- * The stop of a name the install needs that another thing holds, with the command the provider's sentence names as its next step.
+ * The stop of a name the install needs that another thing holds, with the command that goes on once the thing is back, which the provider's sentence names only as the install or the repair: the command's line is this command's.
  *
- * @param again - what runs the command that stopped again, with the careful choices of its line: it is also the next step where the sentence names this same command
- * @param provider - the provider, which an install's command line names
- * @param place - the place the run knows, which the provider's sentence writes after the command it names
- * @param repair - what names a repair as a next step: `NEXT.repair`, or a repair's own way, which keeps the user of its line
+ * @param line - the line that stopped, whose choices the command that goes on keeps where it takes them: a dry run names no live command
+ * @param own - the step of the command that stopped: the next step where the sentence names this same command
  */
-export function heldStop(found: Extract<Found<unknown, unknown>, { readonly state: "held" }>, again: Next, provider: Provider, place: readonly string[], repair: typeof NEXT.repair): Stop {
-  const named = { again, install: NEXT.install(provider, [], place), repair: repair("this", [], place) };
+export function heldStop(found: Extract<Found<unknown, unknown>, { readonly state: "held" }>, line: Read, own: Extract<Step, { readonly kind: "install" | "repair" | "uninstall" }>): Stop {
+  // The place the provider found is the one its sentence speaks of: the next step is made of the same place, so the two never disagree.
+  const at = { ...line, at: found.where };
+  const again = render(own, at);
+  const named = { again, install: render(STEP.install, at), repair: render(STEP.repair, at) };
   const next = named[found.after];
 
   return { problem: "name_held", exit: 1, words: found.words, address: found.address, next: next.step === again.step ? again : next };
@@ -163,109 +138,33 @@ export function heldStop(found: Extract<Found<unknown, unknown>, { readonly stat
 
 /** Name the poplin an install runs: with its version, or with the words for one that could not be read. */
 export function runningWords(version: string | undefined): string {
-  return `poplin ${version ?? "(unknown version)"}`;
+  return poplinOf(version ?? "(unknown version)");
 }
 
 /** The problem a look that the provider refused stops with, by why it was refused. */
 export const REFUSED_AS = { token: "token_refused", no_domain: "no_domain", other_place: "other_place" } as const;
 
 /**
- * The option of a repair that first brings the install to the newest release, as the command it is named in carries it.
- *
- * @param update - whether the line asked for it, or the stop it is named after says that only such a repair goes on
- */
-export function updateWords(update: boolean): readonly string[] {
-  return update ? ["--update"] : [];
-}
-
-/**
  * What runs a repair again that the provider refused: the newest poplin's where the install's records are of another version, which this poplin would stop at again.
  * An install that is behind, with records this poplin does not read as they are, is one only a repair that updates goes on from, so that repair is named.
  *
- * @param careful - the careful choices of the repair's own line; none where another command names the repair
- * @param place - the place the run knows, which is left out where the provider says the install answers elsewhere
- * @param update - whether the repair's own line asked for the newest release; false where another command names the repair
- * @param repair - what names the repair: `NEXT.repair` where another command names it, or a repair's own way, which keeps the user of its line
+ * @param line - the line the repair goes on from, with its choices; where the provider says the install answers elsewhere, the install's own place stands in, as the provider gives it
  */
-export function repairAfter(refused: Extract<Repaired, { readonly ok: false }>, careful: readonly Careful[], place: readonly string[], update: boolean, repair: typeof NEXT.repair): Next {
-  const named = [...updateWords(update || refused.why === "behind"), ...(refused.why === "elsewhere" ? [] : place)];
+export function repairAfter(refused: Extract<Repaired<unknown>, { readonly ok: false }>, line: Read): Extract<Next, { readonly step: "repair" }> {
+  const at = { ...line, update: line.update || refused.why === "behind", at: refused.why === "elsewhere" ? refused.where : line.at };
 
-  return repair(refused.why === "another" ? "newest" : "this", careful, named);
+  return render({ kind: "repair", poplin: refused.why === "another" ? "newest" : "this" }, at);
 }
 
 /**
- * The one way a repair's own line names a repair as its next step: every such step keeps the user the line named, after the words of the step.
+ * The provider's words of a repair it refused, as the command says them: each way on from an install that is behind ends in its command, worded at the place of the run with the choices of its line.
  *
- * @param user - that user, as `userOption` writes it on this machine
- * @returns what takes the place of `NEXT.repair` for that line: the same step, with the user's option at its end, or with `add` where the line leaves the option out
+ * @param wayOf - words the repair a way names, as the command named next
  */
-export function repairFor(user: ReturnType<typeof userOption>): typeof NEXT.repair {
-  return (poplin = "this", careful = [], named = []) => leaving(NEXT.repair(poplin, careful, [...named, ...user.words]), user.add);
-}
-
-/**
- * The provider's words of a repair it refused, as the command says them.
- *
- * @param user - the words that add the user the line was given, which each way on from an install that is behind ends in: a person who follows either adds the user too
- */
-export function refusedWords(refused: Extract<Repaired, { readonly ok: false }>, user: readonly string[]): string {
+export function refusedWords(refused: Extract<Repaired<unknown>, { readonly ok: false }>, wayOf: (way: Way) => Commanded): string {
   if (refused.why !== "behind") return refused.words;
 
-  return [refused.words, refused.ways.map((way) => [way, ...user].join(" ")).join(". ")].join(" ");
-}
-
-/** Write a word so a POSIX shell reads it as that one word: as it is, or in single quotes with each one inside written `'\''`. */
-function shellWord(word: string): string {
-  return PLAIN_WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
-}
-
-/**
- * The place a run knows, as the command it names next carries it, so that the line runs as it is written where nothing can be asked.
- *
- * @param where - the provider's own answer of where the install goes
- * @returns the provider's option of that place, each word as one word of a POSIX shell
- */
-export function placeOf(provider: Provider, where: unknown): readonly string[] {
-  return provider.placeWords(where).map(shellWord);
-}
-
-/**
- * The option of a repair that lets one more person log in, as the command it is named in carries it on this machine.
- *
- * No quoting makes a word safe on Windows: cmd.exe reads `%` inside quotes, PowerShell reads `$`, and the command file `npx` runs through reads the word once more with its quotes gone.
- * So an email there is written bare where every character of it is plain to both shells, and is left out where one is not.
- *
- * @param login - the email of that person; `undefined` for a line that adds nobody
- * @param platform - the machine's `process.platform`
- * @returns `words` are the option and the email as one word of the machine's shell, or none; `add` names the option where the line leaves it out for a person to add
- */
-export function userOption(login: Login | undefined, platform: string): { readonly words: readonly string[]; readonly add?: string } {
-  if (login === undefined) return { words: [] };
-
-  if (platform !== WINDOWS) return { words: ["--add-user", shellWord(login)] };
-
-  return WINDOWS_WORD.test(login) ? { words: ["--add-user", login] } : { words: [], add: ADD_USER };
-}
-
-/**
- * Put on a step what its line leaves out for a person to add.
- *
- * @param add - the option left out; `undefined` for a line that holds every word
- * @returns the same step, with `add` where it names a command and something was left out
- */
-function leaving(next: Next, add: string | undefined): Next {
-  return add === undefined || next.step === "none" ? next : { ...next, add };
-}
-
-/**
- * The repair that lets one more person log in, as the next step of an install that kept the users its records hold.
- *
- * @param login - the first login the run did not use
- * @param place - the place of the install, which the line holds before the user
- * @param platform - the machine's `process.platform`, which says how the email is written
- */
-export function letInNext(login: Login, place: readonly string[], platform: string): Next {
-  return repairFor(userOption(login, platform))("this", [], place);
+  return [refused.words, refused.ways.map((way) => `${way.words}: ${commandWords(wayOf(way))}`).join(". ")].join(" ");
 }
 
 /**
@@ -273,20 +172,8 @@ export function letInNext(login: Login, place: readonly string[], platform: stri
  *
  * @param next - the repair that lets them in, whose command the sentence names
  */
-export function unusedLine(login: Login, next: Next): Line {
-  return plain(`Add ${login} as a user: ${next.command}`);
-}
-
-/**
- * Say what the command a run named next leaves out, for the person to add: without it, the line they paste lets nobody in.
- *
- * @param login - the email the line leaves out
- * @returns the line, or none where the command holds every word
- */
-export function leftOutLines(login: Login, next: Next): Line[] {
-  if (next.step === "none" || next.add === undefined) return [];
-
-  return [plain(`Append ${next.add} to that command yourself, with ${login}: poplin cannot quote this email safely for a Windows shell`)];
+export function unusedLine(login: Login, next: Commanded): Line {
+  return plain(`Add ${login} as a user: ${commandWords(next)}`);
 }
 
 /** How many objects a run changed, or with a dry run would. */
@@ -334,29 +221,25 @@ export function optionalLines(rows: readonly Row[], after: FollowUp): Line[] {
 
   if (after === "run" || after === "next") return [{ tone: "note", text: `${said} ${BEFORE[after]}` }];
 
-  if (after === "again") return [{ tone: "note", text: `${said}, then ${againWords([])}` }];
+  if (after === "again") return [{ tone: "note", text: `${said}, then ${againWords()}` }];
 
-  return [{ tone: "note", text: `${said}, then run:` }, plain(`${INDENT}${after.other.command}`)];
-}
-
-/** One command line: its words, a provider's id among them where the line got as far as one, then each careful choice. */
-function lineOf(words: readonly (string | undefined)[], careful: readonly Careful[]): string {
-  return [...words.filter((word) => word !== undefined), ...careful].join(" ");
+  return [{ tone: "note", text: `${said}, then run:` }, plain(`${INDENT}${commandWords(after.other)}`)];
 }
 
 /** Name what to run next in a sentence: the command that just ran as `rerun this command`, and another by its line. */
-function nextWords(next: Next, again: Next): string {
-  return next.step === again.step || next.command === null ? againWords([]) : `run ${next.command}`;
+function nextWords(next: Next, again: Commanded): string {
+  return next.command === null || next.command === again.command ? againWords() : `run ${commandWords(next)}`;
 }
 
-/** The commands that own an install that is there, each with what it is for: the repair among them unless the install was read to need none. */
-function ownerLines(provider: Provider, version: string | undefined, newest: string | undefined, repairs: boolean): string[] {
-  const out = newest === undefined || newest === version ? "" : `(${newest} is available)`;
+/** The commands that own an install that is there, each with what it is for: the repair among them where the install was read to need one, it and the removal at the place of the run with its choices. */
+function ownerLines(stop: Extract<Stop, { readonly problem: "already_installed" }>): string[] {
+  const out = stop.newest === undefined || stop.newest === stop.version ? "" : `(${stop.newest} is available)`;
+  // The repair and the removal are the run's own steps, at its place with its choices; the check and the update are a logged-in computer's, which take no place.
   const rows = [
-    ["check", "npx poplin doctor", ""],
-    ...(repairs ? [["repair", "npx poplin doctor --repair", ""]] : []),
-    ["update", "npx poplin update", out],
-    ["remove", `npx poplin uninstall ${provider.id}`, ""],
+    ["check", FIXED.check, ""],
+    ...(stop.next.step === "repair" ? [["repair", commandWords(stop.next), ""]] : []),
+    ["update", FIXED.update, out],
+    ["remove", commandWords(stop.remove), ""],
   ];
 
   return columns(rows).map((line) => `${INDENT}${line}`);
@@ -392,29 +275,34 @@ export function rowWording(run: Run): (row: Row) => Line {
 }
 
 /**
- * The rows of a run, as its JSON value holds them.
+ * One row of a run, as its JSON value holds it.
  *
- * @returns each object with its detail, its state under `will` in a dry run and under `did` in a run, and the permission it lacks where it names one
+ * @returns the object with its detail, its state under `will` in a dry run and under `did` in a run, and the permission it lacks where it names one
  */
-export function rowValues(rows: readonly Row[], run: Run): Readonly<Record<string, unknown>>[] {
-  const key = run === "dry-run" ? "will" : "did";
+export function rowValue(row: Row, run: Run): Readonly<Record<string, unknown>> {
+  return { object: row.object, [run === "dry-run" ? "will" : "did"]: row.state, detail: row.detail, ...(row.right === undefined ? {} : { right: row.right }) };
+}
 
-  return rows.map((row) => ({ object: row.object, [key]: row.state, detail: row.detail, ...(row.right === undefined ? {} : { right: row.right }) }));
+/** The rows of a run, as its JSON value holds them, each as `rowValue` has it. */
+export function rowValues(rows: readonly Row[], run: Run): Readonly<Record<string, unknown>>[] {
+  return rows.map((row) => rowValue(row, run));
 }
 
 /**
  * Word what a dry run came to.
  *
- * @returns the last lines: whether a run would go through, with what it would do counted, and what stops it when something does
+ * @param ending - what to run after a dry run that would be incomplete, and what runs this dry run again: the same line, or the newest poplin's where only that goes on; left out, the same line is what to run
+ * @returns the last lines: whether a run would go through, with what it would do counted, and what stops it when something does, with what to run then
  */
-export function dryRunLines(installed: Pick<Extract<Installed, { readonly ok: true }>, "rows" | "blocked" | "ready">): Line[] {
+export function dryRunLines(installed: Pick<Extract<Installed, { readonly ok: true }>, "rows" | "blocked" | "ready">, ending?: Pick<Ending, "next" | "again">): Line[] {
   const count = (state: RowState): number => installed.rows.filter((row) => row.state === state).length;
   const proof = "A dry run does not test the account token's write permissions";
 
   if (!installed.ready) {
     const undone = [...UNDONE].filter((state) => count(state) > 0).map((state) => `${count(state)} ${STATES[state].apply}`);
+    const incomplete = undone.length === 0 ? "A run would be incomplete until the steps above are done" : `A run would be incomplete: ${LIST.format(undone)}`;
 
-    return [...blockedLines(installed.blocked), { tone: "error", text: undone.length === 0 ? "A run would be incomplete until the steps above are done" : `A run would be incomplete: ${LIST.format(undone)}` }];
+    return [...blockedLines(installed.blocked), { tone: "error", text: `${incomplete}. Fix the above, then ${ending === undefined ? againWords() : nextWords(ending.next, ending.again)}.` }];
   }
 
   const parts = COUNTED.filter(([state]) => count(state) > 0).map(([state, word], at) => `${word} ${at === 0 ? countText(count(state), "resource") : count(state)}`);
@@ -438,7 +326,7 @@ export function runLines(installed: Pick<Extract<Installed, { readonly ok: true 
   const stored = plain(TOKEN_LINE);
 
   if (installed.ready && answers === false && address !== undefined) {
-    const later = ending.next.step === "login" ? [`When it responds, log in: ${ending.next.command}`, `If it does not respond: ${ending.repair.command}`] : [];
+    const later = ending.next.step === "login" ? [`When it responds, log in: ${commandWords(ending.next)}`, `If it does not respond: ${commandWords(ending.repair)}`] : [];
 
     return [...answer, { tone: "warning", text: ending.done }, ...dashboard, ...later.map(plain), stored];
   }
@@ -492,15 +380,17 @@ export function formRows(form: TokenForm, every: string): BlockRow[] {
 function stopWords(stop: Exclude<Stop, { readonly problem: "missing_answer" | "blocked" }>, provider: Provider | undefined): string[] {
   if (stop.problem === "usage" || stop.problem === "no_provider") return [...stop.lines];
 
-  if (stop.problem === "leftover") return [stop.words, "To reuse them with their data, rerun with --adopt. For a fresh install, delete them here first:", `${INDENT}${stop.address}`, UNCHANGED];
+  // The data has a page to delete it at where the provider keeps it; data in a place of the person's own has none, and the words say the ways out.
+  if (stop.problem === "leftover") return [stop.words, ...(stop.address === undefined ? [] : ["To reuse them with their data, rerun with --adopt. For a fresh install, delete them here first:", `${INDENT}${stop.address}`]), UNCHANGED];
 
-  if (stop.problem === "name_held") return [stop.words, `${INDENT}${stop.address}`, UNCHANGED];
+  if (stop.problem === "name_held") return [stop.words, `${INDENT}${stop.address}`, UNCHANGED, `Fix: ${commandWords(stop.next)}`];
 
-  if (stop.problem !== "already_installed") return stop.words.split(LEAD_BREAK);
+  // A name the sentence quotes, an object's in a bucket, is one token: a full stop and a lead inside it break no line.
+  if (stop.problem !== "already_installed") return splitOutsideQuotes(stop.words, LEAD_BREAK);
 
-  const owners = provider === undefined ? [] : ownerLines(provider, stop.version, stop.newest, stop.mend !== "nothing");
+  const owners = provider === undefined ? [] : ownerLines(stop);
 
-  const way = stop.mend === "unread" ? [`The repair check failed: ${stop.unread}`, `Next: ${stop.next.command} --dry-run`] : [`Next: ${stop.next.command}`];
+  const way = stop.mend === "unread" ? [`The repair check failed: ${stop.unread}`, `Next: ${commandWords(stop.next)}`] : [`Next: ${commandWords(stop.next)}`];
 
   return [`${runningWords(stop.version)} is already installed at ${stop.address}${STANDING[stop.mend]}. ${UNCHANGED}.`, ...way, ...owners];
 }
@@ -525,7 +415,7 @@ export function stopLines(stop: Stop, provider: Provider | undefined): Line[] {
  * @param again - what runs the command that stopped again: the next step of every stop that names no other
  * @returns `ok` false, the problem's code, what a program needs of it (the answers that are missing, the install that is there and whether it needs mending, or what blocks), and what to run next
  */
-export function stopValue(stop: Stop, again: Next): Readonly<Record<string, unknown>> {
+export function stopValue(stop: Stop, again: Commanded): Readonly<Record<string, unknown>> {
   const said = { ok: false, problem: stop.problem, next: "next" in stop ? stop.next : again };
 
   if (stop.problem === "usage" || stop.problem === "no_provider") return { ...said, words: stop.lines };

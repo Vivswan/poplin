@@ -16,7 +16,7 @@ const UPLOAD_KEY = v.strictObject({
   id: v.pipe(v.string(), v.regex(/^[\w-]{1,64}$/)),
   secret: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)),
   bucket: v.pipe(v.string(), v.regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/)),
-  jurisdiction: v.optional(v.pipe(v.string(), v.regex(/^[a-z0-9]{1,32}$/))),
+  jurisdiction: v.optional(v.pipe(v.string(), v.regex(/^[a-z0-9][a-z0-9-]{0,31}$/))),
   minted_at: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
 });
 

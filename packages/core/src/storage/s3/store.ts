@@ -530,7 +530,10 @@ export class S3Store implements ObjectStore {
       return;
     }
 
-    await this.#done(response);
+    if (!response.ok) throw failure(await refusalOf(response));
+
+    // The delete went through once the status says so; its body is dropped without a wait, since one whose cancel never settles would hold a caller cleaning up past a stop.
+    response.body?.cancel().catch(() => undefined);
   }
 
   /**

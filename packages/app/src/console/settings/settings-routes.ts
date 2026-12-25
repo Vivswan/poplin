@@ -1,6 +1,7 @@
 // The data of the Settings screen: every setting as a row, a save of some of them, and the sign-out of every browser.
 //
-//   GET  /settings                         every setting with its control, its text, its default, and the limits it can be put above: the host's free ones, and the install's own that bound it
+//   GET  /settings                         every setting with its control, its text, its default, and the limits it can be put above: the host's free ones, and the install's own that bound it;
+//                                          and `storage`, where the install keeps every site's files, worded for its one read-only row, or `null` on a host that says nothing of it
 //   POST /settings                         save some settings together, each as the text it is typed in: all of them, or on a refusal none; a refusal names every refused setting.
 //                                          A saved setting the domain's rules are written from is then carried to them, the one of the logs to the provider, and the users the alerts go to with the users, on an install that holds a key.
 //                                          The answer names the saved settings whose half at the provider waits: for the next repair, or for the next update or repair,
@@ -18,6 +19,7 @@ import { followUsers, USER_SETTINGS } from "../access/users-follow";
 import { ACCESS_SETTINGS, USER_CHOICES } from "./constants";
 import { type FreeLimits, type FreeMark, freeLimitMarks } from "./free-limits";
 import { type PairMark, pairMarks } from "./pair-limits";
+import { storageText } from "./storage-fact";
 import { NOTHING, refused, refuseInvalid, type Shared } from "../data";
 import type { DomainPlug, DomainSettings } from "../domain/records";
 import { type Control, controlOf, screenText, unitOf } from "./setting-controls";
@@ -174,9 +176,10 @@ export const settingsRoutes = new Hono<Shared>()
     const config = await readConfig(install, actor);
     if (!config.ok) return refused(context, config);
 
-    const rows = rowsOf(config.values, { freeLimits: context.get("host").freeLimits, domain: context.get("domain"), carries: carriesOf(context) });
+    const { freeLimits, storage } = context.get("host");
+    const rows = rowsOf(config.values, { freeLimits, domain: context.get("domain"), carries: carriesOf(context) });
 
-    return context.json({ ok: true as const, rows });
+    return context.json({ ok: true as const, rows, storage: storage === undefined ? null : { ...storage, text: storageText(storage) } });
   })
   .post("/settings", vValidator("json", SAVE, refuseInvalid), async (context) => {
     const { install, actor } = context.get("asker");

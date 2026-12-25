@@ -18,6 +18,8 @@
 //
 // The bound on reads holds on the free Workers plan alone: its 100,000 requests a day are a site's and the API's together, and an API request reads the bucket once at most, but for a copy, whose reads are counted with its writes.
 // On the paid Workers plan no setting bounds the API's reads.
+//
+// An install whose files are in a bucket of the person's own has no plan of Cloudflare's for them: its limits are the ones of Workers and of Access alone.
 
 import type { FreeLimits } from "@poplin/app/src/console/settings/free-limits";
 import { SWEEP_SPARE_WRITES } from "@poplin/core/src/actions/install/sweep";
@@ -34,7 +36,7 @@ const FREE_WRITES_A_DAY = Math.floor((CLOUDFLARE_FREE.writesAMonth.most - DAYS_A
 const FREE_FILES_PER_PUBLISH = 5000;
 
 /** The limits the dashboard of an install on Cloudflare warns against. */
-export const FREE_LIMITS: FreeLimits = {
+export const FREE_LIMITS = {
   totalBytes: { most: CLOUDFLARE_FREE.storedBytes.most, warning: "Cloudflare bills storage past 10 GB." },
   siteBytes: { most: CLOUDFLARE_FREE.storedBytes.most, warning: "Cloudflare bills storage past 10 GB." },
   filesPerPublish: { most: FREE_FILES_PER_PUBLISH, warning: "A publish over 5,000 files may not start on the free plan." },
@@ -52,4 +54,7 @@ export const FREE_LIMITS: FreeLimits = {
   },
   requestsPerDay: { most: CLOUDFLARE_FREE.requestsADay.most, warning: "Past 100,000 requests a day you need Cloudflare's paid plan." },
   users: { most: 50, warning: "Past 50 users, Cloudflare bills each login." },
-};
+} satisfies FreeLimits;
+
+/** The limits the dashboard of an install whose files are in a bucket of the person's own warns against: Cloudflare's for the Worker and the login, and none for the bucket, whose plan Cloudflare has no part in. */
+export const OWN_BUCKET_LIMITS = { filesPerPublish: FREE_LIMITS.filesPerPublish, requestsPerDay: FREE_LIMITS.requestsPerDay, users: FREE_LIMITS.users } satisfies FreeLimits;

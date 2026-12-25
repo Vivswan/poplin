@@ -7,14 +7,16 @@
 // Secrets go in that same change. Cloudflare reads none back, so one is written whenever it is handed over and is never compared.
 
 import { BaseScriptAndVersionSettings } from "cloudflare/resources/workers/scripts/script-and-version-settings";
+import { dequal } from "dequal/lite";
 import pRetry from "p-retry";
+import * as v from "valibot";
 import { type CloudflareFailure, type CloudflareResult, type Connection, callCloudflare, clockOf } from "../../client";
 import { INSTALL_OBJECTS } from "../../install-objects";
 import { readRelease, taggedAs } from "../../../release/update/release-mark";
 import { type Mode, reportOf, type Synced } from "../../sync";
 
-/** A variable's whole value: a record of texts, kept as a JSON variable, or one text, kept as a plain one. */
-type Value = Readonly<Record<string, string>> | string;
+/** A variable's whole value: a record of texts and switches, kept as a JSON variable, or one text, kept as a plain one. */
+type Value = Readonly<Record<string, string | boolean>> | string;
 
 /** One variable an install wants on its Worker. */
 interface DesiredVariable {
@@ -30,11 +32,11 @@ interface WorkerBinding {
   readonly text?: unknown;
 }
 
-/** A binding as Cloudflare lists it: a bucket's names its bucket, and a database's its id. */
+/** A binding as Cloudflare lists it: a bucket's names its bucket and the jurisdiction it is in, and a database's its database, under `database_id`, the field the API documents. */
 export interface ListedBinding extends WorkerBinding {
   readonly bucket_name?: string;
   readonly jurisdiction?: string;
-  readonly id?: string;
+  readonly database_id?: string;
 }
 
 /** One step of a variables plan; `subject` is the variable's name. */
@@ -66,6 +68,9 @@ const READ_IN_PART: CloudflareFailure = { ok: false, failure: "network", message
 
 /** How often settings that read in part are read again, and the wait before each read, in milliseconds: the settings trail an upload by about a second. */
 const AGAIN = { times: 3, everyMs: 1_500 } as const;
+
+/** A JSON variable's value as Cloudflare lists it: the value, or its JSON text. Text that is no JSON stays text, which a reader of the value refuses. */
+const JSON_VALUE = v.union([v.pipe(v.string(), v.parseJson()), v.unknown()]);
 
 /** What a read of a Worker answers: its bindings, `undefined` for no Worker, or why Cloudflare gave none. */
 type WorkerRead = CloudflareResult<readonly ListedBinding[] | undefined>;
@@ -141,25 +146,21 @@ export async function readBindings(connection: Connection, worker: OwnWorker): P
   return isWhole(read.value) ? { ok: true, value: read.value } : READ_IN_PART;
 }
 
-function read(json: unknown): unknown {
-  if (typeof json !== "string") return json;
-
-  try {
-    return JSON.parse(json);
-  } catch {
-    return undefined;
-  }
+/**
+ * Read a JSON variable's value as Cloudflare lists it, as a value or as its JSON text.
+ *
+ * @returns the value; text that is no JSON as it is, so that a reader refuses it where nothing would read as no variable at all
+ */
+export function jsonValueOf(json: unknown): unknown {
+  return v.parse(JSON_VALUE, json);
 }
 
 function holds(binding: WorkerBinding, wanted: Value): boolean {
   if (typeof wanted === "string") return binding.type === "plain_text" && binding.text === wanted;
 
-  const value = read(binding.json);
-  if (binding.type !== "json" || typeof value !== "object" || value === null) return false;
+  const value = jsonValueOf(binding.json);
 
-  const written = (texts: object): string => JSON.stringify(Object.entries(texts).sort(([one], [other]) => (one < other ? -1 : 1)));
-
-  return written(value) === written(wanted);
+  return binding.type === "json" && typeof value === "object" && value !== null && dequal(value, wanted);
 }
 
 /** A variable as a change of the Worker's settings writes it. */
@@ -207,13 +208,34 @@ export async function syncVariables(connection: Connection, worker: OwnWorker, d
   const unsent = { report: reportOf(steps.filter((step) => step.kind === "leave")), failed: subjects[0] ?? "", unrun: subjects.slice(1) };
 
   const sent = [...written.map(bindingOf), ...secrets.map(({ name, text }) => ({ name, type: "secret_text", text }))];
-  const kept = bindings.filter((binding) => !sent.some((changed) => changed.name === binding.name)).map((binding) => ({ name: binding.name, type: "inherit" }));
+  const changed = await writeSettings(connection, worker, bindings, sent, []);
+
+  return changed.ok ? { ok: true, report: reportOf(steps) } : { ...changed, ...unsent };
+}
+
+/**
+ * Send one change of the Worker's settings: every binding read is kept as it is, but for the ones sent anew and the ones dropped, and the release's annotation stays as it was.
+ *
+ * Cloudflare reads the settings from one form field of JSON text, so the text is handed over as the request's body: given as an object, the SDK spreads it over a field per key.
+ * The change names every binding as it was read, so it is sent once: neither a connection's rider nor the SDK makes it again after a wait, a busy answer's too, since a binding added meanwhile would go, so an
+ * answer that asks to wait is the change's answer, as its row says, and a run stopped after it waits for nothing.
+ */
+async function writeSettings(connection: Connection, worker: OwnWorker, bindings: readonly WorkerBinding[], sent: readonly Readonly<Record<string, unknown>>[], dropped: readonly string[]): Promise<CloudflareResult<unknown>> {
+  const kept = bindings.filter((binding) => !sent.some((changed) => changed.name === binding.name) && !dropped.includes(binding.name)).map((binding) => ({ name: binding.name, type: "inherit" }));
   const release = readRelease(bindings);
   const text = JSON.stringify({ bindings: [...kept, ...sent], ...(release === undefined ? {} : { annotations: taggedAs(release, MADE) }) });
-
-  // Cloudflare reads the settings from one form field of JSON text, so the text is handed over as the request's body: given as an object, the SDK spreads it over a field per key.
-  // The change names every binding as it was read, so a connection's rider does not make it again after a wait: a binding added meanwhile would go.
   const unridden: Connection = { ...connection, ride: undefined };
-  const changed = await callCloudflare(unridden, (api) => new BaseScriptAndVersionSettings(api).edit(worker.script, { account_id: worker.accountId }, { body: { settings: text } }));
-  return changed.ok ? { ok: true, report: reportOf(steps) } : { ...changed, ...unsent };
+
+  return callCloudflare(unridden, (api) => new BaseScriptAndVersionSettings(api).edit(worker.script, { account_id: worker.accountId }, { body: { settings: text } }), "once");
+}
+
+/**
+ * Take bindings off the Worker, by name, in one change of its settings over the bindings as they were read, so no read follows a change; a name the Worker does not bind is nothing to take.
+ *
+ * @returns the change, or the change Cloudflare refused
+ */
+export function dropBindings(connection: Connection, worker: OwnWorker, bindings: readonly WorkerBinding[], names: readonly string[]): Promise<CloudflareResult<unknown>> {
+  if (!bindings.some((binding) => names.includes(binding.name))) return Promise.resolve({ ok: true, value: undefined });
+
+  return writeSettings(connection, worker, bindings, [], names);
 }

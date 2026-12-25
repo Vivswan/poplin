@@ -14,15 +14,12 @@ import type { Keyed } from "@poplin/app/src/console/key/records";
 import { BasePermissionGroups } from "cloudflare/resources/accounts/tokens/permission-groups";
 import { BaseTokens } from "cloudflare/resources/accounts/tokens/tokens";
 import { type CloudflareFailure, type CloudflareResult, type Connection, callCloudflare } from "../client";
-import { INSTALL_OBJECTS } from "../install-objects";
+import { INSTALL_OBJECTS, KEY_KINDS } from "../install-objects";
 import { type ListedBinding, readBindings } from "../pieces/variables/variables";
 import { type Bucket, carriesRights, type KeyPlace, type KeyPolicies, keyPolicies, type ListedGroup, noGroup, uploadKeyPolicies } from "./rights";
 
 /** What the Worker's own key is said to have failed with when Cloudflare gave no usable answer about it. */
 const NO_ANSWER: Unread = { ok: false, failure: "network", message: "no answer about the key", read: "tokens" };
-
-/** The two keys, in the order they are read. */
-const KINDS = ["kept", "upload"] as const;
 
 /** How a key stands: the install has one that works, has none, has one Cloudflare takes no more, or has one that lacks a right the install uses. */
 type KeyState = "present" | "missing" | "refused" | "lacking";
@@ -180,26 +177,26 @@ export async function readBucket(connection: Connection, worker: OwnWorker): Pro
 export async function readKeyStates(held: HeldKeys | undefined, connection: Connection, worker: OwnWorker): Promise<KeyStates> {
   const stands = held === undefined ? await boundStates(connection, worker) : await heldStates(held, connection, worker);
   const unlisted = (stood: Stands): KeyRead => (stood.ok ? { ok: true, value: stood.value, spare: [] } : stood);
-  const idOf = (kind: (typeof KINDS)[number]): string | undefined => {
+  const idOf = (kind: (typeof KEY_KINDS)[number]): string | undefined => {
     const stood = stands[kind];
 
     return stood.ok ? stood.id : undefined;
   };
   const present = (stood: Stands): boolean => stood.ok && stood.value === "present";
-  const standing = KINDS.filter((kind) => present(stands[kind]));
+  const standing = KEY_KINDS.filter((kind) => present(stands[kind]));
   const { bucket } = stands;
   if (standing.length === 0) return { kept: unlisted(stands.kept), upload: unlisted(stands.upload), bucket };
 
   const tokens = await callCloudflare(connection, (api) => Array.fromAsync(new BaseTokens(api).list({ account_id: worker.accountId, include_expired: true })));
   const listed: readonly ListedToken[] = tokens.ok ? tokens.value : [];
-  const sorts: Readonly<Record<(typeof KINDS)[number], Sort>> = {
+  const sorts: Readonly<Record<(typeof KEY_KINDS)[number], Sort>> = {
     kept: { name: INSTALL_OBJECTS.keyName, policies: keyPolicies, place: worker, vouched: true },
     upload: { name: INSTALL_OBJECTS.uploadKeyName, policies: uploadKeyPolicies, place: { accountId: worker.accountId, bucket }, vouched: false },
   };
   // The groups are listed only for a key that has a token to compare.
   const compared = standing.some((kind) => judgedTokens(sorts[kind], listed, idOf(kind)).length > 0);
   const groups = compared ? await callCloudflare(connection, (api) => Array.fromAsync(new BasePermissionGroups(api).list({ account_id: worker.accountId }))) : ({ ok: true, value: [] } as const);
-  const read = (kind: (typeof KINDS)[number]): KeyRead => {
+  const read = (kind: (typeof KEY_KINDS)[number]): KeyRead => {
     if (!standing.includes(kind)) return unlisted(stands[kind]);
 
     return tokens.ok ? listedState(sorts[kind], listed, groups, idOf(kind)) : { ...tokens, read: "tokens" };

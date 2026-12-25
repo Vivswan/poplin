@@ -20,7 +20,7 @@ const HELD = { [TOKEN_VARIABLE]: TOKEN };
 const ANSWERS = "--no-place --user you@example.com";
 
 function parsed(line: string, env: Readonly<Record<string, string | undefined>> = {}, canAsk = false): ParsedInstall {
-  return parseInstall(words(`poplin ${line}`).slice(1), PROVIDERS, env, canAsk);
+  return parseInstall(words(`poplin ${line}`).slice(1), PROVIDERS, env, canAsk, "linux");
 }
 
 /** The plan of a line, without its provider: the answers and how the run goes. */
@@ -54,6 +54,7 @@ describe("a line that gives every answer", () => {
     ["under a place", "install stand-in --place example.com --user you@example.com", { ...fixed, where: { kind: "place", name: "example.com" }, mode: apply }],
     ["an option joined to its value", "install stand-in --place=example.com --user=You@Example.com", { ...fixed, where: { kind: "place", name: "example.com" }, mode: apply }],
     ["the shared options before the provider", "install --user you@example.com --json stand-in --no-place", { ...fixed, json: true, where: { kind: "none" }, mode: apply }],
+    ["the provider's own option before the provider", "install --no-place stand-in --user you@example.com", { ...fixed, where: { kind: "none" }, mode: apply }],
     ["the provider's own second option", `install stand-in ${ANSWERS} --account second`, { ...fixed, where: { kind: "none", account: "second" }, mode: apply }],
     ["the provider's option of an install alone", `install stand-in ${ANSWERS} --alias mine`, { ...fixed, where: { kind: "none", alias: "mine" }, mode: apply }],
     ["a dry run", `install stand-in ${ANSWERS} --dry-run`, { ...fixed, where: { kind: "none" }, mode: { mode: "dry-run", adopt: "no" } }],
@@ -96,8 +97,8 @@ describe("a line on a terminal", () => {
     const picked = parsed("install --dry-run", {}, true);
 
     expect(parsed("install", {}, true)).toMatchObject({ kind: "pick", json: false });
-    expect(picked.kind === "pick" ? picked.named(PROVIDERS[0] as Installer<unknown, unknown>) : picked).toMatchObject({ kind: "plan", plan: { asking: "terminal", mode: { mode: "dry-run" }, provider: { id: "stand-in" } } });
-    expect(parsed("install --json", {}, true)).toEqual({ kind: "list", json: true });
+    expect<unknown>(picked.kind === "pick" ? picked.named(PROVIDERS[0] as Installer<unknown, unknown>) : picked).toMatchObject({ kind: "plan", plan: { asking: "terminal", mode: { mode: "dry-run" }, provider: { id: "stand-in" } } });
+    expect(parsed("install --json", {}, true)).toMatchObject({ kind: "list", json: true });
     expect(refusal("install --yes", {}, true)).toEqual(["provider"]);
   });
 });
@@ -116,20 +117,36 @@ describe("a line that is refused", () => {
     ["an email with nothing in it", 'install stand-in --no-place --user ""', ["--user requires an email address"]],
     ["a place the provider refuses", "install stand-in --place UPPER --user you@example.com", ['--place takes a name alone, such as example.com: "UPPER"']],
     ["an option with no value", "install stand-in --no-place --user", ["--user requires a value", "Usage: --user <email>"]],
-    ["a repair", `install stand-in ${ANSWERS} --repair`, ["Unknown option --repair", "Fix: poplin doctor --repair"]],
-    ["an update", `install stand-in ${ANSWERS} --update`, ["Unknown option --update", "Fix: poplin update"]],
-    ["a force", `install stand-in ${ANSWERS} --force`, ["Unknown option --force", "Fix: remove the existing install first with poplin uninstall <provider>"]],
+    ["a repair", `install stand-in ${ANSWERS} --repair`, ["Unknown option --repair", "Fix: npx poplin doctor --repair stand-in --no-place"]],
+    ["an update", `install stand-in ${ANSWERS} --update`, ["Unknown option --update", "Fix: npx poplin update"]],
+    ["a force", `install stand-in ${ANSWERS} --force`, ["Unknown option --force", "Fix: remove the existing install first with npx poplin uninstall stand-in --no-place"]],
     ["the token as an argument", `install stand-in ${ANSWERS} --token=abc`, ["Unknown option --token", `Fix: pass --token-stdin or set ${TOKEN_VARIABLE}`]],
+    ["a bucket key's id as an argument", `install stand-in ${ANSWERS} --storage-key-id=AKIAEXAMPLE`, ["Unknown option --storage-key-id", "Fix: set POPLIN_STAND_IN_KEY_ID and POPLIN_STAND_IN_SECRET, or answer the questions"]],
+    [
+      "a bucket key's secret as an argument",
+      `install stand-in ${ANSWERS} --storage-key-secret=hush`,
+      ["Unknown option --storage-key-secret", "Fix: set POPLIN_STAND_IN_KEY_ID and POPLIN_STAND_IN_SECRET, or answer the questions: a secret on the line lands in the shell's history"],
+    ],
+    ["a bucket key's id as an argument to the other provider", "install other-host --storage-key-id=AKIAEXAMPLE", ["Unknown option --storage-key-id", "Fix: set POPLIN_OTHER_HOST_KEY_ID and POPLIN_OTHER_HOST_SECRET, or answer the questions"]],
+    ["a switch given a value", "install stand-in --no-place=true --user you@example.com", ["--no-place takes no value"]],
+    ["the help given a value", "install stand-in --no-place --help=foo --user you@example.com", ["--help takes no value"]],
+    ["the version given a value", "install stand-in --no-place --version=3 --user you@example.com", ["--version takes no value"]],
+    ["an option nothing has, given a value", "install stand-in --no-place --loud=--dry-run --user you@example.com", ["Unknown option --loud", "See: poplin install stand-in --help"]],
+    ["a stray given a value", `install stand-in ${ANSWERS} --repair=foo`, ["Unknown option --repair", "Fix: npx poplin doctor --repair stand-in --no-place"]],
     ["an option of another provider", `install stand-in ${ANSWERS} --region west`, ["--region is an option of other-host, not of stand-in"]],
     ["a provider's option given to the other", "install other-host --place example.com", ["--place is an option of stand-in, not of other-host"]],
-    ["a provider's option before any provider", "install --no-place", ["--no-place is an option of stand-in", "Usage: poplin install stand-in --no-place"]],
-    ["a provider's option before its provider", "install --no-place stand-in --user you@example.com", ["--no-place is an option of stand-in", "Usage: poplin install stand-in --no-place"]],
+    ["a provider's option with no provider named", "install --no-place", ["--no-place is an option of stand-in", "Usage: poplin install stand-in --no-place"]],
     ["a value that starts with a dash, unjoined", `install stand-in ${ANSWERS} --account --yes`, ["--account requires a value", "Usage: --account <id>"]],
     ["an option nothing has", `install stand-in ${ANSWERS} --loud`, ["Unknown option --loud", "See: poplin install stand-in --help"]],
     ["an option one letter off", `install stand-in ${ANSWERS} --dry-rum`, ["Unknown option --dry-rum", "Did you mean --dry-run?"]],
     ["a provider that is none", "install nowhere --yes", ['Unknown provider "nowhere"', "See: poplin install"]],
     ["a provider one letter off", "install stand-on", ['Unknown provider "stand-on"', "Did you mean poplin install stand-in?"]],
-    ["a word too many", `install stand-in extra ${ANSWERS}`, ["Unexpected argument after stand-in", "See: poplin install stand-in --help"]],
+    ["a word too many", `install stand-in extra ${ANSWERS}`, ['Unexpected argument "extra"', "See: poplin install stand-in --help"]],
+    ["a word after the terminator", `install stand-in ${ANSWERS} -- --no-place`, ['Unexpected argument "--no-place"', "See: poplin install stand-in --help"]],
+    ["a second terminator", `install stand-in ${ANSWERS} -- --`, ['Unexpected argument "--"', "See: poplin install stand-in --help"]],
+    ["an unknown option before the terminator", `install stand-in ${ANSWERS} --typo -- --`, ["Unknown option --typo", "See: poplin install stand-in --help"]],
+    ["a word after a terminator a value option took", "install stand-in --no-place --user -- --version", ["--user requires a value", "Usage: --user <email>"]],
+    ["a word before the provider", `install extra stand-in ${ANSWERS}`, ['Unexpected argument "extra"', "See: poplin install stand-in --help"]],
   ])("%s is refused with one line that says what to type: without this a contradiction would reach the run", (_name, line, lines) => {
     expect(refusal(line, HELD)).toEqual(lines);
     expect(parsed(line, HELD)).toMatchObject({ kind: "stop", stop: { exit: 2 } });
@@ -152,6 +169,23 @@ describe("a line that is refused", () => {
     expect(parsed(line, env)).toMatchObject({ kind: "stop", stop: { exit: 2, problem: "missing_answer" } });
   });
 
+  // Drift: another provider's value option, or the provider's own with no provider named, took the `--json` after it as its value, and the refusal came as prose with nothing on stdout: a flag of the line in a value's place
+  // is the flag, whoever the option belongs to.
+  test.each([
+    ["another provider's option", `install stand-in ${ANSWERS} --region --json`, ["--region is an option of other-host, not of stand-in"]],
+    ["the provider's option with no provider named", "install --place --json", ["--place is an option of stand-in", "Usage: poplin install stand-in --place"]],
+  ])("the flag after %s is the flag, and the refusal answers in JSON", (_name, line, lines) => {
+    expect(parsed(line, HELD)).toMatchObject({ kind: "stop", json: true, stop: { problem: "usage", lines } });
+  });
+
+  // Drift: the provider was read before a flag an option took re-entered the reading, and `--user --region other-host` named other-host, which the re-entered `--region` had taken as its value.
+  test("the provider is read after every re-entry, so a word a re-entered flag takes names none", () => {
+    expect([parsed("install --user --region other-host --json", HELD), parsed("install --user --place stand-in --help", HELD)]).toMatchObject([
+      { kind: "stop", json: true, stop: { lines: ["--user requires a value", "Usage: --user <email>"] }, line: { provider: undefined } },
+      { kind: "help", provider: undefined },
+    ]);
+  });
+
   test("a refusal keeps whether JSON was asked for, so the caller can answer in kind: without this an agent's refusal is prose alone", () => {
     expect(parsed("install stand-in --yes --json")).toMatchObject({ kind: "stop", json: true });
     expect(parsed("install stand-in --yes")).toMatchObject({ kind: "stop", json: false });
@@ -164,6 +198,7 @@ describe("help and version", () => {
     expect(parsed("install stand-in --place --help")).toMatchObject({ kind: "help", provider: { id: "stand-in" } });
     expect(parsed("install --repair other-host --help")).toMatchObject({ kind: "help", provider: { id: "other-host" } });
     expect(parsed("install other-host --region stand-in --help")).toMatchObject({ kind: "help", provider: { id: "other-host" } });
+    expect(parsed("install --user stand-in other-host --help")).toMatchObject({ kind: "help", provider: { id: "other-host" } });
     expect(parsed("install --version")).toEqual({ kind: "version" });
   });
 });

@@ -12,9 +12,17 @@ import { ACCOUNT, type Account, answer, emptyAccount, KEPT, KEY_VALUE_START, OTH
 import { LAYOUT, layoutOf } from "../shared/install/support/layouts";
 import { type Page, readPage } from "../../../../../tests/support/markdown-page";
 
+/** The settings every install here is checked against. */
 const STORED: DomainSettings = { users: ["owner@example.com" as Login], alert_users: [], outside_pages: "blocked", search_engines_allowed: false, block_bots: "auto", provider_logs: true };
+
+/** Answers those settings, as a plug reads them. */
 const SETTINGS = async (): Promise<DomainSettings> => STORED;
+
+/** What a plug answers a token it refuses. */
 const REFUSED = { ok: false, refusal: "token" } as const;
+
+/** The files of every install here are in the bucket the install made. */
+const R2 = { kind: "r2" } as const;
 
 /** The objects of an install, in the order the table shows them, with the state every one has in `states`. */
 function table(states: Readonly<Record<string, string>>): string[] {
@@ -67,7 +75,7 @@ function writes(asked: readonly Asked[]): string[] {
 async function withAccount(account: Account, run: (plug: ReturnType<typeof createDomainPlug>, asked: readonly Asked[]) => Promise<void>): Promise<void> {
   await withFake(
     (asked) => answer(account, asked),
-    (connection, asked) => run(createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT, baseUrl: connection.baseUrl }), asked),
+    (connection, asked) => run(createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT, baseUrl: connection.baseUrl }), asked),
   );
 }
 
@@ -271,7 +279,7 @@ const SCOPE_OF: Readonly<Record<string, "Account" | "Zone">> = {
 
 // Drift: the form drops a key it does not know without a word, so a needed right the link does not carry is a token that fails at a repair with nothing on the page having asked for it.
 test("every right an install needs is in the link to the token form under Cloudflare's own key for it, the bucket's among them for the token that makes one, and the four the link cannot carry are optional, each with what it adds", () => {
-  const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT });
+  const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT });
   const link = new URL(plug.tokenLink);
   const chosen = (address: string): unknown => (JSON.parse(new URL(address).searchParams.get("permissionGroupKeys") ?? "[]") as { key: string; type: string }[]).map(({ key, type }) => [key, type]);
   const keyed = (rights: readonly string[]): unknown => rights.map((right) => KEY_OF[right] ?? [`no key is documented for ${right}`]);
@@ -293,7 +301,7 @@ test("the install pages give the link to the token form of an install's own toke
 
     return named.flatMap(([first = "", second = "", third = ""]) => (/^(Account|Zone)$/.test(first) && /^(Edit|Read)$/.test(third) ? [`${first} / ${second}: ${third}`] : [])).sort();
   };
-  const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT });
+  const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT });
   const boxed = (rights: readonly string[]): string[] => rights.map((right) => `${SCOPE_OF[right] ?? "no scope is known"} / ${right}`).sort();
   const optional = domain.headings.findIndex((heading) => heading.text === "Optional: block junk traffic and crawlers");
 
@@ -544,7 +552,7 @@ test.each(NEEDS)("a token without %s gets a row that names that right in the wor
 });
 
 test("the rows of that table and the list of zones are every right the plug names: a right with no row here is one no refusal names", () => {
-  const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT });
+  const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT });
 
   expect([...new Set(["Zone: Read", ...NEEDS.map(([right]) => right)])].sort()).toEqual(everyRight(plug));
 });
@@ -576,7 +584,7 @@ test("the token travels in the Authorization header alone: never in an address o
 });
 
 test("an API that does not answer is told apart from a refused token, so the owner does not go looking for a new one", async () => {
-  const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT, baseUrl: "http://127.0.0.1:1" });
+  const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT, baseUrl: "http://127.0.0.1:1" });
 
   expect(await plug.check(TOKEN, SETTINGS)).toEqual({ ok: false, refusal: "unreachable" });
 });
@@ -1129,7 +1137,7 @@ describe("the keys an install keeps", () => {
     await withFake(
       (asked) => answer(met, asked),
       async (connection, asked) => {
-        const parts = { accountId: ACCOUNT, script: "poplin", layout: LAYOUT, baseUrl: connection.baseUrl, key, uploadKeyId, now: () => NOW };
+        const parts = { accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT, baseUrl: connection.baseUrl, key, uploadKeyId, now: () => NOW };
         const reading = run === "give" ? await giveKey(parts, TOKEN) : await createDomainPlug(parts)[run](TOKEN, SETTINGS);
         const found = keyRowsOf(reading);
         const { changes, texts } = secretsOf(asked);
@@ -1158,7 +1166,7 @@ describe("the keys an install keeps", () => {
     await withFake(
       (asked) => answer(account, asked),
       async (connection, asked) => {
-        await createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT, baseUrl: connection.baseUrl, now: () => NOW }).repair(TOKEN, SETTINGS);
+        await createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT, baseUrl: connection.baseUrl, now: () => NOW }).repair(TOKEN, SETTINGS);
         const made = asked.filter((entry) => entry.method === "POST" && entry.path.split("?")[0] === TOKENS).map((entry) => entry.body as { name: string; policies: { resources: object }[] });
         const written = asked.filter((entry) => entry.method === "PATCH").flatMap((entry) => (entry.body as { settings: { bindings: { name: string; text?: string }[] } }).settings.bindings);
 
@@ -1221,7 +1229,7 @@ describe("the keys an install keeps", () => {
     await withFake(
       (asked) => answer(emptyAccount(), asked),
       async (connection, asked) => {
-        const parts = { accountId: ACCOUNT, script: "poplin", layout: LAYOUT, baseUrl: connection.baseUrl, key: HELD.none };
+        const parts = { accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT, baseUrl: connection.baseUrl, key: HELD.none };
 
         expect([await giveKey(parts, "short"), await giveKey(parts, OTHER_TOKEN)]).toEqual([REFUSED, REFUSED]);
         expect([...new Set(asked.map((entry) => `${entry.method} ${entry.path.split("?")[0]}`))]).toEqual(["GET /zones"]);
@@ -1252,7 +1260,8 @@ describe("a check the install makes with the key it holds", () => {
     await withFake(
       (asked) => answer(account, asked),
       async (connection, asked) => {
-        const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT, baseUrl: connection.baseUrl, uploadKeyId: holdsUpload ? "held-upload-key" : undefined, kept: { connection: { key: KEPT, baseUrl: connection.baseUrl } } });
+        const uploadKeyId = holdsUpload ? "held-upload-key" : undefined;
+        const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT, baseUrl: connection.baseUrl, uploadKeyId, kept: { connection: { key: KEPT, baseUrl: connection.baseUrl } } });
         const own = plug.ownCheck;
         if (own === undefined) throw new Error("a plug with a key has no check of its own");
 
@@ -1393,7 +1402,7 @@ describe("a check the install makes with the key it holds", () => {
     await withFake(
       (asked) => answer(emptyAccount(), asked),
       async (connection, asked) => {
-        const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT, baseUrl: connection.baseUrl, kept: { connection: { key: "key-nobody-has-0123456789", baseUrl: connection.baseUrl } } });
+        const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT, baseUrl: connection.baseUrl, kept: { connection: { key: "key-nobody-has-0123456789", baseUrl: connection.baseUrl } } });
         const reading = await plug.ownCheck?.(async () => {
           read += 1;
 
@@ -1424,7 +1433,7 @@ describe("a check the install makes with the key it holds", () => {
     await withFake(
       (asked) => answer(emptyAccount(), asked),
       async (connection, asked) => {
-        const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: layoutOf({ domain: "example.org" }), baseUrl: connection.baseUrl, kept: { connection: { key: KEPT, baseUrl: connection.baseUrl } } });
+        const plug = createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: layoutOf({ domain: "example.org" }), baseUrl: connection.baseUrl, kept: { connection: { key: KEPT, baseUrl: connection.baseUrl } } });
         const reading = await plug.ownCheck?.(SETTINGS);
 
         expect(reading === undefined ? [] : shown(reading)).toEqual(["Zone | missing | example.org"]);
@@ -1450,7 +1459,7 @@ describe("a check the install makes with the key it holds", () => {
 
   // Drift: an install that is being made holds no key. A check of its own would call Cloudflare with nothing, and the screen would stop asking for the token it needs.
   test("an install that holds no key has no check of its own, which is what the console asks its token by", () => {
-    expect(createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT }).ownCheck).toBeUndefined();
+    expect(createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT }).ownCheck).toBeUndefined();
   });
 
   // Drift: a record in the install's way is found by a read Cloudflare answered. Said as no answer from Cloudflare, the row would lose the one thing the person can do about the record.
@@ -1471,7 +1480,7 @@ describe("a check the install makes with the key it holds", () => {
     await withFake(
       (asked) => (asked.path.includes("/access/policies") ? new Response("{", { headers: { "Content-Type": "application/json" } }) : answer(emptyAccount(), asked)),
       async (connection) => {
-        const reading = await createDomainPlug({ accountId: ACCOUNT, script: "poplin", layout: LAYOUT, baseUrl: connection.baseUrl, kept: { connection: { key: KEPT, baseUrl: connection.baseUrl } } }).ownCheck?.(SETTINGS);
+        const reading = await createDomainPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: LAYOUT, baseUrl: connection.baseUrl, kept: { connection: { key: KEPT, baseUrl: connection.baseUrl } } }).ownCheck?.(SETTINGS);
 
         expect(reading === undefined ? [] : shown(reading).filter((row) => row.startsWith("Access"))).toEqual(["Access application | failed | no usable answer from Cloudflare"]);
       },

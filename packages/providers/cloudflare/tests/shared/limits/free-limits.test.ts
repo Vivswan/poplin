@@ -6,7 +6,7 @@ import { SWEEP_SPARE_WRITES } from "@poplin/core/src/actions/install/sweep";
 import { defaultSettings, sizeBytes } from "@poplin/core/src/records/settings";
 import { expect, test } from "vitest";
 
-import { FREE_LIMITS } from "../../../src/shared/limits/free-limits";
+import { FREE_LIMITS, OWN_BUCKET_LIMITS } from "../../../src/shared/limits/free-limits";
 
 const settings = defaultSettings({ installer: "owner@example.com" as Login });
 /** The warnings of each setting that is above a mark of the free plan, by its key: a size counted in bytes, the users as how many there are. */
@@ -43,6 +43,14 @@ test.each([
   ["45,162 writes a day can copy enough files to put a month's reads above the free ten million", { max_storage_writes_per_day: 45_162 }, ["max_storage_writes_per_day", "requests_per_day"]],
 ] as const)("%s", (_name, changed, keys) => {
   expect(warned(changed)).toEqual([...keys]);
+});
+
+// Drift: a bucket of the person's own has no plan of Cloudflare's. A storage mark kept for it would warn of R2's free numbers on a bucket that is not R2's, and a Workers mark dropped with them would let a publish of 5,001 files pass unwarned.
+test("an install whose files are in a bucket of the person's own is warned of the Worker's and the login's limits alone, and of no limit of the storage", () => {
+  const marks = freeLimitMarks({ ...settings, max_total_size: { count: 900, unit: "GB" }, max_storage_writes_per_day: 900_000, max_files_per_publish: 5001, requests_per_day: 110_000 }, OWN_BUCKET_LIMITS);
+
+  expect(Object.entries(marks).filter(([, bounds]) => bounds.length > 0).map(([key]) => key)).toEqual(["max_files_per_publish", "requests_per_day", "users"]);
+  expect(marks.requests_per_day).toEqual([{ over: 100_000, warning: FREE_LIMITS.requestsPerDay.warning }]);
 });
 
 // Drift: two limits are compared with `requests_per_day`. One warning kept by the setting's key would say that nothing more is served, and leave out that the reads are billed on a paid plan.

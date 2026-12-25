@@ -6,7 +6,7 @@ import { type Look, PLAIN_LOOK } from "../../local/screen";
 import { permissionsPart } from "../ask";
 import type { Provider } from "../records";
 import { NO_PROVIDER, optionRows } from "../report";
-import { optionsOf } from "../words";
+import { optionsOf } from "../line/words";
 import { UNINSTALL_OPTIONS } from "./parse";
 
 /** The help of the command itself: what it does, the providers, and the options every provider takes. */

@@ -63,7 +63,7 @@ type ForwarderStep =
   | { readonly kind: "skip"; readonly subject: string; readonly reason: string };
 
 /** One step of taking the forwarders away; `subject` is the forwarder's name. */
-type RemovalStep = { readonly kind: "remove"; readonly subject: string } | { readonly kind: "skip"; readonly subject: string; readonly reason: string };
+export type RemovalStep = { readonly kind: "remove"; readonly subject: string } | { readonly kind: "skip"; readonly subject: string; readonly reason: string };
 
 function isOwn(worker: AccountWorker): boolean {
   return worker.tags?.includes(TAG) ?? false;
@@ -161,18 +161,18 @@ export async function syncForwarders(connection: Connection, accountId: string, 
 }
 
 /**
- * Take the account's two forwarders away, as removing an install does.
+ * Read the account's Workers and plan the removal of the forwarders among them, without removing any.
  *
- * @param layout - the two forwarders' names, which need no free address to be known
- * @param mode - `plan` reads the account's Workers and sends no change
- * @returns what was removed; a Worker of a forwarder's name that is not poplin's is skipped with the reason, and an account with neither changes nothing
+ * @returns the steps, or Cloudflare's refusal of the list as a value
  */
-export async function removeForwarders(connection: Connection, accountId: string, layout: ForwarderNames, mode: Mode): Promise<Synced> {
+export async function planForwarderRemoval(connection: Connection, accountId: string, layout: ForwarderNames): Promise<CloudflareResult<readonly RemovalStep[]>> {
   const workers = await readForwarders(connection, accountId, layout, false);
-  if (!workers.ok) return { ...workers, report: reportOf([]) };
 
-  const steps = planRemoval(layout, workers.value);
+  return workers.ok ? { ok: true, value: planRemoval(layout, workers.value) } : workers;
+}
 
+/** Remove the forwarders a plan names, one call each; a dry run reports them and removes none. */
+export function removeForwarderSteps(connection: Connection, accountId: string, steps: readonly RemovalStep[], mode: Mode): Promise<Synced> {
   return applySteps(
     steps,
     async (step) => {

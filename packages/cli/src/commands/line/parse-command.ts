@@ -13,7 +13,7 @@ import { type Flags, isUsageError, looksLikePath, nearest, type UsageError, usag
 const SPECS: ReadonlyMap<string, (typeof COMMANDS)[number]> = new Map(COMMANDS.map((spec) => [spec.name, spec]));
 
 /** Every flag of any command, with whether it takes a value. A flag means the same in each command that has it, so the words can be split before the command is known. */
-const TAKES_VALUE: ReadonlyMap<string, boolean> = new Map(
+export const TAKES_VALUE: ReadonlyMap<string, boolean> = new Map(
   COMMANDS.flatMap((spec: CommandSpec) => spec.flags.map((flag) => [flag.name, flag.value !== undefined])),
 );
 

@@ -20,6 +20,9 @@ const SETTINGS = async (): Promise<DomainSettings> => STORED;
 /** What every token that does not prove itself is answered. */
 const REFUSED = { ok: false, refusal: "token" } as const;
 
+/** The files of every install here are in the bucket the install made. */
+const R2 = { kind: "r2" } as const;
+
 /** The rights the owner set for the token of an install without a domain, in the provider's names: no right of a zone is among them. */
 const RIGHTS = ["Access: Apps and Policies: Edit", "Workers Scripts: Edit", "Access: Organizations, Identity Providers, and Groups: Edit", "D1: Edit", "Account API Tokens: Edit"];
 
@@ -79,7 +82,7 @@ function writes(asked: readonly Asked[]): string[] {
 async function withAccount(account: Account, run: (plug: ReturnType<typeof createPathPlug>, asked: readonly Asked[], baseUrl: string | undefined) => Promise<void>): Promise<void> {
   await withFake(
     (asked) => answer(account, asked),
-    (connection, asked) => run(createPathPlug({ accountId: ACCOUNT, script: "poplin", layout: ADDRESSES, baseUrl: connection.baseUrl }), asked, connection.baseUrl),
+    (connection, asked) => run(createPathPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: ADDRESSES, baseUrl: connection.baseUrl }), asked, connection.baseUrl),
   );
 }
 
@@ -166,7 +169,7 @@ test("a token of another account, a malformed one, and one Cloudflare does not k
   const before = structuredClone(account);
 
   await withAccount(account, async (plug, asked, baseUrl) => {
-    const give = (token: string): Promise<DomainReading> => givePathKey({ accountId: ACCOUNT, script: "poplin", layout: ADDRESSES, baseUrl }, token);
+    const give = (token: string): Promise<DomainReading> => givePathKey({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: ADDRESSES, baseUrl }, token);
     const tokens = [OTHER_TOKEN, "short", "token-nobody-has-0123456789"];
     let read = 0;
     const counted = async (): Promise<DomainSettings> => {
@@ -187,7 +190,7 @@ test("new keys replace the kept key the install holds, make the upload key it la
 
   await withAccount(account, async (_plug, asked, baseUrl) => {
     const key = { has: () => true, verify: async () => ({ ok: false, refusal: "key_refused" }) as const };
-    const given = await givePathKey({ accountId: ACCOUNT, script: "poplin", layout: ADDRESSES, baseUrl, key }, TOKEN);
+    const given = await givePathKey({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: ADDRESSES, baseUrl, key }, TOKEN);
 
     expect(shown(given)).toEqual(["Key | changed | poplin kept key", "Upload key | created | poplin upload key"]);
     expect([account.bindings.slice(-2), account.workers, account.applications, account.databases]).toEqual([[{ name: "KEPT_KEY", type: "secret_text" }, { name: "UPLOAD_KEY", type: "secret_text" }], [], [], []]);
@@ -205,7 +208,7 @@ test("a repair judges the key the Worker holds by the account's rights alone: a 
     const account = { ...deployed(), tokens: [held, { ...whole, id: "spare-key" }] };
     let rows: string[] = [];
     await withAccount(account, async (_plug, _asked, baseUrl) => {
-      rows = shown(await createPathPlug({ accountId: ACCOUNT, script: "poplin", layout: ADDRESSES, baseUrl, key }).repair(TOKEN, SETTINGS));
+      rows = shown(await createPathPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: ADDRESSES, baseUrl, key }).repair(TOKEN, SETTINGS));
     });
 
     return [rows.filter((row) => row.startsWith("Key | ")), account.tokens.filter((token) => token.name === "poplin kept key").map((token) => token.id === "held-key")];
@@ -227,7 +230,7 @@ test("a repair judges the upload key the Worker holds by its one right on the in
     const account = { ...deployed(), tokens: [on(bucket)] };
     let rows: string[] = [];
     await withAccount(account, async (_plug, _asked, baseUrl) => {
-      rows = shown(await createPathPlug({ accountId: ACCOUNT, script: "poplin", layout: ADDRESSES, baseUrl, key, uploadKeyId: "held-upload" }).repair(TOKEN, SETTINGS));
+      rows = shown(await createPathPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: ADDRESSES, baseUrl, key, uploadKeyId: "held-upload" }).repair(TOKEN, SETTINGS));
     });
     const kept = account.tokens.map((token) => [token.id === "held-upload", (token.policies as { resources: object }[]).flatMap((policy) => Object.keys(policy.resources))]);
 
@@ -242,7 +245,7 @@ test("a repair judges the upload key the Worker holds by its one right on the in
 
 // Drift: the owner's list. A right of a zone on the form would ask a person with no domain for something their account cannot give.
 test("the token form asks for the five rights of an install without a domain, names the one optional right with what it adds, and names no zone", async () => {
-  const plug = createPathPlug({ accountId: ACCOUNT, script: "poplin", layout: ADDRESSES });
+  const plug = createPathPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: ADDRESSES });
   const link = new URL(plug.tokenLink);
 
   expect([[...plug.tokenRights].sort(), plug.tokenOptional, link.searchParams.has("zoneId"), plug.tokenNote.includes("Zone")]).toEqual([[...RIGHTS].sort(), [{ right: OPTIONAL.right, adds: OPTIONAL.adds }], false, false]);
@@ -290,7 +293,7 @@ async function withKey(account: Account, run: (plug: ReturnType<typeof createPat
   await withFake(
     (asked) => answer(account, asked),
     async (connection, asked) => {
-      const plug = createPathPlug({ accountId: ACCOUNT, script: "poplin", layout: ADDRESSES, baseUrl: connection.baseUrl, uploadKeyId: "held-upload-key", kept: { connection: { key: KEPT, baseUrl: connection.baseUrl } } });
+      const plug = createPathPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: ADDRESSES, baseUrl: connection.baseUrl, uploadKeyId: "held-upload-key", kept: { connection: { key: KEPT, baseUrl: connection.baseUrl } } });
       const own = plug.ownCheck;
       if (own === undefined) throw new Error("a plug with a key has no check of its own");
 
@@ -431,5 +434,5 @@ test.each([
 
 // Drift: an install that is being made holds no key. A check of its own would call Cloudflare with nothing, and the screen would stop asking for the token it needs.
 test("an install that holds no key has no check of its own", async () => {
-  expect(createPathPlug({ accountId: ACCOUNT, script: "poplin", layout: ADDRESSES }).ownCheck).toBeUndefined();
+  expect(createPathPlug({ accountId: ACCOUNT, script: "poplin", storage: R2, layout: ADDRESSES }).ownCheck).toBeUndefined();
 });

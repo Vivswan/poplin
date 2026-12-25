@@ -9,7 +9,8 @@ import terminalLink from "terminal-link";
 import { exitCode } from "./commands/exit-codes";
 import { problem, problemLines } from "./commands/problems";
 import type { Io } from "./commands/records";
-import { AFTER_STOP_TIMEOUT_MS, run } from "./commands/run";
+import { LAST_WORDS_MS } from "../../core/src/install/installer";
+import { run } from "./commands/run";
 import { openBrowser } from "./local/browser";
 import { copyText } from "./local/clipboard";
 import { thisMachine } from "./local/login-file";
@@ -18,9 +19,6 @@ import { lookOf, processScreen } from "./local/screen";
 
 /** What the first Ctrl-C aborts: the one way a command hears that the person stopped it. */
 const STOP = new AbortController();
-
-/** How long a stopped command has to end by itself, in milliseconds: the two calls that give an upload up, and two seconds. */
-const LAST_WORDS_MS = 2 * AFTER_STOP_TIMEOUT_MS + 2000;
 
 /** Wait, unless the person stopped the command, or stops it meanwhile. */
 async function pause(ms: number): Promise<"over" | "interrupted"> {

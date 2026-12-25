@@ -211,7 +211,7 @@ describe("an install that goes back by itself", () => {
 async function installed(kind: keyof typeof PLACES): Promise<{ readonly account: InstallAccount; readonly fetch: typeof fetch }> {
   const account: InstallAccount = { ...emptyAccount(), bindings: [], noWorker: true };
   const { reach } = await worldOf(account);
-  const [token, read, owner] = [installer.token(TOKEN), installer.read({ flags: new Map<string, string | true>(PLACES[kind]), env: {} }), parseLogin("owner@example.com")];
+  const [token, read, owner] = [installer.token(TOKEN), installer.read({ flags: new Map<string, string | true>(PLACES[kind]), env: {}, work: "install" }), parseLogin("owner@example.com")];
   if (token === undefined || !read.ok || !owner.ok) throw new Error("the test's token, place, or login was refused");
 
   const found = await installer.find(token, read.where, reach, "install");

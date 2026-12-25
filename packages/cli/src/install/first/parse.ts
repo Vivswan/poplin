@@ -5,8 +5,10 @@ import { type Login, parseLogin } from "../../../../core/src/auth/logins";
 import type { OptionRow, Token } from "../../../../core/src/install/installer";
 import { FLAG_WORDS } from "../../commands/command-table";
 import { EVERY_RIGHT, rightsOf, TOKEN_VARIABLE } from "../ask";
-import type { GivenToken, InstallMode, Missing, ParsedInstall, Plan, Provider, Stop } from "../records";
-import { type CommandWords, givenTo, heldToken, lacking, MISSING_TOKEN, missingOf, type Named, parseWords, type Typed, usage, type Variables } from "../words";
+import type { InstallMode, Line, Missing, ParsedInstall, Plan, Provider, Stop } from "../records";
+import { commandWords, FIXED, render, STEP } from "../line/command";
+import { type Common, type CommandWords, lacking, lackingCommon, type Named, openOf, parseWords, placedStop, readCommon, strayStop, tokenFrom, type Typed, usage, type Variables } from "../line/words";
+import type { Unsettled } from "../report";
 
 /** The variable that answers the first login. */
 const USER_VARIABLE = "POPLIN_USER";
@@ -25,24 +27,32 @@ export const SHARED_OPTIONS: readonly OptionRow[] = [
   { flag: "--json", value: null, about: "", variable: null },
 ];
 
-/** The options a person may reach for that belong to another command, each with the line that says which. */
+/** The options a person may reach for that no command takes, or that a fixed command answers, each with the line that says what to do instead. */
 const ELSEWHERE: Readonly<Record<string, string>> = {
-  "--repair": "Fix: poplin doctor --repair",
-  "--update": "Fix: poplin update",
-  "--force": "Fix: remove the existing install first with poplin uninstall <provider>",
-  "--remove": "Fix: poplin uninstall <provider>",
+  "--update": `Fix: ${FIXED.update}`,
   "--token": `Fix: pass --token-stdin or set ${TOKEN_VARIABLE}`,
+};
+
+/** The options of another command a person may reach for, each with the fix that names that command at the place of the line with its careful choices. */
+const STRAYS: NonNullable<CommandWords["strays"]> = {
+  "--repair": (line) => `Fix: ${commandWords(render(STEP.repair, line))}`,
+  "--force": (line) => `Fix: remove the existing install first with ${commandWords(render(STEP.uninstall, line))}`,
+  "--remove": (line) => `Fix: ${commandWords(render(STEP.uninstall, line))}`,
 };
 
 /** The options of a real run alone, which a dry run refuses. */
 const RUN_ALONE = ["--log-in", "--no-log-in", "--no-wait"] as const;
 
 /** The command, as its words are read. */
-const COMMAND: CommandWords = { name: "install", work: "install", options: SHARED_OPTIONS, elsewhere: ELSEWHERE };
+const COMMAND: CommandWords = { name: "install", work: "install", options: SHARED_OPTIONS, elsewhere: ELSEWHERE, strays: STRAYS };
 
-/** The answers the options and the variables gave: where the install goes or the questions still open, the first login, and the token of the variable. */
-interface Answers {
-  readonly where: Exclude<ReturnType<Provider["read"]>, { readonly why: "refused" }>;
+/** The first user a run that asks nothing lacks, as a missing answer. */
+const MISSING_USER: Missing = { key: "user", name: "first user", give: `pass --user <email> or set ${USER_VARIABLE}` };
+
+/** The answers the line gave, each checked once, in the order their stops come: the common ones, how the run goes, and the first login. */
+interface Answers<Open extends "ask" | "no"> {
+  readonly common: Common;
+  readonly mode: InstallMode<Open>;
   readonly login: Login | undefined;
   readonly token: Token | undefined;
 }
@@ -72,65 +82,58 @@ function modeOf<Open extends "ask" | "no">(shared: Typed, open: Open): InstallMo
   return { mode: "apply", adopt: adopt ?? open, wait: !shared.has("no-wait"), login: shared.has("log-in") ? "yes" : (refused ?? open) };
 }
 
-/** Read every answer the options and the variables gave, each checked once: a provider's own, the first login, and the token of the variable. */
-function readAnswers(read: Named, env: Variables): Answers | Stop {
-  const { provider, shared } = read;
-  const where = provider.read(givenTo(read, env));
-  if (!where.ok && where.why === "refused") return usage(where.refused);
+/** Read every answer the line gave, the place first: every stop after it, a line written wrong, a login that is none, or a token that is none, names the step with the choices the line gave. */
+function readAnswers<Open extends "ask" | "no">(read: Named, env: Variables, open: Open): Answers<Open> | Unsettled {
+  const common = readCommon(read, env);
+  if ("stop" in common) return common;
 
-  const login = readLogin(shared, env);
-  if (typeof login === "object") return login;
+  const stray = strayStop(read, common);
+  if (stray !== undefined) return stray;
 
-  const token = heldToken(read, env);
-  if (typeof token === "object") return token;
+  const mode = modeOf(read.typed, open);
+  if ("problem" in mode) return placedStop(common, mode);
 
-  return { where, login, token };
+  const login = readLogin(read.typed, env);
+  if (typeof login === "object") return placedStop(common, login);
+
+  if (typeof common.token === "object") return placedStop(common, common.token);
+
+  return { common, mode, login, token: common.token };
 }
 
-/** The plan of a run that asks nothing: every answer must be there, and each one that is not is named. */
-function fixedPlan(read: Named, env: Variables, json: boolean): Plan | Stop {
-  const mode = modeOf(read.shared, "no");
-  if ("problem" in mode) return mode;
+/** A plan with the line it was read from. */
+type Planned = { readonly plan: Plan; readonly line: Line };
 
-  const answers = readAnswers(read, env);
-  if ("problem" in answers) return answers;
+/** The plan of a run that asks nothing: every answer must be there, and each one that is not is named, with the place the line gave where it gave one, for the step the stop names. */
+function fixedPlan(read: Named, env: Variables): Planned | Unsettled {
+  const answers = readAnswers(read, env, "no");
+  if (!("common" in answers)) return answers;
 
-  const { where, login } = answers;
-  const piped: GivenToken | undefined = read.shared.has("token-stdin") ? { from: "stdin" } : undefined;
-  const token = answers.token === undefined ? piped : ({ from: "environment", token: answers.token } as const);
-  const missing: Missing[] = where.ok ? [] : where.open.map(missingOf);
-  if (login === undefined) missing.push({ key: "user", name: "first user", give: `pass --user <email> or set ${USER_VARIABLE}` });
+  const { common, mode, login } = answers;
+  const token = tokenFrom(read, answers.token);
+  if (!common.where.ok || login === undefined || token === undefined) return placedStop(common, lacking(lackingCommon(common.where, token, login === undefined ? [MISSING_USER] : [])));
 
-  if (token === undefined) missing.push(MISSING_TOKEN);
-
-  if (!where.ok || login === undefined || token === undefined) return lacking(missing);
-
-  return { provider: read.provider, json, asking: "never", mode, where: where.where, login, token };
+  return { plan: { provider: read.provider, json: read.json, asking: "never", mode, where: common.where.where, login, token }, line: common.line };
 }
 
 /** The plan of a run on a terminal: each answer given is checked, and the rest are asked for. */
-function askingPlan(read: Named, env: Variables, json: boolean): Plan | Stop {
-  const mode = modeOf(read.shared, "ask");
-  if ("problem" in mode) return mode;
+function askingPlan(read: Named, env: Variables): Planned | Unsettled {
+  const answers = readAnswers(read, env, "ask");
+  if (!("common" in answers)) return answers;
 
-  const answers = readAnswers(read, env);
-  if ("problem" in answers) return answers;
-
-  const where = answers.where.ok ? ({ known: true, where: answers.where.where } as const) : ({ known: false, open: answers.where.open } as const);
-
-  return { provider: read.provider, json, asking: "terminal", mode, where, login: answers.login, token: answers.token, rights: rightsOf(read.shared) };
+  return { plan: { provider: read.provider, json: read.json, asking: "terminal", mode: answers.mode, where: openOf(answers.common.where), login: answers.login, token: answers.token, rights: rightsOf(read.typed) }, line: answers.common.line };
 }
 
 /**
- * Read the words after `poplin install` into what they ask for.
+ * Read the words after `poplin install` into what they ask for. A run asks nothing when `--yes` or `--token-stdin` is given, or when no person can be asked: then every answer comes from an option or a
+ * variable, and each missing one is named.
  *
- * A run asks nothing when `--yes` or `--token-stdin` is given, or when no person can be asked. Then every answer comes from an option or a variable, and each missing one is named.
- *
- * @param providers - the providers the built package carries: each is a subcommand, with the options it declares
+ * @param providers - the providers the built package carries: the first word before the terminator that names one is the provider, and each declares the options the line then takes
  * @param env - the environment the variables are read from; an empty variable is one that is not set
  * @param canAsk - whether a person is there to answer a question
+ * @param platform - the machine's `process.platform`, which says how a user on a command named next is written
  * @returns the help, the version, the list of providers, the question which provider with the way to go on from its answer, a refusal with its lines, or a plan in which no two answers contradict each other
  */
-export function parseInstall(words: readonly string[], providers: readonly Provider[], env: Variables, canAsk: boolean): ParsedInstall {
-  return parseWords(words, providers, canAsk, COMMAND, (read, asking, json) => (asking ? askingPlan(read, env, json) : fixedPlan(read, env, json)));
+export function parseInstall(words: readonly string[], providers: readonly Provider[], env: Variables, canAsk: boolean, platform: string): ParsedInstall {
+  return parseWords(words, providers, { canAsk, platform, env }, COMMAND, (read, asking) => (asking ? askingPlan(read, env) : fixedPlan(read, env)));
 }

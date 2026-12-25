@@ -5,9 +5,13 @@ import { withFake } from "../../support/fake-cloudflare";
 import { answer, emptyAccount, TOKEN } from "../../support/fake-install";
 import { refusal } from "../../support/replies";
 
+/** The value the Access variable is wanted at. */
 const WANTED = { team_domain: "team.cloudflareaccess.com", audience: "a".repeat(64) };
+
+/** The one binding every plan here asks for: that variable at that value. */
 const DESIRED = [{ name: "ACCESS", value: WANTED }];
 
+/** Each Worker's bindings beside the change the plan makes for them. */
 const cases: readonly { readonly name: string; readonly bindings: Parameters<typeof planVariables>[1]; readonly kind: string }[] = [
   { name: "a Worker without the variable", bindings: [{ name: "SITES", type: "r2_bucket" }], kind: "create" },
   { name: "the same value as an object", bindings: [{ name: "ACCESS", type: "json", json: WANTED }], kind: "leave" },
@@ -18,6 +22,22 @@ const cases: readonly { readonly name: string; readonly bindings: Parameters<typ
   { name: "text that is no JSON", bindings: [{ name: "ACCESS", type: "json", json: "{" }], kind: "change" },
   { name: "the same text under another type", bindings: [{ name: "ACCESS", type: "plain_text", json: WANTED }], kind: "change" },
 ];
+
+/** The variable of a bucket of the person's own, whose one switch is a JSON boolean. */
+const BUCKET = { bucket: "my-bucket", endpoint: "https://s3.example.com", region: "us-east-1", addressing: "path", prefix: "poplin/", direct_uploads: true };
+
+/** The same variable as another record, its fields in another order, so that nothing but the values can make the two equal. */
+const REORDERED = { direct_uploads: true, prefix: "poplin/", addressing: "path", region: "us-east-1", endpoint: "https://s3.example.com", bucket: "my-bucket" };
+
+// Drift: the switch of the bucket's variable is a boolean beside texts. One compared as text would differ from itself on every repair, and the Worker would be deployed anew each time.
+test.each([
+  { name: "the same switch, in a record of its own with the fields in another order", bindings: [{ name: "STORAGE", type: "json", json: REORDERED }], kind: "leave" },
+  { name: "the same switch as JSON text", bindings: [{ name: "STORAGE", type: "json", json: JSON.stringify(BUCKET) }], kind: "leave" },
+  { name: "the other switch", bindings: [{ name: "STORAGE", type: "json", json: { ...BUCKET, direct_uploads: false } }], kind: "change" },
+  { name: "the switch as the text of itself", bindings: [{ name: "STORAGE", type: "json", json: { ...BUCKET, direct_uploads: "true" } }], kind: "change" },
+] as const)("a record with a switch against $name is a $kind", ({ bindings, kind }) => {
+  expect(planVariables([{ name: "STORAGE", value: BUCKET }], bindings).map((step) => `${step.kind} ${step.subject}`)).toEqual([`${kind} STORAGE`]);
+});
 
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
 
@@ -127,8 +147,9 @@ test("a Worker that does not exist is told apart from one with no binding, reads
   );
 });
 
-// Drift: the change names every binding as it was read. Made again by the connection's rider after a wait, it would drop a binding somebody added meanwhile.
-test("a change Cloudflare asks to wait for is left to the SDK's own tries: the rider of an install command's connection waits for nothing and sends it no further time", async () => {
+// Drift: the change names every binding as it was read. Made again by the connection's rider after a wait, it would drop a binding somebody added meanwhile; made again by the SDK after the wait Cloudflare named,
+// it slept a run a person had stopped through that wait, past the time a stopped run has.
+test("a change Cloudflare asks to wait for is sent once: neither the rider nor the SDK makes it again, and the answer that asks to wait is the change's", async () => {
   const account = emptyAccount();
   const slept: number[] = [];
   const ride = riderOf(async (milliseconds) => void slept.push(milliseconds));
@@ -138,7 +159,7 @@ test("a change Cloudflare asks to wait for is left to the SDK's own tries: the r
     async (connection, asked) => {
       const synced = await syncVariables({ ...connection, key: TOKEN, ride }, { accountId: ACCOUNT, script: "poplin" }, [{ name: "ACCOUNT_ID", value: ACCOUNT }], "apply");
 
-      expect([synced.ok ? "" : synced.failure, slept, asked.filter((entry) => entry.method === "PATCH").length]).toEqual(["rate-limited", [], 3]);
+      expect([synced.ok ? "" : synced.failure, slept, asked.filter((entry) => entry.method === "PATCH").length]).toEqual(["rate-limited", [], 1]);
     },
   );
 });

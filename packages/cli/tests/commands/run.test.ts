@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
 import type { Code } from "../../../app/src/api/respond";
+import { AFTER_STOP_MS, LAST_WORDS_MS } from "../../../core/src/install/installer";
 import type { Login as Email } from "../../../core/src/auth/logins";
 import { OWN_SCHEMA } from "../../../core/src/database/open";
 import { answered, INSTALL_VERSION, NOW, ORIGIN } from "../../../app/tests/api/support/install";
@@ -11,6 +12,7 @@ import { refusalSentence } from "../../../app/src/console/notices";
 import { saveLogin } from "../../src/local/login-file";
 import type { Login } from "../../src/local/login";
 import { VERSION } from "../../src/poplin";
+import { word } from "./support/command-line";
 import { type Bench, cleanUp, folderOf, jsonOf, openBench, type Ran } from "./support/harness";
 
 /** Every code the API refuses with. A code the API gains does not compile until it is listed here, and so is run through the table. */
@@ -89,7 +91,7 @@ function answer(status: number, body: unknown): Response {
 /** A bench with one published site; answers the site's label too. */
 async function withSite(): Promise<{ readonly bench: Bench; readonly label: string }> {
   const bench = await openBench();
-  const made = jsonOf(await bench.run(`${folderOf("report", { "index.html": "<title>Report</title>" })} --json`));
+  const made = jsonOf(await bench.run(`${word(folderOf("report", { "index.html": "<title>Report</title>" }))} --json`));
   bench.sent.length = 0;
 
   return { bench, label: (made.site as { label: string }).label };
@@ -157,7 +159,7 @@ describe("run", () => {
     [SITE, "LABEL", ["GET /api/sites/LABEL"]],
     [SITE, "notes", ["GET /api/sites/notes"]],
     [PATHS, "https://private.example.net/LABEL/", ["GET /api/whoami", "GET /api/sites/LABEL"]],
-    [PATHS, "sites.example.net/ID/pages/1.html?x=1#top", ["GET /api/whoami", "GET /api/sites/ID"]],
+    [PATHS, "'sites.example.net/ID/pages/1.html?x=1#top'", ["GET /api/whoami", "GET /api/sites/ID"]],
     [PATHS, "https://sites.example.net/notes/guide", ["GET /api/whoami", "GET /api/sites/notes"]],
     [PATHS, "LABEL", ["GET /api/sites/LABEL"]],
     [PAGE, "https://notes-site.example.com/", "https://poplin.example.com"],
@@ -171,7 +173,7 @@ describe("run", () => {
     [PATHS, "https://notes-page.example.com/", "notes-page.example.com is not a site URL of https://poplin.example.com"],
   ] as const)("on an install laid out as %j, %s names the one site, or none: %j", async (layout, form, outcome) => {
     const bench = await openBench(layout);
-    const label = (jsonOf(await bench.run(`${folderOf("report", { "index.html": "<title>Report</title>" })} --public --public-name notes --json`)).site as { label: string }).label;
+    const label = (jsonOf(await bench.run(`${word(folderOf("report", { "index.html": "<title>Report</title>" }))} --public --public-name notes --json`)).site as { label: string }).label;
     const typed = form.replace("LABEL", label).replace("ID", label.slice(-12));
     const before = await stateOf(bench);
     bench.sent.length = 0;
@@ -198,13 +200,13 @@ describe("run", () => {
   test("a dry run that names a public site by its address asks the install how the address reads and nothing else, and says so", async () => {
     const bench = await openBench();
     const folder = folderOf("report", { "index.html": "<title>Report</title>" });
-    await bench.run(`${folder} --public --public-name notes`);
+    await bench.run(`${word(folder)} --public --public-name notes`);
     const before = await stateOf(bench);
     bench.sent.length = 0;
 
-    const dry = await bench.run(`${folder} --site notes-page.example.com --dry-run`);
-    const none = await bench.run(`${folder} --site notes-site.example.com --dry-run`);
-    const noZip = await bench.run(`import ${join(folder, "none.zip")} --site notes-page.example.com --dry-run`);
+    const dry = await bench.run(`${word(folder)} --site notes-page.example.com --dry-run`);
+    const none = await bench.run(`${word(folder)} --site notes-site.example.com --dry-run`);
+    const noZip = await bench.run(`import ${word(join(folder, "none.zip"))} --site notes-page.example.com --dry-run`);
 
     expect([dry.code, dry.out[0], dry.out.at(-1)]).toEqual([0, "would update  notes", "Dry run: only read-only requests were sent"]);
     expect([noZip.code, noZip.err[1]]).toEqual([1, "Nothing was uploaded. Only read-only requests resolved the site URL."]);
@@ -235,7 +237,7 @@ describe("run", () => {
     const byPublicName = (await bench.run("show docs")).out;
     bench.sent.length = 0;
 
-    const typed = [`https://${label}-p-poplin.example.com/pages/1.html?x=1#top`, `${label}-u-poplin.example.com/`, `"<https://${label}-u-poplin.EXAMPLE.com./>"`, `${label}-p-poplin`];
+    const typed = [`'https://${label}-p-poplin.example.com/pages/1.html?x=1#top'`, `${label}-u-poplin.example.com/`, `"<https://${label}-u-poplin.EXAMPLE.com./>"`, `${label}-p-poplin`];
     for (const address of typed) expect((await bench.run(`show ${address}`)).out).toEqual(shown);
 
     expect((await bench.run("show https://docs-page.example.com/guide")).out).toEqual(byPublicName);
@@ -263,7 +265,7 @@ describe("run", () => {
 
     expect((await bench.run(`set ${label} --name notes`)).out).toEqual([`updated       ${renamed}  name`, "renamed       from report", old, "private       login required", "", `https://${renamed}-p-poplin.example.com`]);
     expect((await bench.run(`set ${label} --unlisted`)).out[0]).toBe(`updated    ${renamed}  access`);
-    const again = await bench.run(`${folderOf("report", { "index.html": "<title>Second</title>" })} --site ${label} --name q3-report`);
+    const again = await bench.run(`${word(folderOf("report", { "index.html": "<title>Second</title>" }))} --site ${label} --name q3-report`);
 
     expect(again.out.slice(1, 3)).toEqual([`updated       q3-report--${label.slice(-12)}  version 2`, `still serves  https://${renamed}-u-poplin.example.com`]);
   });
@@ -271,7 +273,7 @@ describe("run", () => {
   test("rollback and new-link print the version now live and the new label: the old label is dead, so the new one must be on stdout", async () => {
     const { bench, label } = await withSite();
     const folder = folderOf("report", { "index.html": "<title>Second</title>" });
-    await bench.run(`${folder} --site ${label}`);
+    await bench.run(`${word(folder)} --site ${label}`);
 
     expect((await bench.run(`rollback ${label}`)).out).toEqual([`rolled back  ${label}  version 1 is live`, "private      login required", "", `https://${label}-p-poplin.example.com`]);
     expect((await bench.run(`rollback ${label} --to 2`)).out[0]).toBe(`rolled back  ${label}  version 2 is live`);
@@ -288,7 +290,7 @@ describe("run", () => {
   test("duplicate calls until the copy is whole and prints the copy's own label and private address: a copy of 130 files takes two calls, of 112 files at most, and a loop that stopped early would print no site", async () => {
     const bench = await openBench();
     const pages = Object.fromEntries(Array.from({ length: 129 }, (_page, at) => [`pages/${at}.html`, `<p>${at}</p>`]));
-    const made = jsonOf(await bench.run(`${folderOf("report", { "index.html": "<title>Report</title>", ...pages })} --unlisted --json`));
+    const made = jsonOf(await bench.run(`${word(folderOf("report", { "index.html": "<title>Report</title>", ...pages }))} --unlisted --json`));
     const { label } = made.site as { label: string };
     bench.sent.length = 0;
 
@@ -315,7 +317,7 @@ describe("run", () => {
   ])("a duplicate whose second call ends because %s gives the copy up and says so, as a publish that fails does", async (_name, fail, code) => {
     const bench = await openBench();
     const pages = Object.fromEntries(Array.from({ length: 129 }, (_page, at) => [`pages/${at}.html`, `<p>${at}</p>`]));
-    const made = jsonOf(await bench.run(`${folderOf("report", { "index.html": "<title>Report</title>", ...pages })} --json`));
+    const made = jsonOf(await bench.run(`${word(folderOf("report", { "index.html": "<title>Report</title>", ...pages }))} --json`));
     const { label } = made.site as { label: string };
     const before = await stateOf(bench);
     bench.sent.length = 0;
@@ -337,7 +339,7 @@ describe("run", () => {
   ])("a duplicate the install makes by itself %s", async (_name, stop, code, waits) => {
     const bench = await openBench();
     const pages = Object.fromEntries(Array.from({ length: 129 }, (_page, at) => [`pages/${at}.html`, `<p>${at}</p>`]));
-    const made = jsonOf(await bench.run(`${folderOf("report", { "index.html": "<title>Report</title>", ...pages })} --json`));
+    const made = jsonOf(await bench.run(`${word(folderOf("report", { "index.html": "<title>Report</title>", ...pages }))} --json`));
     const { label } = made.site as { label: string };
     bench.sent.length = 0;
     bench.paused = async () => stop;
@@ -363,7 +365,7 @@ describe("run", () => {
   test("a duplicate the install makes by itself and then refuses as gone says that the copy stopped, exits 1, and is given up all the same", async () => {
     const bench = await openBench();
     const pages = Object.fromEntries(Array.from({ length: 129 }, (_page, at) => [`pages/${at}.html`, `<p>${at}</p>`]));
-    const made = jsonOf(await bench.run(`${folderOf("report", { "index.html": "<title>Report</title>", ...pages })} --json`));
+    const made = jsonOf(await bench.run(`${word(folderOf("report", { "index.html": "<title>Report</title>", ...pages }))} --json`));
     const { label } = made.site as { label: string };
     bench.sent.length = 0;
     bench.paused = async () => undefined;
@@ -394,7 +396,7 @@ describe("run", () => {
   test("a duplicate whose last call went through with its answer lost is reported as done: without this a copy that is a site is reported as a failure", async () => {
     const bench = await openBench();
     const pages = Object.fromEntries(Array.from({ length: 129 }, (_page, at) => [`pages/${at}.html`, `<p>${at}</p>`]));
-    const made = jsonOf(await bench.run(`${folderOf("report", { "index.html": "<title>Report</title>", ...pages })} --json`));
+    const made = jsonOf(await bench.run(`${word(folderOf("report", { "index.html": "<title>Report</title>", ...pages }))} --json`));
     const { label } = made.site as { label: string };
     bench.sent.length = 0;
     bench.hook = async (request) => {
@@ -413,7 +415,7 @@ describe("run", () => {
   test("list follows every page of the install: without this a listing stops at the first hundred sites", async () => {
     const { bench } = await withSite();
     const folder = folderOf("more", { "index.html": "x" });
-    for (let made = 0; made < 2; made += 1) await bench.run(folder);
+    for (let made = 0; made < 2; made += 1) await bench.run(word(folder));
 
     const pages: string[] = [];
     bench.hook = (request) => {
@@ -661,7 +663,7 @@ describe("run", () => {
   // Drift: a dry run that passed where the run is refused is a promise the run breaks; the install judges both, so both say the same and exit the same.
   test("a dry run is refused as the run after it is, with the run's sentence and exit code, and --json marks an answer as a dry run", async () => {
     const { bench, label } = await withSite();
-    await bench.run(`${folderOf("notes", { "index.html": "<h1>notes</h1>" })} --public --public-name docs`);
+    await bench.run(`${word(folderOf("notes", { "index.html": "<h1>notes</h1>" }))} --public --public-name docs`);
     const asStranger = { env: { POPLIN_SERVER: ORIGIN, POPLIN_TOKEN: bench.install.tokens.stranger } };
     const lines: readonly (readonly [string, object?])[] = [
       [`set ${label} --public --public-name docs`],
@@ -813,7 +815,7 @@ describe("run", () => {
     bench.hook = () => new Response(`{"token":{"id":"0000000000000000","scope":"admin","note":"","created":0,"expires":"never"},"version":"1.0.0","layout":{"kind":"hostname","public_word":"page"},"more":${deep}}`, { status: 200 });
 
     const typed = await bench.run(`show ${token} --json`, { env: {} });
-    const dry = await bench.run(`${folderOf("report", { "index.html": "x" })} --dry-run --title ${token}`, { env: {} });
+    const dry = await bench.run(`${word(folderOf("report", { "index.html": "x" }))} --dry-run --title ${token}`, { env: {} });
     const who = await bench.run("whoami --json", { env: {} });
 
     expect(typed.err[0]).toStartWith('Invalid <site> "[token]"');
@@ -976,4 +978,9 @@ describe("run", () => {
     expect(echoed.err[0]).toBe("Invalid argument: Bearer [token]");
     expect(JSON.stringify(jsonOf(echoed))).not.toContain(token);
   });
+});
+
+// Drift: the cleanup a step makes after a stop was bounded by the whole time the process gives a stopped command, so a cleanup that stalled let the process end before the command reported anything.
+test("a step after a stop is bounded well inside the time a stopped command has, with two seconds left to report after the two calls that give an upload up", () => {
+  expect([AFTER_STOP_MS < LAST_WORDS_MS, LAST_WORDS_MS - 2 * AFTER_STOP_MS]).toEqual([true, 2000]);
 });

@@ -5,7 +5,7 @@ import type { Job } from "@poplin/core/src/jobs/jobs";
 /** What Cloudflare hands the Worker on every request. */
 export interface Bindings {
   /** The one bucket that holds every site's files. */
-  readonly SITES: R2Bucket;
+  readonly SITES?: R2Bucket;
 
   /** The one database that holds every site's record, the tokens, the settings, and the audit log. */
   readonly DB: D1Database;
@@ -37,6 +37,12 @@ export interface Bindings {
   /** The key poplin keeps for the Cloudflare API, unchecked: a secret of the Worker, which no deploy names and none removes. A Worker without it holds no key. */
   readonly KEPT_KEY: unknown;
 
-  /** The key that reaches the objects of the bucket from outside the Worker, unchecked: a second secret, kept as the first is. A Worker without it takes every file of an upload itself. */
+  /** A second secret, kept as the first: the key that reaches the bucket poplin made from outside the Worker, unchecked. Without it the Worker takes every file itself; an own bucket holds none, its tickets issued where `STORAGE` says they go straight. */
   readonly UPLOAD_KEY: unknown;
+
+  /** The bucket of the person's own the Worker keeps its files in, as the install wrote it; absent for an install whose files are in `SITES`. */
+  readonly STORAGE?: unknown;
+
+  /** The key that reaches that bucket, as the install wrote it: a secret, JSON with the key's id and secret. */
+  readonly STORAGE_KEY?: unknown;
 }

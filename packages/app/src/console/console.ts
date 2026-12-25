@@ -29,6 +29,7 @@ import { secureHeaders } from "hono/secure-headers";
 import type { DomainPlug } from "./domain/records";
 import type { UsageHost } from "./usage/records";
 import type { FreeLimits } from "./settings/free-limits";
+import type { StorageFact } from "./settings/storage-fact";
 import { hasContentType } from "../api/body";
 import { type CodeTries, takesCode } from "../limits/code-tries";
 import { refused, type Shared } from "./data";
@@ -106,6 +107,9 @@ interface ConsoleParts extends CodeTries {
   /** The free plan's limits of whoever hosts the install: a setting above one is shown with its warning. */
   readonly freeLimits: FreeLimits;
 
+  /** Where the install keeps every site's files, which the Settings screen shows in one row. Without it the screen has no such row. */
+  readonly storage?: StorageFact;
+
   /** The host's side of the Usage screen: the free plan's limits no setting holds, the host's own pages of figures, and those figures where the host reads them. */
   readonly usage: UsageHost;
 
@@ -159,7 +163,16 @@ function admitted(parts: ConsoleParts): MiddlewareHandler<Shared> {
       context.set("rules", parts.rules);
       context.set("logs", parts.logs);
       context.set("takesCode", () => takesCode(parts, context.req.raw, parts.install.now));
-      context.set("host", { freeLimits: parts.freeLimits, updating: { self: parts.update, counters: parts.counters }, latest: parts.latest, version: parts.version, usage: parts.usage, jobs: parts.jobs ?? inlineJobs, layout: parts.layout });
+      context.set("host", {
+        freeLimits: parts.freeLimits,
+        storage: parts.storage,
+        updating: { self: parts.update, counters: parts.counters },
+        latest: parts.latest,
+        version: parts.version,
+        usage: parts.usage,
+        jobs: parts.jobs ?? inlineJobs,
+        layout: parts.layout,
+      });
 
       return next();
     }
