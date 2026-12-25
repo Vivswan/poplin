@@ -44,8 +44,8 @@ const LISTED_KEYS = [
 /** Half a surrogate pair: no UTF-8 holds it, so a store would keep another character in its place. */
 const LONE_SURROGATE = "\ud83d";
 
-/** Keys a person writes into their own bucket past the store, which the key rules refuse and every bucket takes: a console's folder marker, one of a folder inside it, and a control character. In UTF-8 byte order. */
-const FOREIGN_KEYS = ["blog/v1/", "blog/v1/other/", "blog/v1/tab\t.txt"] as const;
+/** Keys a person writes into their own bucket past the store, which the key rules refuse and every bucket takes: a console's folder marker, a Windows path, one of a folder inside it, and a control character. In UTF-8 byte order. */
+const FOREIGN_KEYS = ["blog/v1/", "blog/v1/docs\\guide.html", "blog/v1/other/", "blog/v1/tab\t.txt"] as const;
 
 /** A fresh store under test, and the bucket's own door beside it: `putRaw` stores an empty object under any key, as given to the store under test, the way a console or another tool writes past the store. */
 export interface StagedStore {
@@ -403,7 +403,7 @@ function listing(label: string, makeStore: StoreFactory): void {
         expect([keysOf(pages), pages.flatMap((page) => page.foreign)]).toEqual([LISTED_KEYS.slice(1, 8), [...FOREIGN_KEYS]]);
         expect([keysOf(shallow), shallow.flatMap((page) => page.foreign), shallow.flatMap((page) => page.folders)]).toEqual([
           ["blog/v1/index.html", "blog/v1/\uff5e", "blog/v1/\u{1f600}"],
-          ["blog/v1/", "blog/v1/tab\t.txt"],
+          ["blog/v1/", "blog/v1/docs\\guide.html", "blog/v1/tab\t.txt"],
           ["blog/v1/notes/", "blog/v1/other/"],
         ]);
         expect([...pages, ...shallow].every((page) => page.objects.length + page.foreign.length + page.folders.length <= limit)).toBe(true);
@@ -498,7 +498,7 @@ function deleting(label: string, makeStore: StoreFactory): void {
       );
       const left = await listEveryPage(store, { prefix: "" });
 
-      expect([first, again, keysOf(kept), kept.flatMap((page) => page.foreign)]).toEqual([{ removed: 10, more: false }, { removed: 1, more: false }, ["art/v1/index.html", "blog2/v1/index.html"], []]);
+      expect([first, again, keysOf(kept), kept.flatMap((page) => page.foreign)]).toEqual([{ removed: 11, more: false }, { removed: 1, more: false }, ["art/v1/index.html", "blog2/v1/index.html"], []]);
       expect([art.foreign, keysOf(left), left.flatMap((page) => page.foreign)]).toEqual([["art/v1/"], ["blog2/v1/index.html"], []]);
     });
 
