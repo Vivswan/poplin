@@ -96,13 +96,18 @@ export type Tables = { readonly kind: "empty" } | { readonly kind: "held" } | { 
 export type Probed = Tables | { readonly kind: "unwritable"; readonly why: string };
 
 /** Whether an error is the run's stop, which aborted the request: a person's, which no words of the server answer. */
-function isCancel(error: unknown): boolean {
+export function isCancel(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
 /** The status the server answered, where the driver's error names one; `undefined` for an error of another kind. */
 export function statusAnswered(error: unknown): string | undefined {
   return error instanceof Error ? ANSWERED.exec(error.message)?.[1] : undefined;
+}
+
+/** The words of a server that gave no answer at all, which the platform's `fetch` throws as a TypeError; `undefined` for any other error. */
+export function noAnswerOf(error: unknown): string | undefined {
+  return error instanceof TypeError ? WORDS.network : undefined;
 }
 
 /**
@@ -113,7 +118,8 @@ export function statusAnswered(error: unknown): string | undefined {
 function refusalWordsOf(error: unknown): string | undefined {
   if (isCancel(error)) throw error;
 
-  if (error instanceof TypeError) return WORDS.network;
+  const unanswered = noAnswerOf(error);
+  if (unanswered !== undefined) return unanswered;
 
   const status = statusAnswered(error);
   if (status !== undefined) return status in WORDS ? WORDS[status as keyof typeof WORDS] : WORDS.other;

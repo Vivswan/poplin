@@ -223,28 +223,48 @@ export function readDatabaseAnswer(given: Given): DatabaseAnswer | RefusedDataba
 }
 
 /**
- * Read the token from its variable, once.
+ * The token's variable as the environment holds it, trimmed, its shape unchecked: for a work that learns at its look whether it reads the records, which checks it there with `tokenShaped`.
+ *
+ * @returns the variable's text; `undefined` where the variable is not set or holds nothing
+ */
+export function heldToken(env: Given["env"]): string | undefined {
+  const held = env[DATABASE_TOKEN_VARIABLE]?.trim() ?? "";
+
+  return held === "" ? undefined : held;
+}
+
+/** Whether a text is of a token's shape: printable ASCII with no space, 4096 characters at most. */
+export function tokenShaped(text: string): boolean {
+  return TOKEN.test(text);
+}
+
+/**
+ * Read the token from its variable, once, for a work that needs it.
  *
  * @returns the token; `undefined` where the variable is not set or holds nothing; a token with a space or a character a token cannot hold is refused in one line that quotes nothing of it
  */
 export function readGivenToken(env: Given["env"]): string | undefined | Refused {
-  const held = env[DATABASE_TOKEN_VARIABLE]?.trim() ?? "";
-  if (held === "") return undefined;
+  const held = heldToken(env);
+  if (held === undefined) return undefined;
 
-  return TOKEN.test(held) ? held : { refused: `${DATABASE_TOKEN_VARIABLE} ${WORDS.badVariable}` };
+  return tokenShaped(held) ? held : { refused: `${DATABASE_TOKEN_VARIABLE} ${WORDS.badVariable}` };
 }
+
+/** How the token is given with no question, as the question says it: set its variable; where the variable holds a text of no token's shape, set it to the token. */
+export const TOKEN_GIVE = { set: `set ${DATABASE_TOKEN_VARIABLE}`, reset: `set ${DATABASE_TOKEN_VARIABLE} to the token: it ${WORDS.badVariable}` } as const;
 
 /**
  * The question for the token, where the variable gave none.
  *
  * @param done - takes the token, and answers the place with it
+ * @param give - how the token is given with no question: `set`, or `reset` where the variable holds a text of no token's shape
  */
-export function tokenQuestion<Where>(done: (token: string) => Read<Where>): Question<Where> {
+export function tokenQuestion<Where>(done: (token: string) => Read<Where>, give: keyof typeof TOKEN_GIVE = "set"): Question<Where> {
   return {
     key: "database_token",
     name: "database token",
     ask: "Database token (hidden):",
-    give: `set ${DATABASE_TOKEN_VARIABLE}`,
+    give: TOKEN_GIVE[give],
     secret: true,
     answer: (text) => {
       const typed = text.trim();

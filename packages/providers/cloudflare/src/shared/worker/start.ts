@@ -62,7 +62,7 @@ import { createS3Tickets } from "@poplin/core/src/storage/s3/tickets";
 import type { ObjectStore } from "@poplin/core/src/storage/storage";
 import { type OwnBucket, placeOf, readStorageBinding, readStorageKey, type StorageKey } from "../install/pieces/bucket/own-bucket";
 import { type OwnDatabase, placeOf as databasePlaceOf, readDatabaseBinding, readDatabaseToken } from "../install/pieces/database/own-database";
-import { statusAnswered } from "../install/pieces/database/probe";
+import { isCancel, noAnswerOf, statusAnswered } from "../install/pieces/database/probe";
 import { FREE_LIMITS, OWN_BUCKET_LIMITS } from "../limits/free-limits";
 import type { PlacedDatabase, PlacedStorage } from "../../with-domain/zone-plug";
 import { R2Store } from "../storage/r2";
@@ -378,17 +378,24 @@ function readRecords(env: Bindings, outside: Outside): Records | Started {
   return { kind: "libsql", driver: tokenFree(new LibsqlDriver(databasePlaceOf(database.value, token), { fetch: outside.database })), database: database.value };
 }
 
+/** What a failure of the database is told as where the server answered, but no status: a pipeline's or a statement's failure, in words the server wrote. */
+const DATABASE_ERROR = "the database answered an error";
+
 /**
- * The driver with a status the server answered told without its body: a body may quote the request, its bearer among it, and a failure's words are noted as a problem of the install and written to its log.
- * A statement's own failure is the server's words of the statement, which name no header, and stays as it is; so does the run's stop.
+ * The driver with every failure told in fixed words: a status the server answered, without its body; no answer at all in the probe's words for it; else `the database answered an error`. The run's stop
+ * alone stays as it is. A body, a pipeline's failure, and a statement's are the server's words, which may quote the request, its bearer among it, and a failure's words are noted as a problem of the
+ * install and written to its log.
  */
 function tokenFree(driver: LibsqlDriver): SqlDriver {
   return {
     batch: (statements, options) =>
       driver.batch(statements, options).catch((error: unknown) => {
-        const status = statusAnswered(error);
+        if (isCancel(error)) throw error;
 
-        throw status === undefined ? error : new Error(`the database answered ${status}`);
+        const status = statusAnswered(error);
+        if (status !== undefined) throw new Error(`the database answered ${status}`);
+
+        throw new Error(noAnswerOf(error) ?? DATABASE_ERROR);
       }),
   };
 }

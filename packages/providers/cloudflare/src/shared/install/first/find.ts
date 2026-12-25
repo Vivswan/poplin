@@ -99,7 +99,8 @@ const WORDS = {
 /**
  * What a line says beside the place: `account` is the account a person named, where the token shows more than one, and `subdomain` the name they gave for the account's free address, which an install makes in an
  * account that has none, each with what chose it. `storage` is where the files go and `database` where the records go, which an install alone is asked; `storageKey` is the key of a bucket of the person's own and
- * `databaseToken` the token of a database of theirs, each where the line gave one, which an install writes and a repair writes anew.
+ * `databaseToken` the token of a database of theirs, each where the line gave one, which an install writes and a repair writes anew. A token from its variable is checked for its shape where the records are
+ * first read with it: at the read for an install whose line names such a database, at the look for every other line, which asks for the token anew where the variable holds a text of no token's shape.
  */
 interface Beside {
   readonly account: Chosen<string> | undefined;

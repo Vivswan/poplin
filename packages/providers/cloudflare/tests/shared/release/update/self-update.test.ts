@@ -296,6 +296,21 @@ describe("an update the install takes by itself", () => {
       calls: [],
       assets: 0,
     },
+    {
+      name: "a release of D1 alone, for an install whose records are in a database of the person's own",
+      meets: async (meets) => {
+        const { manifest, pin } = await release("0.3.0", OWN_SCHEMA);
+        const { libsql, ...d1Only } = JSON.parse(manifest) as { readonly libsql: unknown };
+        const text = ENCODER.encode(JSON.stringify(d1Only));
+        meets.pins = JSON.stringify({ "0.3.0": { ...pin, bundle: await releaseDigest(text) } });
+        meets.assets.set(address(MANIFEST_FILE), text);
+        meets.script.bindings = [...BINDINGS.filter((binding) => binding.name !== "DB"), { name: "DATABASE", type: "json" }, { name: "DATABASE_TOKEN", type: "secret_text" }];
+      },
+      ready: TAKEN,
+      put: release_refused("no_own_database"),
+      calls: [READ_CRONS, READ_BINDINGS],
+      assets: 3,
+    },
     { name: "an install that holds no key", meets: (meets) => { meets.secret = undefined; }, ready: { ok: false, code: "no_key" }, calls: [], assets: 0 },
     { name: "a key Cloudflare no longer takes", meets: (meets) => { meets.api[READ_CRONS] = refuses(401, 10_000); }, ready: { ok: false, code: "key_refused" }, calls: [READ_CRONS], assets: 0 },
     {

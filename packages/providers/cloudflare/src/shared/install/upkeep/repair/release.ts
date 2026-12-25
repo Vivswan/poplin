@@ -48,6 +48,7 @@ const WORDS = {
   no_release: "the project website lists no release. Rerun this command",
   bad_release: "the release files failed validation. Nothing was uploaded",
   newer_release: "this release requires a newer CLI: the newest poplin's repair that updates deploys it",
+  d1Only: "keeps its records in the database poplin makes alone: a database of your own needs a newer release",
   token: "Cloudflare refused the account token",
   silent: "no answer from Cloudflare. The release may be deployed: rerun this command",
   part: "the Worker's bindings were read incompletely. Rerun this command",
@@ -70,6 +71,9 @@ export function recordsWait(name: string): Row {
   return { object: STEPS, state: "not-run", detail: `${name}: ${WORDS.waits}` };
 }
 
+/** The install's records, as the steps reach them, with what a row calls the database: in the D1 database the Worker is bound to, by its id, or in a database of the person's own. */
+type AskedRecords = { readonly kind: "d1"; readonly reached: Records; readonly databaseId: string; readonly name: string } | { readonly kind: "libsql"; readonly reached: Records; readonly name: string };
+
 /** What a repair hands over to settle the install's code. */
 interface Asked {
   /** The install as the look found it: the version it runs, and the newest release the website named. */
@@ -78,8 +82,8 @@ interface Asked {
   /** Whether the person asked for the newest release: without it no release is fetched and none is sent. */
   readonly update: boolean;
 
-  /** The install's records, as the steps reach them; `databaseId` is the id of the D1 database the Worker is bound to, `undefined` where its records are in a database of the person's own; `name` is what a row calls the database. */
-  readonly records: { readonly reached: Records; readonly databaseId: string | undefined; readonly name: string };
+  /** The install's records, as the steps reach them. */
+  readonly records: AskedRecords;
 
   /** Whether the run changes anything. */
   readonly mode: Mode;
@@ -144,7 +148,8 @@ function left(detail: string, behind?: { readonly runs: string; readonly out: st
 async function uploaded(asked: Asked, release: Release, from: string): Promise<Extract<Settled, { readonly state: "placed" | "unplaced" }>> {
   const { place } = asked.found;
   const worker = { accountId: place.accountId, script: SCRIPT };
-  const first = (lacking: readonly string[]): ReturnType<Release["first"]> => release.first({ script: SCRIPT, bucket: INSTALL_OBJECTS.bucket, databaseId: asked.records.databaseId }).filter((binding) => lacking.includes(binding.name));
+  const databaseId = asked.records.kind === "d1" ? asked.records.databaseId : undefined;
+  const first = (lacking: readonly string[]): ReturnType<Release["first"]> => release.first({ script: SCRIPT, bucket: INSTALL_OBJECTS.bucket, databaseId }).filter((binding) => lacking.includes(binding.name));
   const upload = await openUpload({ connection: place.connection }, worker, { by: "repair", first });
   const put = upload.ok ? await upload.value.put(release.bundle, updateOf(release, from, asked.reach.now()), undefined) : upload;
   const change = `: ${from} to ${release.bundle.version}`;
@@ -159,6 +164,8 @@ async function uploaded(asked: Asked, release: Release, from: string): Promise<E
 
   if (put.refusal === "needs_hand") return { state: "unplaced", rows: [{ ...workerRow("block", `${change}: ${WORDS.newer_release}`), after: NEWEST_UPDATE }] };
 
+  if (put.refusal === "no_own_database") return { state: "unplaced", rows: [workerRow("block", `${change}: the newest release ${release.bundle.version} ${WORDS.d1Only}`)] };
+
   if (put.refusal === "version_refused") return { state: "unplaced", rows: [workerRow("fail", `${change}: ${put.load ? WORDS.load : `refused with status ${put.status}`}`)] };
 
   const why = { no_key: WORDS.token, key_refused: WORDS.token, unreachable: WORDS.silent, unread: WORDS.part }[put.refusal];
@@ -169,6 +176,10 @@ async function uploaded(asked: Asked, release: Release, from: string): Promise<E
 /** Fetch the newest release and put it in place of an older one, then run the database's steps; a dry run reads what a run would do. */
 async function taken(asked: Asked, from: string): Promise<Settled> {
   const release = await newestRelease(asked.reach);
+  // A release whose Worker reads no database of the person's own could not start on the one the install keeps its records in, whatever its schema, and no poplin's repair places it there: its row says so
+  // before anything is sent, in a dry run as in a run.
+  if (typeof release !== "string" && asked.records.kind === "libsql" && !release.bundle.libsql) return { state: "unplaced", rows: [workerRow("block", `, runs ${from}: the newest release ${release.bundle.version} ${WORDS.d1Only}`)] };
+
   // A release this code cannot read as an upload, or of another schema than its own, is one whose steps it cannot run and whose pieces it cannot mend: the newest poplin does both.
   if (release === "newer_release" || (typeof release !== "string" && release.schema !== OWN_SCHEMA)) return { state: "stop", words: "This CLI cannot deploy the latest release: the latest CLI's repair does." };
 

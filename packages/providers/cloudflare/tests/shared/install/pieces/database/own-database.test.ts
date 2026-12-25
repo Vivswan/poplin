@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Read } from "@poplin/core/src/install/installer";
-import { databaseText, readDatabaseAnswer, readDatabaseBinding, readDatabaseToken, readGivenToken, tokenQuestion } from "../../../../../src/shared/install/pieces/database/own-database";
+import { databaseText, heldToken, readDatabaseAnswer, readDatabaseBinding, readDatabaseToken, readGivenToken, tokenQuestion, tokenShaped } from "../../../../../src/shared/install/pieces/database/own-database";
 
 /** The one line an address that is no origin is answered with. */
 const ORIGIN_LINE = "--database-url takes an origin, such as https://my-database-example.turso.io: a scheme and a host, with no path";
@@ -154,11 +154,19 @@ describe("the token", () => {
     ]);
   });
 
+  // Drift: a repair and a removal learn at the look whether the records are read: the variable goes to the look as the environment holds it, and a shape check before the look refused runs that never read it.
+  test("holds the variable as the environment has it, trimmed, for the look to check; and tells a token's shape apart from a text with a space or a character a token cannot hold", () => {
+    expect([heldToken({ POPLIN_DATABASE_TOKEN: ` ${TOKEN} ` }), heldToken({ POPLIN_DATABASE_TOKEN: "two words" }), heldToken({}), heldToken({ POPLIN_DATABASE_TOKEN: " " })]).toEqual([TOKEN, "two words", undefined, undefined]);
+    expect([tokenShaped(TOKEN), tokenShaped("two words"), tokenShaped("")]).toEqual([true, false, false]);
+  });
+
   // Drift: the token's question is the one the command hides what is typed at. One asked without that mark shows the secret.
-  test("asks the token with what is typed hidden, by its rule, and names the variable that gives it", () => {
+  test("asks the token with what is typed hidden, by its rule, and names the variable that gives it, or says to set it anew where it holds a text of no token's shape", () => {
     const question = tokenQuestion((token): Read<string> => ({ ok: true, where: token }));
+    const anew = tokenQuestion((token): Read<string> => ({ ok: true, where: token }), "reset");
 
     expect([question.key, question.name, question.ask, question.give, question.secret]).toEqual(["database_token", "database token", "Database token (hidden):", "set POPLIN_DATABASE_TOKEN", true]);
+    expect([anew.give, anew.secret]).toEqual(["set POPLIN_DATABASE_TOKEN to the token: it holds a space or a character a token cannot", true]);
     expect([cameTo(question.answer(` ${TOKEN} `)), cameTo(question.answer("")), cameTo(question.answer("two words"))]).toEqual([`done ${TOKEN}`, "refused: The input is empty", "refused: The input holds a space or a character a token cannot"]);
   });
 });

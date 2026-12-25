@@ -747,6 +747,17 @@ test.each([
   expect([again.done.ok && again.done.ready, left(account)]).toEqual([true, NOTHING]);
 });
 
+// Drift: the token's variable was checked for its shape before the look, so a stray one in the environment refused the removal of an install whose files are in R2, which never reads it.
+test("a stray database token of no token's shape in the environment stops no removal of an install whose files are in R2: the install goes, whole", async () => {
+  const read = installer.read({ flags: new Map([["domain", "example.com"]]), env: { POPLIN_DATABASE_TOKEN: "two words" }, work: "remove" });
+  if (!read.ok) throw new Error(`the place was refused: ${JSON.stringify(read)}`);
+
+  const account = await installedAccount("domain");
+  const run = await removed(account, "domain", applyOf(KINDS.domain.confirm), read.where);
+
+  expect([run.found, run.done.ok && run.done.ready, left(account)]).toEqual(["whole", true, NOTHING]);
+});
+
 describe.each(Object.keys(KINDS) as Kind[])("an install is removed, %s", (kind) => {
   // Drift: a dry run that lists a kind another way than the run removes it would promise a list no run works through, and a removal that misses a kind leaves it at Cloudflare for good.
   // The login methods are the account's: an application of the owner's own may offer them, so a removal that took them would lock its users out.
@@ -1570,12 +1581,12 @@ describe("a removal of an install whose records are in a database of the person'
       POPLIN_STORAGE_KEY_ID: "AKIAEXAMPLE",
       POPLIN_STORAGE_KEY_SECRET: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
     }),
-    tokened: readPlace([["domain", "example.com"]], { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }),
+    tokened: readPlace([["domain", "example.com"]], { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }, "remove"),
   } as const;
 
-  /** Read a place from options and variables a test wrote by hand; a refusal is a mistake in the test. */
-  function readPlace(flags: readonly (readonly [string, string])[], env: Readonly<Record<string, string>>): Where {
-    const read = installer.read({ flags: new Map(flags), env, work: "install" });
+  /** Read a place from options and variables a test wrote by hand, as the work's line names it: an install's reads the database options, a removal's the token's variable as the environment holds it; a refusal is a mistake in the test. */
+  function readPlace(flags: readonly (readonly [string, string])[], env: Readonly<Record<string, string>>, work: "install" | "remove" = "install"): Where {
+    const read = installer.read({ flags: new Map(flags), env, work });
     if (!read.ok) throw new Error(`the test's place was refused: ${JSON.stringify(read)}`);
 
     return read.where;

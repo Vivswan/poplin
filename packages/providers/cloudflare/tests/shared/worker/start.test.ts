@@ -461,6 +461,28 @@ describe("an install whose records are in a database of the person's own", () =>
     expect([before.status, failed.status, first.ran.length - ran, refusing.ran]).toEqual([200, 503, 0, []]);
   });
 
+  // Drift: a failure the server answered under a status of 200, a pipeline's or a statement's, reached the install's problems in the server's own words, which may quote the request and its bearer.
+  test("a server that answers the start's first read with an error in its own words, the bearer among them, stops the start with fixed words, one that gives no answer with the probe's, and the run's stop stays the stop", async () => {
+    const quoting = async (request: Request): Promise<Response> => Response.json({ results: [{ type: "error", error: { message: `refused: ${request.headers.get("authorization")}` } }, { type: "ok", response: { type: "close" } }] });
+    const stopping = async (): Promise<Response> => {
+      const stop = new Error("the run stopped");
+      stop.name = "AbortError";
+      throw stop;
+    };
+    const silent = async (): Promise<Response> => Promise.reject(new TypeError("fetch failed"));
+    const worded: unknown = await startInstance(ownEnv(), { ...outsideOf(w, []), database: quoting }, async () => "a visitor").catch((error: unknown) => error);
+    const unanswered: unknown = await startInstance(ownEnv(), { ...outsideOf(w, []), database: silent }, async () => "a visitor").catch((error: unknown) => error);
+    const stopped: unknown = await startInstance(ownEnv(), { ...outsideOf(w, []), database: stopping }, async () => "a visitor").catch((error: unknown) => error);
+    const messageOf = (thrown: unknown): unknown => (thrown instanceof Error ? thrown.message : thrown);
+
+    expect([messageOf(worded), JSON.stringify(worded instanceof Error ? [worded.message, worded.stack] : worded).includes(OWN_TOKEN), messageOf(unanswered), stopped instanceof Error ? [stopped.name, stopped.message] : stopped]).toEqual([
+      "the database answered an error",
+      false,
+      "no answer from the server",
+      ["AbortError", "the run stopped"],
+    ]);
+  });
+
   // Drift: a server that refuses the token answers the start's first read with its status; the start passes the database's own failure on, as it does D1's, and the token is in no word of it.
   test("a server that refuses the token stops the start with the database's refusal, which names the status and nothing of the token", async () => {
     const server = serverOf("another-token");

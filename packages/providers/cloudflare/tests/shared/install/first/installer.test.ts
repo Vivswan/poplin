@@ -1597,6 +1597,29 @@ describe("a new install whose records go to a database of the person's own", () 
     ]);
   });
 
+  // Drift: the line's default of D1 dropped the environment's token before the look, so the check of a whole install on a database of the person's own, run with the token set and no database option, stopped
+  // for the missing answer; the same token with the database named on the line reached the install.
+  test("the install's line run again with --yes and the token in the environment, naming no database, finds the whole install on the person's database and checks it with that token, as the line naming the database does", async () => {
+    const account = fresh();
+    const own = ownDatabase();
+    const first = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+    const line = "install cloudflare --domain example.com --user owner@example.com --yes --json";
+    // The check that used the token read the records through the server, which takes that token alone, and found nothing to mend; one that lost it reads nothing and says so.
+    const ran = async (said: string, env: Readonly<Record<string, string>>): Promise<readonly [number, unknown, unknown, boolean]> => {
+      const world = await worldOf(account, own.meets);
+      const before = own.fake.ran.length;
+      const run = await runLine(said, cliAccount(), { env: { POPLIN_INSTALL_TOKEN: TOKEN, ...env }, providers: [installer as Installer<unknown, unknown>], reach: world.reach });
+      const value = jsonOf(run);
+
+      return [run.code, value.problem, (value.found as { readonly mend?: unknown } | undefined)?.mend, own.fake.ran.length > before];
+    };
+    const bare = await ran(line, TOKEN_ENV);
+    const named = await ran(`${line} ${OWN_DATABASE_FLAGS.map(([flag, value]) => `--${flag} ${value}`).join(" ")}`, TOKEN_ENV);
+    const untokened = await ran(line, {});
+
+    expect([first.done.ok && first.done.ready, bare, named, untokened]).toEqual([true, [1, "already_installed", "nothing", true], [1, "already_installed", "nothing", true], [2, "missing_answer", undefined, false]]);
+  });
+
   // Drift: a yes to a leftover bucket of poplin's name beside an empty database of the person's own covered records written into the database before the run, which the look never showed: the run adopted a
   // stranger's users on a yes given for the bucket.
   test("a yes to a leftover bucket covers no records the look did not show: records written into the empty database before the run fail it, as they do without the yes", async () => {

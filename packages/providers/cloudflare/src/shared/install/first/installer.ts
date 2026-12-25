@@ -59,7 +59,9 @@ import {
   type OwnDatabase,
   placeOf as databasePlaceOf,
   readDatabaseAnswer,
+  heldToken,
   readGivenToken,
+  tokenShaped,
   type RefusedDatabase,
   tokenQuestion,
 } from "../pieces/database/own-database";
@@ -402,7 +404,8 @@ function halfKeyRefusal(key: PartialKey | undefined, storage: StorageAnswer): st
 function saidBy(given: Given): { readonly said: Said; readonly key: PartialKey | undefined } | Extract<Read<Where, Partly>, { readonly why: "refused" }> {
   // A removal reads no key and asks for none: the key's variables, whole or half, are an install's and a repair's. The token it reads, for the folders a database of the person's own records.
   const [account, subdomain, storage, key] = [accountChosen(given), saidSubdomain(given), readStorageAnswer(given), given.work === "remove" ? undefined : readGivenKey(given.env)];
-  const [database, token] = [readDatabaseAnswer(given), readGivenToken(given.env)];
+  const database = readDatabaseAnswer(given);
+  const token = givenToken(given, database);
   const at = acceptedBeside(account, subdomain, storage, database);
   if (account !== undefined && "ok" in account) return { ...account, at };
 
@@ -423,6 +426,14 @@ function saidBy(given: Given): { readonly said: Said; readonly key: PartialKey |
   const databaseToken = token === undefined ? undefined : ({ value: token, from: "variable" } as const);
 
   return { said: { account, subdomain, storage, storageKey, database, databaseToken }, key };
+}
+
+/**
+ * The token's variable, as far as the line says the work needs it: checked for an install whose line names a database of the person's own, which the run reads before anything; held as the environment has it
+ * for every other line, whose look learns from the Worker whether the records are read with it, a whole install's check among them, and checks it there.
+ */
+function givenToken(given: Given, database: ReturnType<typeof readDatabaseAnswer>): ReturnType<typeof readGivenToken> {
+  return given.work === "install" && "kind" in database && database.kind === "libsql" ? readGivenToken(given.env) : heldToken(given.env);
 }
 
 /** What the line gave beside the place, as its rules take it, the key and the token excluded: every refusal keeps it, the place's own refusals too, so the line that goes on keeps the selectors, the storage, and the database. */
@@ -960,13 +971,18 @@ function databasesRead(work: "install" | "repair" | "remove", where: Where): Dat
  */
 function tokenAsked(work: "install" | "repair" | "remove"): NonNullable<Parameters<typeof findInstall>[3]["tokenQuestion"]> {
   return (where, stood, at) => {
-    if (stood.recorded?.kind !== "libsql" || where.databaseToken !== undefined) return undefined;
+    if (stood.recorded?.kind !== "libsql") return undefined;
 
     // An install asks for the token itself, at a started Worker and a new one; at a whole one the command's check of the install reads the records, as a repair does. A removal reads the folders of a bucket of
     // the person's own from the records, at a whole Worker and a started one; a repair reads them at a whole one.
     const reads = work === "remove" ? stood.stored?.kind === "s3" : at === "whole";
+    if (!reads) return undefined;
 
-    return reads ? tokenQuestion((token) => ({ ok: true, where: { ...where, databaseToken: { value: token, from: "line" } } })) : undefined;
+    // The variable's token is checked here, where the records are first read with it: a text of no token's shape is asked for anew, and the run that asks nothing is told what the variable holds.
+    const held = where.databaseToken;
+    if (held !== undefined && (held.from === "line" || tokenShaped(held.value))) return undefined;
+
+    return tokenQuestion((token) => ({ ok: true, where: { ...where, databaseToken: { value: token, from: "line" } } }), held === undefined ? "set" : "reset");
   };
 }
 

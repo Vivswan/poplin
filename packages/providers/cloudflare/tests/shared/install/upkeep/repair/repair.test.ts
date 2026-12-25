@@ -926,6 +926,36 @@ describe("a repair of an install whose records are in a database of the person's
 
   const rows = (outcome: Outcome): string[] => shown(outcome.done).filter((row) => row.startsWith("Database") || row.startsWith("D1 database") || row.endsWith("| DATABASE"));
 
+  // Drift: the update's bindings check passed a release of D1 alone for a Worker that lacks DB by design, and uploaded code that could not start on the database of the person's own.
+  test("an update to a release whose Worker reads no database of the person's own is refused before anything is sent, in a dry run as in a run, and the install runs what it ran", async () => {
+    const { account, server } = await ownInstall();
+    account.bindings = account.bindings.map((binding) => (binding.name === "RELEASE" ? { ...binding, text: OLDER } : binding));
+    const meets = { ...server.meets, d1Only: true } as const;
+    const dry = await repaired(account, "domain", { run: DRY, ...UPDATE }, OWN_DB.tokened, meets);
+    const run = await repaired(account, "domain", UPDATE, OWN_DB.tokened, meets);
+    // At another schema too, the release is one no poplin's repair places on the database: the row says so, in place of sending the person to the newest poplin's repair.
+    const both = await repaired(account, "domain", UPDATE, OWN_DB.tokened, { ...meets, schema: OWN_SCHEMA + 1 });
+    const worker = (outcome: Outcome): string[] => shown(outcome.done).filter((row) => row.startsWith("Worker |"));
+    const row = `Worker | block | poplin, runs ${OLDER}: the newest release ${RELEASE} keeps its records in the database poplin makes alone: a database of your own needs a newer release`;
+
+    expect([worker(dry), worker(run), worker(both), run.changes.filter((call) => call.endsWith("/workers/scripts/poplin")), dry.done.ok && dry.done.ready, run.done.ok && run.done.ready]).toEqual([[row], [row], [row], [], false, false]);
+    expect(account.bindings.find((binding) => binding.name === "RELEASE")).toMatchObject({ text: OLDER });
+  });
+
+  // Drift: the token's variable was checked for its shape before the look, so a stray one in the environment refused the repair of an install on D1, which never reads it.
+  test("a stray database token of no token's shape in the environment stops no repair of an install on D1; where the install reads the records with it, the look asks for the token anew and says what the variable holds", async () => {
+    const stray = { POPLIN_DATABASE_TOKEN: "two words" };
+    const onD1 = await repaired(await wholeInstall("domain"), "domain", {}, placeOf([["domain", "example.com"]], stray));
+    const { account, server } = await ownInstall();
+    const world = await worldOf(account, server.meets);
+    const found = await installer.find(KEY, placeOf([["domain", "example.com"]], stray), world.reach, "repair");
+
+    expect([onD1.done.ok && onD1.done.ready, found.state === "choice" ? [found.question.key, found.question.give] : found.state]).toEqual([
+      true,
+      ["database_token", "set POPLIN_DATABASE_TOKEN to the token: it holds a space or a character a token cannot"],
+    ]);
+  });
+
   // Drift: the Worker holds the database's token as a secret nothing reads back, and the account token cannot read the records: the look asks for the token, by the one hidden question, and the records are read with it.
   // A repair that wrote the asked token would make a new version of the Worker on every run; one that wrote the variable's token not at all would leave no way to rotate it.
   test("asks for the token where the line gave none and reads the records with it, leaving the Worker's alone; writes the variable's token anew once the server answers it; and asks for one where the Worker holds none", async () => {

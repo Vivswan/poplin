@@ -86,7 +86,7 @@ async function sent(upload: Upload, ...sending: Parameters<Upload["put"]>): Retu
   const answer = await upload.put(...sending);
   if (answer.ok) return answer;
 
-  if (answer.refusal === "needs_hand") return refuse("release_refused", answer.refusal);
+  if (answer.refusal === "needs_hand" || answer.refusal === "no_own_database") return refuse("release_refused", answer.refusal);
 
   if (answer.refusal === "unread") return refuse("release_refused", HOST);
 

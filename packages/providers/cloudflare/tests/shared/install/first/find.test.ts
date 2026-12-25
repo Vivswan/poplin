@@ -1294,6 +1294,9 @@ describe("an install whose records are in a database of the person's own", () =>
   const OWN_DB: Where = { ...DOMAIN, database: { kind: "libsql", database: OWN_DATABASE }, databaseToken: { value: TOKEN_GIVEN, from: "variable" } };
   const OWN_DB_UNTOKENED: Where = { ...OWN_DB, databaseToken: undefined };
 
+  /** The token's variable as a repair's or a removal's read holds it, of no token's shape: checked at the look alone, where the records are read with it. */
+  const STRAY: Where["databaseToken"] = { value: "two words", from: "variable" };
+
   /** The words of the place with its records in that database, every option of an install's line written. */
   const OWN_DB_LINE = `--domain example.com --storage r2 --database libsql --database-url ${OWN_DATABASE.url}`;
 
@@ -1326,7 +1329,7 @@ describe("an install whose records are in a database of the person's own", () =>
   });
 
   // Drift: the records are read with the database's token, which the Worker holds as a secret nobody reads back: the look of a repair asks for it, by the one hidden question, and a removal's only where it reads the records.
-  test("asks a repair of a whole install for the token where the line gave none, a removal only where the files are in a bucket of the person's own, and an install at a whole Worker alone; none where the line gave it or of a started install", async () => {
+  test("asks a repair of a whole install for the token where the line gave none, or the variable holds a text of no token's shape, a removal only where the files are in a bucket of the person's own, and an install at a whole Worker alone", async () => {
     const whole = [...OWN_MARKS, UNDER_DOMAIN, IN_ACCOUNT, TOKEN_SECRET];
     // The question is the provider's own, hung on the look: the look is run as the provider runs it.
     const look = async (bindings: readonly Record<string, unknown>[], where: Where, work: Rights["work"]): Promise<Found<Where, Place>> => {
@@ -1341,6 +1344,9 @@ describe("an install whose records are in a database of the person's own", () =>
     };
     const asked = await look(whole, OWN_DB_UNTOKENED, "repair");
     const answered = asked.state === "choice" ? asked.question.answer(TOKEN_GIVEN) : undefined;
+    // The install's line naming no database keeps the variable's token through the read, unchecked, for the look to check at a whole Worker on the person's database.
+    const bare = installer.read({ flags: new Map([["domain", "example.com"]]), env: { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }, work: "install" });
+    const kept = bare.ok ? await look(whole, bare.where, "install") : bare;
 
     expect([
       await ask(whole, OWN_DB_UNTOKENED, "repair"),
@@ -1355,6 +1361,9 @@ describe("an install whose records are in a database of the person's own", () =>
       await ask(whole, OWN_DB, "install"),
       await ask([...OWN_MARKS, STARTED_FOR.domain], OWN_DB_UNTOKENED, "install"),
       await ask([...MARKS, UNDER_DOMAIN, IN_ACCOUNT], DOMAIN, "install"),
+      // A variable of no token's shape is asked for anew, with what it holds said, where the records are read with it; one beside a Worker on D1 is read at no point.
+      await ask(whole, { ...OWN_DB, databaseToken: STRAY }, "repair"),
+      await ask([...MARKS, UNDER_DOMAIN, IN_ACCOUNT], { ...DOMAIN, databaseToken: STRAY }, "repair"),
     ]).toEqual([
       "database_token: set POPLIN_DATABASE_TOKEN",
       "whole",
@@ -1367,8 +1376,11 @@ describe("an install whose records are in a database of the person's own", () =>
       "whole",
       "started",
       "whole",
+      "database_token: set POPLIN_DATABASE_TOKEN to the token: it holds a space or a character a token cannot",
+      "whole",
     ]);
     expect(answered?.ok ? answered.where.databaseToken : answered).toEqual({ value: TOKEN_GIVEN, from: "line" });
+    expect([bare.ok && bare.where.databaseToken, "state" in kept ? kept.state : kept]).toEqual([{ value: TOKEN_GIVEN, from: "variable" }, "whole"]);
   });
 
   // Drift: a repair's and a removal's line cannot name where the records are, so a form of theirs that dropped the D1 right would drop it for an install on the database poplin made; the install's line names it, and its form drops it.
