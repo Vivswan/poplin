@@ -631,7 +631,7 @@ test("a removal of an install whose files are in a bucket of the person's own th
   const stop = found.state === "leftover" ? repairStop(found, lineAt(PROVIDER, KINDS.domain.where, { dryRun: true })) : undefined;
   const reuse = "npx poplin install cloudflare --domain example.com --dry-run";
 
-  const sentence = "To reuse them: npx poplin install cloudflare --domain example.com --adopt --dry-run, with the storage and database options the install had (none for the provider's own storage and database)";
+  const sentence = `To reuse them: ${reuse.replace(" --dry-run", "")} --adopt --dry-run, with the storage and database options the install had (none for the provider's own storage and database: clear any such variable left in the environment)`;
 
   expect([found.state, stop !== undefined && "next" in stop ? stop.next.command : undefined, stop !== undefined && "words" in stop && stop.words.endsWith(sentence)]).toEqual(["leftover", reuse, true]);
 

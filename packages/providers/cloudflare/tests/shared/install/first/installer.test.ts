@@ -1729,6 +1729,28 @@ describe("a new install whose records go to a database of the person's own", () 
     expect([first.done.ok && first.done.ready, bare, named, untokened]).toEqual([true, [1, "already_installed", "nothing", true], [1, "already_installed", "nothing", true], [2, "missing_answer", undefined, false]]);
   });
 
+  // Drift: the repair reads no storage and no database option, so the install it named for an account with nothing carried the bucket and the database poplin makes, over the S3 settings and the address
+  // in the person's environment; and the install it named for records left behind failed at once on a stray storage variable the sentence said nothing of.
+  test("the repair's install for an account with nothing names no storage and no database, so the environment's own settings hold; its install for records left behind says to clear a stray storage variable", async () => {
+    const run = async (said: string, account: Account, env: Readonly<Record<string, string>>): Promise<{ readonly code: number; readonly value: Record<string, unknown>; readonly err: string }> => {
+      const world = await worldOf(account);
+      const ran = await runLine(said, cliAccount(), { env: { POPLIN_INSTALL_TOKEN: TOKEN, ...env }, providers: [installer as Installer<unknown, unknown>], reach: world.reach });
+
+      return { code: ran.code, value: jsonOf(ran), err: ran.err.join("\n") };
+    };
+    const repair = "doctor cloudflare --repair --domain example.com --yes --json";
+    const s3 = { POPLIN_STORAGE: "s3", POPLIN_BUCKET: "my-bucket", POPLIN_ENDPOINT: "https://s3.example.com", POPLIN_REGION: "us-east-1", ...KEY_ENV };
+    const nothing = await run(repair, fresh(), s3);
+    const stray = { POPLIN_BUCKET: "my-bucket" };
+    const left = await run(repair, fresh({ databases: [{ uuid: "database-9", name: "poplin" }] }), stray);
+    const adopting = await run("install cloudflare --domain example.com --adopt --user owner@example.com --yes --json", fresh({ databases: [{ uuid: "database-9", name: "poplin" }] }), stray);
+    const sentence = "with the storage and database options the install had (none for the provider's own storage and database: clear any such variable left in the environment)";
+
+    expect([nothing.code, nothing.value.problem, (nothing.value.next as { readonly command?: string } | undefined)?.command]).toEqual([1, "no_install", "npx poplin install cloudflare --domain example.com"]);
+    expect([left.code, left.value.problem, String(left.value.words).endsWith(sentence), (left.value.next as { readonly command?: string } | undefined)?.command]).toEqual([1, "no_install", true, "npx poplin install cloudflare --domain example.com"]);
+    expect([adopting.code, adopting.value.problem, adopting.err.includes("POPLIN_BUCKET needs --storage s3")]).toEqual([2, "usage", true]);
+  });
+
   // Drift: a yes to a leftover bucket of poplin's name beside an empty database of the person's own covered records written into the database before the run, which the look never showed: the run adopted a
   // stranger's users on a yes given for the bucket.
   test("a yes to a leftover bucket covers no records the look did not show: records written into the empty database before the run fail it, as they do without the yes", async () => {

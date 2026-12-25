@@ -96,6 +96,9 @@ const WORDS = {
   lacks: "The account token lacks",
 } as const;
 
+/** What a repair's and a removal's held stop says to run again: the run itself, which reads the Worker's bindings anew. */
+const RUN_WORDS = { repair: "repair", remove: "removal" } as const;
+
 /**
  * What a line says beside the place: `account` is the account a person named, where the token shows more than one, and `subdomain` the name they gave for the account's free address, which an install makes in an
  * account that has none, each with what chose it. `storage` is where the files go and `database` where the records go, which an install alone is asked; `storageKey` is the key of a bucket of the person's own and
@@ -388,16 +391,19 @@ function databaseWords(database: Partly["database"]): readonly string[] {
  * Why a Worker of the name that is not poplin's own stops a run: a stranger, or an install that lost a binding, which is told with what it lacks and which run takes it once that is back. Neither is told to be deleted.
  * The sentence names no command line: the CLI names the run's, at the place of the run with the choices of its line, as `after` says which.
  */
-function heldBy(bindings: readonly ListedBinding[]): Pick<Extract<FoundHere, { readonly state: "held" }>, "words" | "after"> {
+function heldBy(bindings: readonly ListedBinding[], work: Rights["work"]): Pick<Extract<FoundHere, { readonly state: "held" }>, "words" | "after"> {
   if (!isNamed(bindings)) return { words: WORDS.held, after: "again" };
 
   const lacked = lackedBy(bindings);
   const back = lacked.length === 1 ? "the binding" : "the bindings";
-  // With its bindings back, a Worker that is set is found whole, which a repair takes; one that is not set is found started, which an install goes on from.
-  const after = boundInstall(bindings) === undefined ? "install" : "repair";
+  // With its bindings back, a Worker that is set is found whole, which a repair takes; one that is not set is found started, which an install goes on from. An install's own line names where the files and the
+  // records go; a repair's and a removal's read that off the bindings, the lost one among them once it is back, so each of those runs itself again and names the install at the Worker's own place then.
+  const goesOn = boundInstall(bindings) === undefined ? "install" : "repair";
+  const after = work === "install" ? goesOn : "again";
+  const run = work === "install" ? goesOn : RUN_WORDS[work];
   const words =
     `This account has a Worker named ${SCRIPT} that is marked as poplin's but lacks ${LISTED.format(lacked)}. It looks like an install redeployed manually. ` +
-    `Keep it: it may hold the install's keys. Restore ${back} on the Worker's Bindings page, then run the ${after} again.`;
+    `Keep it: it may hold the install's keys. Restore ${back} on the Worker's Bindings page, then run the ${run} again.`;
 
   return { words, after };
 }
@@ -737,7 +743,7 @@ async function atWorker(place: Place, bindings: readonly ListedBinding[], where:
   // A binding of the wrong shape stops every run at a Worker of poplin's, bindings missing or not: a repair would mend the wrong install, and an install would go on beside it.
   if (named && bound.held !== undefined) return { state: "held", words: bound.held, after: "again", where: at, address: worker };
 
-  if (!isOwn(bindings)) return { state: "held", ...heldBy(bindings), where: at, address: worker };
+  if (!isOwn(bindings)) return { state: "held", ...heldBy(bindings, rights.work), where: at, address: worker };
 
   // The records of a database of the person's own are read with its token, which the Worker holds as a secret nobody reads back: the work that reads them asks for it before it goes on.
   // An install's check of a whole install and a repair read them of a whole install alone; a removal reads them of a started one too, once the place is the install's own.
