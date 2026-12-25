@@ -145,7 +145,8 @@ describe("duplicateSite", () => {
     expect(await duplicateSite(world.install, OWNER, { site: source.site.id }, ASKING, inlineJobs)).toMatchObject({ ok: true, site: null, copy: { copied: 113, files: 1_601 } });
   });
 
-  // Drift: poplin holds a request to 50 calls to the database, some of them spent before the action. The store's budget is apart, at what the store declares: 250 for one the host runs, 40 for one behind `fetch`.
+  // Drift: poplin holds an invocation to 50 calls to the database, the 40 of the budget report and the 10 kept for an instance's start, some of them spent before the action.
+  // The store's budget is apart, at what the store declares: 250 for one the host runs, 40 for one behind `fetch`.
   // A call that copies more than fits either is never finished; one that counts both as one copies a tenth of what fits, and one that paged by a fixed 250 over a store of 40 would be ended mid-copy.
   test.each([
     [1, 1, undefined],

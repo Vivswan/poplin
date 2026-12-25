@@ -31,7 +31,7 @@ import { reachSite } from "../access/reach";
 import { type Install, type Refused, refuse } from "../records";
 import { cleanupPages, discardUpload, isWithinReach, missingFiles, removeUploadFiles, uploadKey } from "../publish/uploads";
 
-/** The most calls to the database one request that copies makes, whoever asks: six under poplin's own line of 50 for one request. A count that is off by a few still fits. */
+/** The most calls to the database one request that copies makes, whoever asks, the host's start among them: six under the invocation's 50, the report's 40 and the 10 kept for an instance's start. A count that is off by a few still fits. */
 const DATABASE_BUDGET = 44;
 
 /** The most calls to the database a host makes of its own in a request that starts it, which any request of a copy may be. */
