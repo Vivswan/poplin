@@ -7,7 +7,7 @@ import type { Login } from "../../../src/auth/logins";
 import { mintToken } from "../../../src/auth/tokens";
 import { auditSearchAsked } from "../../../src/database/audit-reads";
 import { AUDIT_WINDOW, type Database } from "../../../src/database/database";
-import { AllowanceSpent, type SqlDriver, type SqlValue, type Statement, type StatementResult } from "../../../src/database/driver";
+import { AllowanceSpent, type BatchOptions, readBatch, type SqlDriver, type SqlValue, type Statement, type StatementResult } from "../../../src/database/driver";
 import { openDatabase } from "../../../src/database/open";
 import { SqlDatabase } from "../../../src/database/sql-database";
 import { migrate, readStanding, type Step } from "../../../src/migrations/migrate";
@@ -105,19 +105,29 @@ SELECT 1700000000000, '00000000000000aa',
   '{}'
 FROM entry`;
 
-/** A driver that passes every batch on and keeps the statements, so a test can ask the engine how it runs each one. */
+/** One batch as a driver was asked for it: its statements, and whether it was marked read-only. */
+interface RecordedBatch {
+  readonly statements: readonly Statement[];
+  readonly readOnly: boolean;
+}
+
+/** A driver that passes every batch on and keeps it, so a test can ask the engine how it runs each statement, and see which batches carried the read-only mark. */
 class RecordingDriver implements SqlDriver {
-  readonly statements: Statement[] = [];
+  readonly batches: RecordedBatch[] = [];
   readonly #inner: SqlDriver;
 
   constructor(inner: SqlDriver) {
     this.#inner = inner;
   }
 
-  batch(statements: readonly Statement[]): Promise<readonly StatementResult[]> {
-    this.statements.push(...statements);
+  get statements(): Statement[] {
+    return this.batches.flatMap((batch) => batch.statements);
+  }
 
-    return this.#inner.batch(statements);
+  batch(statements: readonly Statement[], options?: BatchOptions): Promise<readonly StatementResult[]> {
+    this.batches.push({ statements, readOnly: options?.readOnly === true });
+
+    return this.#inner.batch(statements, options);
   }
 }
 
@@ -137,9 +147,9 @@ class TotalsCheckingDriver implements SqlDriver {
     this.#inner = inner;
   }
 
-  async batch(statements: readonly Statement[]): Promise<readonly StatementResult[]> {
-    const results = await this.#inner.batch(statements);
-    const [checked] = await this.#inner.batch([{ sql: TOTALS_ARE_TRUE, params: [] }]);
+  async batch(statements: readonly Statement[], options?: BatchOptions): Promise<readonly StatementResult[]> {
+    const results = await this.#inner.batch(statements, options);
+    const [checked] = await readBatch(this.#inner, [{ sql: TOTALS_ARE_TRUE, params: [] }]);
     if (checked?.rows[0]?.true_totals !== 1) throw new Error(`the totals drifted from the sums after: ${statements[0]?.sql.trim().split("\n")[0]}`);
 
     return results;
@@ -200,6 +210,80 @@ function theDriver(label: string, makeDriver: DriverFactory): void {
         { rows: [], changes: 0 },
         { rows: [{ id: 1, text: "first" }], changes: 0 },
       ]);
+    });
+
+    // Drift: the read-only mark changes how a driver begins the transaction, never what it answers; one that read the results from the wrong steps under the mark would hand back another statement's rows.
+    test("a batch marked read-only answers each statement's rows as an unmarked one does", async () => {
+      const driver = await makeDriver();
+      await driver.batch([{ sql: "CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)", params: [] }, { sql: "INSERT INTO notes (id, text) VALUES (1, 'first')", params: [] }]);
+      const reads: Statement[] = [
+        { sql: "SELECT id, text FROM notes", params: [] },
+        { sql: "SELECT count(*) AS n FROM notes", params: [] },
+      ];
+
+      const marked = await readBatch(driver, reads);
+
+      expect(marked).toEqual(await driver.batch(reads));
+      expect(marked).toEqual([
+        { rows: [{ id: 1, text: "first" }], changes: 0 },
+        { rows: [{ n: 1 }], changes: 0 },
+      ]);
+    });
+  });
+}
+
+function readMarks(label: string, makeDriver: DriverFactory): void {
+  describe(`${label}: which batches are marked read-only`, () => {
+    // Drift: a read that lost its mark would take a libSQL server's write lock on every page view or screen, and wait behind every publish. A change that gained the mark is refused by core before the driver is asked.
+    test("the serving path's lookups, the token read of every request, the reads of who-am-I and of the schema's standing, on an empty database too, and the dashboard's screens are read-only batches; a change and a count are not", async () => {
+      const driver = new RecordingDriver(await migrated(makeDriver));
+      const database = new SqlDatabase(driver);
+      await database.initSettings(SETTINGS, BY_ADA);
+      const site = await made(database, draft(REPORT, "public", DOCS));
+      const token = (await mintToken({ scope: "publisher", note: "ci", now: NOW })).record;
+      await database.addToken(token, BY_ADA);
+      const shown = { day: TODAY, publishers: true } as const;
+      const reads: (() => Promise<unknown>)[] = [
+        () => database.findServed({ id: site.id }, NOW),
+        () => database.findServed({ public_name: DOCS }, NOW),
+        () => database.findServedWith({ public_name: DOCS }, NOW, { counts: { day: TODAY, site: site.id }, settingsAndKey: true }),
+        () => database.getToken(token.id),
+        () => database.readSettingsAndUpdateCheck(),
+        () => database.readUpdateCheck(),
+        () => database.listShownSites({ trash: false, limit: 10 }, shown),
+        () => database.getShownSite(site.id, shown),
+        () => database.readViews([site.id], TODAY),
+        () => database.readDailyViews([site.id], TODAY, 7),
+        () => database.readWeeklyViews([site.id], TODAY, 4),
+        () => database.readFrame(NOW),
+        () => database.readTotals(),
+        () => database.readDayUse(TODAY),
+        () => database.readSettings(),
+        () => database.readVisitorKey(),
+        () => database.getSiteNames([site.id]),
+        () => database.getLaterSites([site.id]),
+        () => database.listNamedAudit({ limit: 10 }),
+        () => database.countAudit({ most: 10 }),
+        () => database.listProblems(TODAY),
+        () => readStanding(driver, STEPS),
+      ];
+
+      const changes: (() => Promise<unknown>)[] = [
+        () => database.changeAccess(site.id, { access: "unlisted" }, BY_ADA),
+        () => database.addRequests({ day: TODAY, site: site.id, requests: 1, views: 1 }),
+      ];
+      const marks: boolean[][] = [];
+      for (const operation of [...reads, ...changes]) {
+        const before = driver.batches.length;
+        await operation();
+        marks.push(driver.batches.slice(before).map((batch) => batch.readOnly));
+      }
+
+      // An empty database has no ledger to read, so the schema is asked whether one is there.
+      const empty = new RecordingDriver(await makeDriver());
+      await readStanding(empty, STEPS);
+
+      expect([marks, empty.batches.map((batch) => batch.readOnly)]).toEqual([[...reads.map(() => [true]), ...changes.map(() => [false])], [true, true]]);
     });
   });
 }
@@ -291,7 +375,7 @@ function migrations(label: string, makeDriver: DriverFactory): void {
     // Drift: a step the day's allowance stopped did not fail. Told as a failed step, it sends a person to try again at once, where the wait is to midnight UTC.
     test("a step the database refuses because its day's allowance is used up is thrown as that, and the version stays", async () => {
       const inner = await makeDriver();
-      const spent: SqlDriver = { batch: (statements) => (statements.some((statement) => statement.sql.startsWith("INSERT")) ? Promise.reject(new AllowanceSpent("writing")) : inner.batch(statements)) };
+      const spent: SqlDriver = { batch: (statements, options) => (statements.some((statement) => statement.sql.startsWith("INSERT")) ? Promise.reject(new AllowanceSpent("writing")) : inner.batch(statements, options)) };
 
       await expect(migrate(spent, STEPS, NOW)).rejects.toThrow(AllowanceSpent);
       expect(await readStanding(inner, STEPS)).toEqual({ kind: "at", version: 0 });
@@ -302,14 +386,14 @@ function migrations(label: string, makeDriver: DriverFactory): void {
       const inner = await makeDriver();
       const raced = { yet: false };
       const late: SqlDriver = {
-        batch: async (statements) => {
+        batch: async (statements, options) => {
           const asksSchema = statements.some((statement) => statement.sql.includes("sqlite_master"));
           if (asksSchema && !raced.yet) {
             raced.yet = true;
             await migrate(inner, STEPS, NOW);
           }
 
-          return inner.batch(statements);
+          return inner.batch(statements, options);
         },
       };
 
@@ -806,6 +890,7 @@ export function sqlDatabaseOver(makeDriver: DriverFactory): (mintId?: () => Site
  */
 export function describeSqlDriver(label: string, makeDriver: DriverFactory): void {
   theDriver(label, makeDriver);
+  readMarks(label, makeDriver);
   migrations(label, makeDriver);
   schemaRules(label, makeDriver);
   storedRows(label, makeDriver);

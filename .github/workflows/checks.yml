@@ -181,8 +181,8 @@ jobs:
           POPLIN_S3_KEY_SECRET: poplin-s3-tests-secret
         run: bun run test ./packages/core/tests/storage/s3/store.test.ts
 
-  # Core's SQL driver on a libSQL server against a real one: the contract suite that `check` runs on a server in memory,
-  # run on sqld, so the server in memory is held to what a server answers. The server is a service container that asks
+  # Core's SQL driver on a libSQL server against a real one: the contract suite that `check` runs on the tests' own server,
+  # run on sqld, so that server is held to what a real one answers. The server is a service container that asks
   # for no token, and its database is the suite's alone: the second variable lets every case begin by dropping all it
   # holds. The image is pinned by tag and digest.
   libsql:

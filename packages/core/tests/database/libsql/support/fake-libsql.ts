@@ -1,19 +1,42 @@
-// A libSQL server's HTTP API in memory, over bun's SQLite: the pipeline of docs/HRANA_3_SPEC.md of the libsql repository, as strict as sqld about what it takes.
+// A libSQL server's HTTP API on a file of its own, over bun's SQLite: the pipeline of docs/HRANA_3_SPEC.md of the libsql repository, as strict as sqld about what it takes.
 // It shares no code with the driver under test, so a driver that drifts from the spec is refused here as the server would refuse it.
 //
 //   the route     POST /v3/pipeline with the bearer token the server was made with; another path answers 404, another token or none 401
 //   a request     execute, batch, close; a body of any other shape answers 400, as sqld answers one
 //   a batch       steps in order, each under its condition: ok, not, and, is_autocommit, the ones a driver sends; a failed step answers its error in its place, and the steps after it go on
-//   the stream    one connection with foreign keys on, as sqld opens one; it ends with the pipeline, and a transaction left open is rolled back with it
+//   the stream    a connection of its own with foreign keys on, as sqld opens one a stream; it ends with the pipeline, and a transaction left open is rolled back with it
+//   the lock      the database is one file in WAL mode, so two streams at once are two connections under SQLite's own rules. A transaction that only reads goes on beside an open write
+//                 and sees the rows before it. A BEGIN IMMEDIATE that meets the write lock is asked again when a transaction ends, while another stream is inside one.
+//   the turns     a step yields a microtask, which lets another pipeline advance a step, so two sent together run a step each in turn. The order is the fake's, so a test can see two streams overlap.
 //
 // It answers in shapes of its own that a driver must not lean on: bun's own error words and codes, no rowid of the last insert, no rows read or written, no baton.
+// It models no queue of writers, no timeout on the one holding the lock, and no baton, so no stream outlives its pipeline. A stream that is busy inside a transaction of its own, or
+// while no other stream is inside one, is answered busy at once.
+//
+// Every server's file sits under one folder of the run, which the test file that makes the servers removes through `closeFakes` from its `afterAll`.
 
 import { Database as Sqlite, type SQLQueryBindings } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LRUCache } from "lru-cache";
 import { base64ToUint8Array, uint8ArrayToBase64 } from "uint8array-extras";
 import * as v from "valibot";
 
 /** The one path the server answers a pipeline at. */
 const ROUTE = "/v3/pipeline";
+
+/** The folder every server's file sits in, made with the first server of the process. */
+let root: string | undefined;
+
+/** How many servers the process made: each takes the next file. */
+let made = 0;
+
+/** How many databases are held open at once: enough for the cases that run together, few enough to hold no file handles to speak of. */
+const HELD_MOST = 8;
+
+/** The servers whose database is held open by a standing connection, as sqld's own holds it: a stream's connection then closes without a checkpoint. The one least used lets go first. */
+const HELD = new LRUCache<Server, Sqlite>({ max: HELD_MOST, dispose: (standing) => standing.close() });
 
 /** A value as the spec writes it: an integer's digits are checked, as sqld checks them before it answers anything. */
 const VALUE = v.variant("type", [
@@ -77,9 +100,46 @@ interface Failure {
 /** What became of a step. */
 type Outcome = { readonly kind: "ran"; readonly result: StatementResult } | { readonly kind: "failed"; readonly error: Failure } | { readonly kind: "skipped" };
 
-/** A server in memory, reached through its `fetch`. */
+/** One stream: its connection, and its number among the server's pipelines, counted from 1. */
+interface Stream {
+  readonly number: number;
+  readonly sqlite: Sqlite;
+}
+
+/** A promise settled by hand. */
+interface Settled {
+  readonly promise: Promise<void>;
+  readonly resolve: () => void;
+}
+
+/** What one server keeps between its streams. */
+interface Server {
+  /** The database's file. */
+  readonly file: string;
+
+  /** The streams whose pipeline is running. */
+  readonly open: Set<Stream>;
+
+  /** Every statement run so far, in order. */
+  readonly ran: RanStatement[];
+
+  /** Settled when a transaction of any stream ends, then made anew: what a stream that is busy waits for. */
+  ended: Settled;
+
+  /** How many streams the server has opened. */
+  streams: number;
+}
+
+/** A statement the server ran, with the number of the stream that sent it. */
+interface RanStatement {
+  readonly stream: number;
+  readonly sql: string;
+}
+
+/** A server on a file, reached through its `fetch`. `ran` holds every statement it ran, in order: each step whose condition held, after any wait for the write lock, with the number of its stream. */
 export interface FakeLibsql {
   readonly fetch: (request: Request) => Promise<Response>;
+  readonly ran: readonly RanStatement[];
 }
 
 /** The value a cell holds, as bun gives it, in the spec's writing. */
@@ -142,6 +202,39 @@ function attempted(sqlite: Sqlite, statement: WireStatement): Exclude<Outcome, {
   }
 }
 
+/** Whether another stream of the server is inside a transaction: the one that may hold the write lock a busy stream met. */
+function anotherInTransaction(server: Server, stream: Stream): boolean {
+  for (const other of server.open) if (other !== stream && other.sqlite.inTransaction) return true;
+
+  return false;
+}
+
+/** Tell every stream waiting on a transaction that one ended. */
+function transactionEnded(server: Server): void {
+  server.ended.resolve();
+  server.ended = Promise.withResolvers();
+}
+
+/**
+ * Run one statement on the stream.
+ *
+ * A statement outside a transaction that the write lock refused, a BEGIN IMMEDIATE, is asked again each time another stream's transaction ends, while one is open; SQLite does not say
+ * whose lock it was, so the next end is the one waited for. One refused inside a transaction is answered as refused: a read that would write after another write has no snapshot to go on.
+ */
+async function stepped(server: Server, stream: Stream, statement: WireStatement): Promise<Exclude<Outcome, { kind: "skipped" }>> {
+  const wasInside = stream.sqlite.inTransaction;
+  let outcome = attempted(stream.sqlite, statement);
+  while (!wasInside && outcome.kind === "failed" && outcome.error.code === "SQLITE_BUSY" && anotherInTransaction(server, stream)) {
+    await server.ended.promise;
+    outcome = attempted(stream.sqlite, statement);
+  }
+
+  server.ran.push({ stream: stream.number, sql: statement.sql });
+  if (wasInside && !stream.sqlite.inTransaction) transactionEnded(server);
+
+  return outcome;
+}
+
 /** Whether a condition holds over what became of the steps so far; a step not yet run did not run. */
 function holds(condition: Condition, outcomes: readonly Outcome[], sqlite: Sqlite): boolean {
   switch (condition.type) {
@@ -157,11 +250,13 @@ function holds(condition: Condition, outcomes: readonly Outcome[], sqlite: Sqlit
 }
 
 /** The steps of a batch in order, each run while its condition holds, answered in the spec's two lists. */
-function batched(sqlite: Sqlite, steps: readonly Step[]): { step_results: (StatementResult | null)[]; step_errors: (Failure | null)[] } {
+async function batched(server: Server, stream: Stream, steps: readonly Step[]): Promise<{ step_results: (StatementResult | null)[]; step_errors: (Failure | null)[] }> {
   const outcomes: Outcome[] = [];
   for (const step of steps) {
-    const due = step.condition === null || step.condition === undefined || holds(step.condition, outcomes, sqlite);
-    outcomes.push(due ? attempted(sqlite, step.stmt) : { kind: "skipped" });
+    // A microtask a step, which lets another pipeline advance a step.
+    await Promise.resolve();
+    const due = step.condition === null || step.condition === undefined || holds(step.condition, outcomes, stream.sqlite);
+    outcomes.push(due ? await stepped(server, stream, step.stmt) : { kind: "skipped" });
   }
 
   return {
@@ -170,30 +265,99 @@ function batched(sqlite: Sqlite, steps: readonly Step[]): { step_results: (State
   };
 }
 
+/** Drop the transaction a stream left open, if any. */
+function rolledBack(server: Server, stream: Stream): void {
+  if (!stream.sqlite.inTransaction) return;
+
+  stream.sqlite.run("ROLLBACK");
+  transactionEnded(server);
+}
+
 /** One request of the pipeline answered: its response, or the failure of an execute. */
-function answered(sqlite: Sqlite, request: StreamRequest): unknown {
+async function answered(server: Server, stream: Stream, request: StreamRequest): Promise<unknown> {
   if (request.type === "execute") {
-    const outcome = attempted(sqlite, request.stmt);
+    const outcome = await stepped(server, stream, request.stmt);
     if (outcome.kind === "failed") return { type: "error", error: outcome.error };
 
     return { type: "ok", response: { type: "execute", result: outcome.result } };
   }
 
-  if (request.type === "batch") return { type: "ok", response: { type: "batch", result: batched(sqlite, request.batch.steps) } };
+  if (request.type === "batch") return { type: "ok", response: { type: "batch", result: await batched(server, stream, request.batch.steps) } };
 
-  if (sqlite.inTransaction) sqlite.run("ROLLBACK");
+  rolledBack(server, stream);
 
   return { type: "ok", response: { type: "close" } };
 }
 
+/** A connection to the server's file, as a stream gets one: foreign keys on, as sqld opens it. */
+function connected(file: string): Sqlite {
+  const sqlite = new Sqlite(file, { strict: true, safeIntegers: true });
+  sqlite.run("PRAGMA foreign_keys = ON");
+  // The file is a fixture that outlives no run, so a commit waits for no disk.
+  sqlite.run("PRAGMA synchronous = OFF");
+
+  return sqlite;
+}
+
+/** A connection that holds a database open: SQLite counts it among the file's WAL clients from its first read, so it reads the schema once. */
+function standing(file: string): Sqlite {
+  const sqlite = new Sqlite(file, { strict: true });
+  using read = sqlite.prepare("SELECT count(*) FROM sqlite_master");
+  read.values();
+
+  return sqlite;
+}
+
+/** Open a stream for one pipeline, with the server's database held open. */
+function opened(server: Server): Stream {
+  if (HELD.get(server) === undefined) HELD.set(server, standing(server.file));
+
+  server.streams += 1;
+  const stream: Stream = { number: server.streams, sqlite: connected(server.file) };
+  server.open.add(stream);
+
+  return stream;
+}
+
+/** End a stream with its pipeline: a transaction left open is rolled back, and its connection closed. */
+function closed(server: Server, stream: Stream): void {
+  try {
+    rolledBack(server, stream);
+  } finally {
+    stream.sqlite.close();
+    server.open.delete(stream);
+  }
+}
+
+/** A new, empty database file in WAL mode: the mode is kept in the file, so every connection to it after this one opens it so. */
+function freshFile(): string {
+  root ??= mkdtempSync(join(tmpdir(), "poplin-libsql-fake-"));
+  made += 1;
+  const file = join(root, `${made}.sqlite`);
+  const sqlite = new Sqlite(file, { strict: true });
+  // Off before the mode is set: the change of mode would otherwise wait for the disk, once a server.
+  sqlite.run("PRAGMA synchronous = OFF");
+  sqlite.run("PRAGMA journal_mode = WAL");
+  sqlite.close();
+
+  return file;
+}
+
+/** Let go of every database held open and remove every server's file. The test file that made the servers calls it after its last case. */
+export function closeFakes(): void {
+  HELD.clear();
+  if (root !== undefined) rmSync(root, { recursive: true, force: true });
+  root = undefined;
+}
+
 /**
- * A server in memory with an empty database, which asks for the token given, and for none when absent.
+ * A server with an empty database of its own, which asks for the token given, and for none when absent.
  */
 export function fakeLibsql(token?: string): FakeLibsql {
-  const sqlite = new Sqlite(":memory:", { strict: true, safeIntegers: true });
-  sqlite.run("PRAGMA foreign_keys = ON");
+  const server: Server = { file: freshFile(), open: new Set(), ran: [], ended: Promise.withResolvers(), streams: 0 };
 
   return {
+    ran: server.ran,
     async fetch(request) {
       if (request.method !== "POST" || new URL(request.url).pathname !== ROUTE) return new Response("not found", { status: 404 });
       if (token !== undefined && request.headers.get("authorization") !== `Bearer ${token}`) return new Response("Unauthorized", { status: 401 });
@@ -201,8 +365,13 @@ export function fakeLibsql(token?: string): FakeLibsql {
       const body = v.safeParse(PIPELINE, await request.json().catch(() => undefined));
       if (!body.success) return new Response("Cannot deserialize client message from JSON", { status: 400 });
 
-      const results = body.output.requests.map((streamRequest) => answered(sqlite, streamRequest));
-      if (sqlite.inTransaction) sqlite.run("ROLLBACK");
+      const stream = opened(server);
+      const results: unknown[] = [];
+      try {
+        for (const streamRequest of body.output.requests) results.push(await answered(server, stream, streamRequest));
+      } finally {
+        closed(server, stream);
+      }
 
       return Response.json({ baton: null, base_url: null, results });
     },

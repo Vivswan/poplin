@@ -75,12 +75,13 @@ function namedSites(sites: readonly string[]): SQL {
 /**
  * Build the statement that reads the counts of the days of a stretch that are not summed yet, each found by its key.
  * The days are walked from the last one summed on, so the statement costs the days still open and not the stretch's length. The joins are taken in the order written: each count is then one row.
+ * The days are a subquery, so the statement opens with its SELECT: a read-only batch takes no statement that opens with WITH, which a write may open with too.
  */
 function openDaysAsked(sites: readonly string[], first: string, last: string): Statement {
   const days = fragment`WITH RECURSIVE open(day) AS (SELECT coalesce(max(${first}, date(${LAST_SUMMED}, '+1 day')), ${first}) UNION ALL SELECT date(day, '+1 day') FROM open WHERE day < ${last})`;
-  const counted = fragment`FROM open CROSS JOIN ${namedSites(sites)} CROSS JOIN ${requestCounts} AS ${A_COUNT} WHERE open.day <= ${last} AND ${A_COUNT.day} = open.day AND ${A_COUNT.site} = s.value`;
+  const counted = fragment`FROM (${days} SELECT day FROM open) AS open CROSS JOIN ${namedSites(sites)} CROSS JOIN ${requestCounts} AS ${A_COUNT} WHERE open.day <= ${last} AND ${A_COUNT.day} = open.day AND ${A_COUNT.site} = s.value`;
 
-  return written(fragment`${days} SELECT ${A_COUNT.day} AS day, ${A_COUNT.site} AS site, ${A_COUNT.views} AS views ${counted}`);
+  return written(fragment`SELECT ${A_COUNT.day} AS day, ${A_COUNT.site} AS site, ${A_COUNT.views} AS views ${counted}`);
 }
 
 /** Add each count a statement read to the step its day falls in; a day outside every step, or a site not asked for, adds nothing. */

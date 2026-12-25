@@ -84,7 +84,7 @@ import type {
   UploadsPage,
 } from "./database";
 import { alertUsersReplaced, domainCheckAsked, domainCheckIn, domainCheckKept, lastMark, rulesCarried, rulesClaimed, rulesReplaced, usersCarried, usersChanged, usersClaimed, usersReplaced, waitingMark } from "./domain-check";
-import type { SqlDriver, Statement, StatementResult } from "./driver";
+import { readBatch, type SqlDriver, type Statement, type StatementResult } from "./driver";
 import { type ProblemNote, problemNoted, problemsAsked, problemsEnded, problemsForgotten, problemsIn } from "./problems";
 import { contentsValues, servedIn, versionsWithContents } from "./served";
 import { filesUnderKeys, fileUnderKey, MANIFEST_KEY, manifestFromText, manifestKey, manifestToText } from "./manifest";
@@ -424,13 +424,13 @@ export class SqlDatabase implements Database {
   }
 
   async getSite(id: SiteId): Promise<Site | undefined> {
-    const [found] = await this.#driver.batch([siteById(id)]);
+    const [found] = await readBatch(this.#driver, [siteById(id)]);
 
     return siteIn(found);
   }
 
   async getSiteWithSettings(id: SiteId): Promise<SettingsAndSite> {
-    const [stored, found] = await this.#driver.batch([READ_SETTINGS, siteById(id)]);
+    const [stored, found] = await readBatch(this.#driver, [READ_SETTINGS, siteById(id)]);
 
     return { settings: settingsIn(stored), site: siteIn(found) };
   }
@@ -438,7 +438,7 @@ export class SqlDatabase implements Database {
   async getShownSite(id: SiteId, shown: SitesShown): Promise<ShownSite> {
     requireDay(shown.day);
     const one = BUILD.select({ ...SITE_FIELDS, listed_by: fragment`${sites.id}`.as("listed_by") }).from(sites).where(eq(sites.id, id));
-    const [stored, found] = await this.#driver.batch([READ_SETTINGS, pageWithBeside(fragment`${one}`, shown, false)]);
+    const [stored, found] = await readBatch(this.#driver, [READ_SETTINGS, pageWithBeside(fragment`${one}`, shown, false)]);
     const row = found?.rows[0];
     const beside = row === undefined ? undefined : v.parse(SHOWN_BESIDE, row);
     const publishers = new Map(Object.entries(beside?.publishers ?? {}) as [TokenId, string][]);
@@ -454,7 +454,7 @@ export class SqlDatabase implements Database {
 
     // Each id is a value bound to the statement, which the engine finds by its key. A database binds only so many, hence the bound above.
     const names = BUILD.select(NAMED_FIELDS).from(sites).where(inArray(sites.id, asked));
-    const [found] = await this.#driver.batch([built(names)]);
+    const [found] = await readBatch(this.#driver, [built(names)]);
     const named = (found?.rows ?? []).map((row) => v.parse(NAMED_SITE, row));
 
     return new Map(named.map(({ id, ...called }) => [id, called]));
@@ -468,14 +468,14 @@ export class SqlDatabase implements Database {
 
     // Each id is found by its key, and its site by the folder it keeps: one step, however many new links the site has had since.
     const later = BUILD.select(LATER_FIELDS).from(earlierIds).innerJoin(sites, eq(sites.folder, earlierIds.folder)).where(inArray(earlierIds.id, asked));
-    const [found] = await this.#driver.batch([built(later)]);
+    const [found] = await readBatch(this.#driver, [built(later)]);
     const sitesNow = (found?.rows ?? []).map((row) => v.parse(LATER_SITE, row));
 
     return new Map(sitesNow.map(({ earlier, ...site }) => [earlier, site]));
   }
 
   async getSiteByPublicName(name: PublicName): Promise<Site | undefined> {
-    const [found] = await this.#driver.batch([sitesWhere(eq(sites.public_name, name))]);
+    const [found] = await readBatch(this.#driver, [sitesWhere(eq(sites.public_name, name))]);
 
     return siteIn(found);
   }
@@ -483,13 +483,13 @@ export class SqlDatabase implements Database {
   async findTaken(id: SiteId, publicName?: PublicName): Promise<Taken> {
     // A name left out is no site's.
     const nameHeld = publicName === undefined ? fragment`0` : fragment`NOT (${isFree(publicName)})`;
-    const [found] = await this.#driver.batch([written(fragment`SELECT NOT (${isFree(id)}) AS id_held, ${nameHeld} AS name_held`)]);
+    const [found] = await readBatch(this.#driver, [written(fragment`SELECT NOT (${isFree(id)}) AS id_held, ${nameHeld} AS name_held`)]);
 
     return { id: found?.rows[0]?.id_held === 1, publicName: found?.rows[0]?.name_held === 1 };
   }
 
   async getSiteByFolder(folder: Site["folder"]): Promise<Site | undefined> {
-    const [found] = await this.#driver.batch([sitesWhere(eq(sites.folder, folder))]);
+    const [found] = await readBatch(this.#driver, [sitesWhere(eq(sites.folder, folder))]);
 
     return siteIn(found);
   }
@@ -504,7 +504,7 @@ export class SqlDatabase implements Database {
     const addressed = "id" in address ? eq(sites.id, address.id) : eq(sites.public_name, address.public_name);
     const counts = also.counts === undefined ? [] : [requestsOf(also.counts.day, ALL_SITES), requestsOf(also.counts.day, also.counts.site)];
     const held = also.settingsAndKey === true ? [READ_SETTINGS, READ_VISITOR_KEY] : [];
-    const [found, ...beside] = await this.#driver.batch([servedSite(addressed, now), ...counts, ...held]);
+    const [found, ...beside] = await readBatch(this.#driver, [servedSite(addressed, now), ...counts, ...held]);
     const [all, ofSite] = counts.length === 0 ? [] : beside;
     const [stored, key] = held.length === 0 ? [] : beside.slice(counts.length);
 
@@ -517,7 +517,7 @@ export class SqlDatabase implements Database {
 
   async listSites(query: SitesQuery): Promise<SitesPage> {
     requirePage(query.limit);
-    const [listed] = await this.#driver.batch([built(pageAsked(query).page)]);
+    const [listed] = await readBatch(this.#driver, [built(pageAsked(query).page)]);
 
     return pageIn(listed, query);
   }
@@ -526,7 +526,7 @@ export class SqlDatabase implements Database {
     requirePage(query.limit);
     requireDay(shown.day);
     const { page, descending } = pageAsked(query);
-    const [stored, listed] = await this.#driver.batch([READ_SETTINGS, pageWithBeside(fragment`${page}`, shown, descending)]);
+    const [stored, listed] = await readBatch(this.#driver, [READ_SETTINGS, pageWithBeside(fragment`${page}`, shown, descending)]);
     const beside = (listed?.rows ?? []).slice(0, query.limit).map((row) => v.parse(SHOWN_BESIDE, row));
     const { sites: listedSites, next } = pageIn(listed, query);
     const views = new Map(listedSites.map((site, at) => [site.id, beside[at]?.views ?? { today: 0, week: 0 }]));
@@ -609,7 +609,7 @@ export class SqlDatabase implements Database {
     requirePage(limit);
     // Each condition is the one its index holds, so the engine walks the due sites alone and reads no site's row.
     const [dueBy, since] = "expiredBy" in due ? [sites.expires_at, and(lte(sites.expires_at, due.expiredBy), isNull(sites.trashed_at))] : [sites.trashed_at, lte(sites.trashed_at, due.trashedBy)];
-    const [found] = await this.#driver.batch([built(BUILD.select({ id: sites.id }).from(sites).where(since).orderBy(asc(dueBy), asc(sites.id)).limit(limit))]);
+    const [found] = await readBatch(this.#driver, [built(BUILD.select({ id: sites.id }).from(sites).where(since).orderBy(asc(dueBy), asc(sites.id)).limit(limit))]);
 
     return (found?.rows ?? []).map((row) => v.parse(SITE_ID, row.id));
   }
@@ -651,7 +651,7 @@ export class SqlDatabase implements Database {
 
     // One row more than the page shows whether another page follows.
     const page = BUILD.select({ folder: leftovers.folder }).from(leftovers).where(gt(leftovers.folder, query.after ?? "")).orderBy(asc(leftovers.folder)).limit(query.limit + 1);
-    const [listed] = await this.#driver.batch([built(page)]);
+    const [listed] = await readBatch(this.#driver, [built(page)]);
     const folders = (listed?.rows ?? []).slice(0, query.limit).map((row) => v.parse(SITE_FOLDER, row.folder));
     const last = folders.at(-1);
     if (last === undefined || (listed?.rows.length ?? 0) <= query.limit) return { folders };
@@ -697,7 +697,7 @@ export class SqlDatabase implements Database {
 
   async readTotals(): Promise<Totals> {
     const kept = { sites: totals.sites, trashed_sites: totals.trashed_sites, bytes: totals.bytes, files: totals.files };
-    const [read] = await this.#driver.batch([built(BUILD.select(kept).from(totals).where(eq(totals.id, 1)))]);
+    const [read] = await readBatch(this.#driver, [built(BUILD.select(kept).from(totals).where(eq(totals.id, 1)))]);
 
     return totalsFromRow(read?.rows[0]);
   }
@@ -707,7 +707,7 @@ export class SqlDatabase implements Database {
 
     // One row more than the page shows whether another page follows.
     const page = BUILD.select(SITE_FIELDS).from(sites).where(gt(sites.id, query.after ?? "")).orderBy(asc(sites.id)).limit(query.limit + 1);
-    const [listed] = await this.#driver.batch([built(page)]);
+    const [listed] = await readBatch(this.#driver, [built(page)]);
     const listedSites = (listed?.rows ?? []).slice(0, query.limit).map(siteFromRow);
     const last = listedSites.at(-1);
     if (last === undefined || (listed?.rows.length ?? 0) <= query.limit) return { sites: listedSites };
@@ -797,13 +797,13 @@ export class SqlDatabase implements Database {
 
   async measureUpload(sized: UploadSize, room: UploadRoom): ReturnType<Database["addUpload"]> {
     requireDay(room.day);
-    const [before] = await this.#driver.batch([written(fragment`SELECT ${roomOf(sized, room).reading}`)]);
+    const [before] = await readBatch(this.#driver, [written(fragment`SELECT ${roomOf(sized, room).reading}`)]);
 
     return this.#firstFull(before, sized, room, "done");
   }
 
   async getUpload(id: UploadId): Promise<{ readonly upload: Upload; readonly manifest: readonly ManifestFile[] } | undefined> {
-    const [found] = await this.#driver.batch([built(BUILD.select({ ...UPLOAD_FIELDS, manifest: uploads.manifest }).from(uploads).where(eq(uploads.id, id)))]);
+    const [found] = await readBatch(this.#driver, [built(BUILD.select({ ...UPLOAD_FIELDS, manifest: uploads.manifest }).from(uploads).where(eq(uploads.id, id)))]);
     const upload = uploadIn(found);
     if (upload === undefined) return undefined;
 
@@ -813,7 +813,7 @@ export class SqlDatabase implements Database {
   async getUploadFile(id: UploadId, path: string): Promise<{ readonly upload: Upload; readonly file: ManifestFile | undefined } | undefined> {
     // The engine reads one value out of the row: it walks no entry of the manifest.
     const file = fragment<string | null>`json_extract(${uploads.manifest}, '$.' || ${manifestKey(path)})`.as("file");
-    const [found] = await this.#driver.batch([built(BUILD.select({ ...UPLOAD_FIELDS, file }).from(uploads).where(eq(uploads.id, id)))]);
+    const [found] = await readBatch(this.#driver, [built(BUILD.select({ ...UPLOAD_FIELDS, file }).from(uploads).where(eq(uploads.id, id)))]);
     const upload = uploadIn(found);
     if (upload === undefined) return undefined;
 
@@ -834,7 +834,7 @@ export class SqlDatabase implements Database {
       lists[`named_${at}`] = fragment<string>`json_array(${fragment.join(read, fragment`, `)})`.as(`named_${at}`);
     }
 
-    const [found] = await this.#driver.batch([built(BUILD.select({ ...UPLOAD_FIELDS, ...lists }).from(uploads).where(eq(uploads.id, id)))]);
+    const [found] = await readBatch(this.#driver, [built(BUILD.select({ ...UPLOAD_FIELDS, ...lists }).from(uploads).where(eq(uploads.id, id)))]);
     const upload = uploadIn(found);
     if (upload === undefined) return undefined;
 
@@ -951,7 +951,7 @@ export class SqlDatabase implements Database {
     // One row more than the page shows whether another page follows.
     const beyond = fragment`(${uploads.created_at}, ${uploads.id}) > (${query.after?.created_at ?? -1}, ${query.after?.id ?? ""})`;
     const page = BUILD.select(UPLOAD_FIELDS).from(uploads).where(and(lt(uploads.created_at, query.before), beyond)).orderBy(asc(uploads.created_at), asc(uploads.id)).limit(query.limit + 1);
-    const [listed] = await this.#driver.batch([built(page)]);
+    const [listed] = await readBatch(this.#driver, [built(page)]);
     const listedUploads = (listed?.rows ?? []).slice(0, query.limit).map(uploadFromRow);
     const last = listedUploads.at(-1);
     if (last === undefined || (listed?.rows.length ?? 0) <= query.limit) return { uploads: listedUploads };
@@ -974,14 +974,14 @@ export class SqlDatabase implements Database {
   }
 
   async getToken(id: TokenId): Promise<TokenRecord | undefined> {
-    const [found] = await this.#driver.batch([tokenById(id)]);
+    const [found] = await readBatch(this.#driver, [tokenById(id)]);
     const row = found?.rows[0];
 
     return row === undefined ? undefined : tokenFromRow(row);
   }
 
   async listTokens(): Promise<readonly TokenRecord[]> {
-    const [listed] = await this.#driver.batch([built(BUILD.select(TOKEN_FIELDS).from(tokens).where(NOT_REMOVED).orderBy(desc(tokens.created_at), desc(tokens.id)))]);
+    const [listed] = await readBatch(this.#driver, [built(BUILD.select(TOKEN_FIELDS).from(tokens).where(NOT_REMOVED).orderBy(desc(tokens.created_at), desc(tokens.id)))]);
 
     return (listed?.rows ?? []).map(tokenFromRow);
   }
@@ -993,7 +993,7 @@ export class SqlDatabase implements Database {
     const statements: Statement[] = [];
     for (let from = 0; from < asked.length; from += TOKENS_A_STATEMENT) statements.push(tokenNames(asked.slice(from, from + TOKENS_A_STATEMENT)));
 
-    const found = await this.#driver.batch(statements);
+    const found = await readBatch(this.#driver, statements);
     const named = found.flatMap((some) => some.rows).map((row) => v.parse(NAMED_TOKEN, row));
 
     return new Map(named.map(({ id, note }) => [id, note]));
@@ -1005,14 +1005,14 @@ export class SqlDatabase implements Database {
     const live = BUILD.select(TOKEN_FIELDS).from(tokens).where(worksAt(now)).orderBy(desc(tokens.created_at), desc(tokens.id));
     // A removal is never ahead of the clock, so `end_at` up to now holds every removed token and every one that ran out. One that ended before the days kept waits for the sweep, and is told no more.
     const ended = BUILD.select(ENDED_TOKEN_FIELDS).from(tokens).where(and(lte(tokens.end_at, now), gte(tokens.end_at, now - HISTORY_KEPT_MS))).orderBy(desc(tokens.end_at), desc(tokens.id));
-    const [lived, over] = await this.#driver.batch([built(live), built(ended.limit(mostEnded + 1))]);
+    const [lived, over] = await readBatch(this.#driver, [built(live), built(ended.limit(mostEnded + 1))]);
     const rows = over?.rows ?? [];
 
     return { live: (lived?.rows ?? []).map(tokenFromRow), ended: rows.slice(0, mostEnded).map(endedTokenFromRow), more: rows.length > mostEnded };
   }
 
   async countUserTokens(now: number): Promise<ReadonlyMap<string, number>> {
-    const [counted] = await this.#driver.batch([userTokenCounts(now)]);
+    const [counted] = await readBatch(this.#driver, [userTokenCounts(now)]);
 
     return new Map((counted?.rows ?? []).map((row) => v.parse(USER_TOKENS, row)).map((row) => [row.allowed_by, row.held]));
   }
@@ -1053,20 +1053,20 @@ export class SqlDatabase implements Database {
   }
 
   async getComputerLogin(id: LoginId): Promise<ComputerLogin | undefined> {
-    const [found] = await this.#driver.batch([loginsWhere(eq(logins.id, id))]);
+    const [found] = await readBatch(this.#driver, [loginsWhere(eq(logins.id, id))]);
 
     return loginIn(found);
   }
 
   async findComputerLogin(code: UserCode): Promise<ComputerLogin | undefined> {
-    const [found] = await this.#driver.batch([loginsWhere(eq(logins.code, code))]);
+    const [found] = await readBatch(this.#driver, [loginsWhere(eq(logins.code, code))]);
 
     return loginIn(found);
   }
 
   async listWaitingComputerLogins(now: number): Promise<readonly PendingLogin[]> {
     const waiting = BUILD.select().from(logins).where(and(eq(logins.state, "pending"), gt(logins.expires_at, now))).orderBy(desc(logins.created_at), desc(logins.id));
-    const [listed] = await this.#driver.batch([built(waiting)]);
+    const [listed] = await readBatch(this.#driver, [built(waiting)]);
 
     return (listed?.rows ?? []).map(computerLoginFromRow).filter((login) => login.state === "pending");
   }
@@ -1115,19 +1115,19 @@ export class SqlDatabase implements Database {
   }
 
   async listProblems(since: string): Promise<readonly Problem[]> {
-    const [read] = await this.#driver.batch([problemsAsked(since)]);
+    const [read] = await readBatch(this.#driver, [problemsAsked(since)]);
 
     return problemsIn(read);
   }
 
   async readSweepPlace(): Promise<SweepPlace | undefined> {
-    const [read] = await this.#driver.batch([READ_SWEEP_PLACE]);
+    const [read] = await readBatch(this.#driver, [READ_SWEEP_PLACE]);
 
     return placeIn(read);
   }
 
   async readSweepStart(): Promise<SweepStart> {
-    const [update, stored, place, domain] = await this.#driver.batch([READ_UPDATE_CHECK, READ_SETTINGS, READ_SWEEP_PLACE, domainCheckAsked()]);
+    const [update, stored, place, domain] = await readBatch(this.#driver, [READ_UPDATE_CHECK, READ_SETTINGS, READ_SWEEP_PLACE, domainCheckAsked()]);
 
     return { updateCheck: updateCheckIn(update), settings: settingsIn(stored), place: placeIn(place), domainCheck: domainCheckIn(domain) };
   }
@@ -1145,7 +1145,7 @@ export class SqlDatabase implements Database {
   }
 
   async readUpdateCheck(): Promise<UpdateCheck | undefined> {
-    const [read] = await this.#driver.batch([READ_UPDATE_CHECK]);
+    const [read] = await readBatch(this.#driver, [READ_UPDATE_CHECK]);
 
     return updateCheckIn(read);
   }
@@ -1175,7 +1175,7 @@ export class SqlDatabase implements Database {
   }
 
   async readDomainCheck(): Promise<RememberedCheck | undefined> {
-    const [read] = await this.#driver.batch([domainCheckAsked()]);
+    const [read] = await readBatch(this.#driver, [domainCheckAsked()]);
 
     return domainCheckIn(read);
   }
@@ -1216,7 +1216,7 @@ export class SqlDatabase implements Database {
 
   async readStorageWrites(day: string): Promise<{ readonly writes: number; readonly most: number } | undefined> {
     requireDay(day);
-    const [read] = await this.#driver.batch([written(fragment`SELECT (SELECT ${settings.value} FROM ${settings} WHERE ${settings.id} = 1) AS value, ${writesOf(day)} AS writes`)]);
+    const [read] = await readBatch(this.#driver, [written(fragment`SELECT (SELECT ${settings.value} FROM ${settings} WHERE ${settings.id} = 1) AS value, ${writesOf(day)} AS writes`)]);
     const stored = settingsIn(read);
     if (stored === undefined) return undefined;
 
@@ -1241,20 +1241,20 @@ export class SqlDatabase implements Database {
   }
 
   async readSettings(): Promise<SettingValues | undefined> {
-    const [read] = await this.#driver.batch([READ_SETTINGS]);
+    const [read] = await readBatch(this.#driver, [READ_SETTINGS]);
 
     return settingsIn(read);
   }
 
   async readSettingsAndUpdateCheck(): Promise<SettingsAndUpdateCheck> {
-    const [stored, update] = await this.#driver.batch([READ_SETTINGS, READ_UPDATE_CHECK]);
+    const [stored, update] = await readBatch(this.#driver, [READ_SETTINGS, READ_UPDATE_CHECK]);
 
     return { settings: settingsIn(stored), updateCheck: updateCheckIn(update) };
   }
 
   async readFrame(now: number): Promise<FrameRecords> {
     const [yesterday] = daysUpTo(dayOf(now), 2);
-    const [stored, domain, update, noted] = await this.#driver.batch([READ_SETTINGS, domainCheckAsked(), READ_UPDATE_CHECK, problemsAsked(yesterday ?? dayOf(now))]);
+    const [stored, domain, update, noted] = await readBatch(this.#driver, [READ_SETTINGS, domainCheckAsked(), READ_UPDATE_CHECK, problemsAsked(yesterday ?? dayOf(now))]);
 
     return { settings: settingsIn(stored), domainCheck: domainCheckIn(domain), updateCheck: updateCheckIn(update), problems: problemsIn(noted) };
   }
@@ -1344,13 +1344,13 @@ export class SqlDatabase implements Database {
   }
 
   async readVisitorKey(): Promise<Uint8Array<ArrayBuffer> | undefined> {
-    const [read] = await this.#driver.batch([READ_VISITOR_KEY]);
+    const [read] = await readBatch(this.#driver, [READ_VISITOR_KEY]);
 
     return visitorKeyIn(read);
   }
 
   async readSettingsAndKey(): Promise<SettingsAndKey> {
-    const [stored, key] = await this.#driver.batch([READ_SETTINGS, READ_VISITOR_KEY]);
+    const [stored, key] = await readBatch(this.#driver, [READ_SETTINGS, READ_VISITOR_KEY]);
 
     return { settings: settingsIn(stored), key: visitorKeyIn(key) };
   }
@@ -1381,7 +1381,7 @@ export class SqlDatabase implements Database {
   }
 
   async hasLoggedIn(): Promise<boolean> {
-    const [read] = await this.#driver.batch([everLoggedInAsked()]);
+    const [read] = await readBatch(this.#driver, [everLoggedInAsked()]);
 
     return read?.rows[0]?.found === 1;
   }
@@ -1389,7 +1389,7 @@ export class SqlDatabase implements Database {
   async listAudit(query: AuditQuery): Promise<readonly AuditEntry[]> {
     requireAuditPage(query.limit);
 
-    const [listed] = await this.#driver.batch([auditListAsked(query, AUDIT_START[query.dir ?? "desc"], false)]);
+    const [listed] = await readBatch(this.#driver, [auditListAsked(query, AUDIT_START[query.dir ?? "desc"], false)]);
 
     return (listed?.rows ?? []).map(auditFromRow);
   }
@@ -1397,7 +1397,7 @@ export class SqlDatabase implements Database {
   async searchAudit(query: AuditSearch): Promise<AuditFound> {
     requireAuditPage(query.limit);
 
-    const [ends, found] = await this.#driver.batch([auditEndsAsked(), auditSearchAsked(query, false)]);
+    const [ends, found] = await readBatch(this.#driver, [auditEndsAsked(), auditSearchAsked(query, false)]);
     const entries = (found?.rows ?? []).map(auditFromRow);
 
     return { entries, stoppedAt: entries.length < query.limit ? auditStopIn(ends, query) : undefined };
@@ -1406,7 +1406,7 @@ export class SqlDatabase implements Database {
   async listNamedAudit(query: AuditQuery): Promise<readonly NamedAuditEntry[]> {
     requireAuditPage(query.limit);
 
-    const [listed] = await this.#driver.batch([auditListAsked(query, AUDIT_START[query.dir ?? "desc"], true)]);
+    const [listed] = await readBatch(this.#driver, [auditListAsked(query, AUDIT_START[query.dir ?? "desc"], true)]);
 
     return namedAuditIn(listed);
   }
@@ -1414,20 +1414,20 @@ export class SqlDatabase implements Database {
   async searchNamedAudit(query: AuditSearch): Promise<NamedAuditFound> {
     requireAuditPage(query.limit);
 
-    const [ends, found] = await this.#driver.batch([auditEndsAsked(), auditSearchAsked(query, true)]);
+    const [ends, found] = await readBatch(this.#driver, [auditEndsAsked(), auditSearchAsked(query, true)]);
     const entries = namedAuditIn(found);
 
     return { entries, stoppedAt: entries.length < query.limit ? auditStopIn(ends, query) : undefined };
   }
 
   async countAudit(query: AuditCountQuery): Promise<AuditCount> {
-    const [counted] = await this.#driver.batch([auditCountAsked(query)]);
+    const [counted] = await readBatch(this.#driver, [auditCountAsked(query)]);
 
     return auditCountIn(counted);
   }
 
   async endOfAuditPart(query: AuditPartQuery): Promise<number | undefined> {
-    const [found] = await this.#driver.batch([auditPartEndAsked(query, AUDIT_START.desc)]);
+    const [found] = await readBatch(this.#driver, [auditPartEndAsked(query, AUDIT_START.desc)]);
 
     return auditPartEndIn(found);
   }
@@ -1463,7 +1463,7 @@ export class SqlDatabase implements Database {
     const named = fragment`json_each(${JSON.stringify([...views.keys()])}) AS s CROSS JOIN json_each(${JSON.stringify(viewDays(day))}) AS d`;
     const sums = fragment`${A_COUNT.site} AS site, SUM(${A_COUNT.views}) AS week, SUM(CASE WHEN ${A_COUNT.day} = ${day} THEN ${A_COUNT.views} ELSE 0 END) AS today`;
     const counted = fragment`SELECT ${sums} FROM ${named} JOIN ${requestCounts} AS ${A_COUNT} ON ${A_COUNT.day} = d.value AND ${A_COUNT.site} = s.value GROUP BY ${A_COUNT.site}`;
-    const [read] = await this.#driver.batch([written(counted)]);
+    const [read] = await readBatch(this.#driver, [written(counted)]);
     for (const row of read?.rows ?? []) views.set(row.site as SiteId, { today: Number(row.today), week: Number(row.week) });
 
     return views;
@@ -1477,7 +1477,7 @@ export class SqlDatabase implements Database {
     // A site named twice is read once.
     const asked = [...new Set(sites)];
 
-    return dailyViewsIn(await this.#driver.batch([...dailyViewsAsked([ALL_SITES, ...asked], days)]), sites, days);
+    return dailyViewsIn(await readBatch(this.#driver, [...dailyViewsAsked([ALL_SITES, ...asked], days)]), sites, days);
   }
 
   async readWeeklyViews(sites: readonly SiteId[], day: string, count: number): Promise<CountedViews> {
@@ -1488,13 +1488,13 @@ export class SqlDatabase implements Database {
     // A site named twice is read once.
     const asked = [...new Set(sites)];
 
-    return weeklyViewsIn(await this.#driver.batch([...weeklyViewsAsked([ALL_SITES, ...asked], weeks)]), sites, weeks);
+    return weeklyViewsIn(await readBatch(this.#driver, [...weeklyViewsAsked([ALL_SITES, ...asked], weeks)]), sites, weeks);
   }
 
   async readDayUse(day: string): Promise<DayUse> {
     requireDay(day);
     const columns = { requests: requestCounts.requests, rows_read: requestCounts.rows_read, rows_written: requestCounts.rows_written };
-    const [read] = await this.#driver.batch([built(BUILD.select(columns).from(requestCounts).where(and(eq(requestCounts.day, day), eq(requestCounts.site, ALL_SITES))))]);
+    const [read] = await readBatch(this.#driver, [built(BUILD.select(columns).from(requestCounts).where(and(eq(requestCounts.day, day), eq(requestCounts.site, ALL_SITES))))]);
     const row = read?.rows[0];
 
     return { requests: Number(row?.requests ?? 0), rows: { read: Number(row?.rows_read ?? 0), written: Number(row?.rows_written ?? 0) } };
@@ -1503,7 +1503,7 @@ export class SqlDatabase implements Database {
   async readRequests(day: string, site?: SiteId): Promise<RequestCounts> {
     requireDay(day);
     const ofSite = site === undefined ? [] : [requestsOf(day, site)];
-    const read = await this.#driver.batch([requestsOf(day, ALL_SITES), ...ofSite]);
+    const read = await readBatch(this.#driver, [requestsOf(day, ALL_SITES), ...ofSite]);
 
     return { site: requestsIn(read[1]), all: requestsIn(read[0]) };
   }
@@ -1519,7 +1519,7 @@ export class SqlDatabase implements Database {
 
     if (room.sites !== null && Number(measured?.sites) >= room.sites) return { kind: "sites_full" };
 
-    const [day] = await this.#driver.batch([written(fragment`SELECT ${filesOf(room.day)} AS files, ${writesOf(room.day)} AS writes`)]);
+    const [day] = await readBatch(this.#driver, [written(fragment`SELECT ${filesOf(room.day)} AS files, ${writesOf(room.day)} AS writes`)]);
     const [declared, spent] = [Number(day?.rows[0]?.files), Number(day?.rows[0]?.writes)];
     if (declared + sized.files > room.dayFiles) return { kind: "day_full", left: Math.max(0, room.dayFiles - declared) };
 
@@ -1575,7 +1575,7 @@ export class SqlDatabase implements Database {
   }
 
   async #unchanged(id: SiteId): Promise<Unchanged | Refused<"not_found" | "in_trash">> {
-    const [found] = await this.#driver.batch([siteById(id)]);
+    const [found] = await readBatch(this.#driver, [siteById(id)]);
 
     return this.#unchangedIn(found);
   }

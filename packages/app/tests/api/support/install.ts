@@ -4,7 +4,7 @@ import type { Login } from "@poplin/core/src/auth/logins";
 import type { Install } from "@poplin/core/src/actions/records";
 import { mintToken } from "@poplin/core/src/auth/tokens";
 import type { Database } from "@poplin/core/src/database/database";
-import type { SqlDriver, Statement, StatementResult } from "@poplin/core/src/database/driver";
+import type { BatchOptions, SqlDriver, Statement, StatementResult } from "@poplin/core/src/database/driver";
 import { openDatabase } from "@poplin/core/src/database/open";
 import type { Jobs } from "@poplin/core/src/jobs/jobs";
 import { DEFAULT_PUBLIC_WORD } from "@poplin/core/src/names/marker";
@@ -91,7 +91,7 @@ export interface ApiInstall {
 
 /** A driver that counts the batches it passes on. */
 class CountingDriver implements SqlDriver {
-  readonly #inner = new BunSqliteDriver();
+  readonly #inner: SqlDriver = new BunSqliteDriver();
 
   readonly #calls: { database: number };
 
@@ -99,10 +99,10 @@ class CountingDriver implements SqlDriver {
     this.#calls = calls;
   }
 
-  batch(statements: readonly Statement[]): Promise<readonly StatementResult[]> {
+  batch(statements: readonly Statement[], options?: BatchOptions): Promise<readonly StatementResult[]> {
     this.#calls.database += 1;
 
-    return this.#inner.batch(statements);
+    return this.#inner.batch(statements, options);
   }
 }
 
