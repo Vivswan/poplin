@@ -98,6 +98,7 @@
     "./tests/database/support/database-contract": "./tests/database/support/database-contract.ts",
     "./tests/database/support/database-fixtures": "./tests/database/support/database-fixtures.ts",
     "./tests/database/libsql/support/fake-libsql": "./tests/database/libsql/support/fake-libsql.ts",
+    "./tests/database/libsql/support/hrana-pipeline": "./tests/database/libsql/support/hrana-pipeline.ts",
     "./tests/database/support/sql-driver-contract": "./tests/database/support/sql-driver-contract.ts",
     "./tests/storage/support/fake-s3": "./tests/storage/support/fake-s3.ts",
     "./tests/storage/support/storage-contract": "./tests/storage/support/storage-contract.ts"
