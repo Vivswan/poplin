@@ -1,16 +1,12 @@
-// A libSQL server's HTTP API on a file of its own, over bun's SQLite: the pipeline of docs/HRANA_3_SPEC.md of the libsql repository, as strict as sqld about what it takes.
+// A libSQL server's HTTP API on a file of its own, over bun's SQLite: the pipeline of hrana-pipeline.ts beside this file, on streams that are connections to one file in WAL mode.
 // It shares no code with the driver under test, so a driver that drifts from the spec is refused here as the server would refuse it.
 //
-//   the route     POST /v3/pipeline with the bearer token the server was made with; another path answers 404, another token or none 401
-//   a request     execute, batch, close; a body of any other shape answers 400, as sqld answers one
-//   a batch       steps in order, each under its condition: ok, not, and, is_autocommit, the ones a driver sends; a failed step answers its error in its place, and the steps after it go on
 //   the stream    a connection of its own with foreign keys on, as sqld opens one a stream; it ends with the pipeline, and a transaction left open is rolled back with it
 //   the lock      the database is one file in WAL mode, so two streams at once are two connections under SQLite's own rules. A transaction that only reads goes on beside an open write
 //                 and sees the rows before it. A BEGIN IMMEDIATE that meets the write lock is asked again when a transaction ends, while another stream is inside one.
-//   the turns     a step yields a microtask, which lets another pipeline advance a step, so two sent together run a step each in turn. The order is the fake's, so a test can see two streams overlap.
 //   the disk      a file outlives no run, so no connection syncs to it.
 //
-// It answers in shapes of its own that a driver must not lean on: bun's own error words and codes, no rowid of the last insert, no rows read or written, no baton.
+// It answers in shapes of its own that a driver must not lean on: bun's own error words and codes.
 // It models no queue of writers, no timeout on the one holding the lock, and no baton, so no stream outlives its pipeline. A stream that is busy inside a transaction of its own, or
 // while no other stream is inside one, is answered busy at once.
 //
@@ -22,10 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LRUCache } from "lru-cache";
 import { base64ToUint8Array, uint8ArrayToBase64 } from "uint8array-extras";
-import * as v from "valibot";
 
-/** The one path the server answers a pipeline at. */
-const ROUTE = "/v3/pipeline";
+import { type Attempted, hranaPipeline, type StatementResult, type Stream, type Value, type WireStatement } from "./hrana-pipeline";
 
 /** The folder every server's file sits in, made with the first server of the process. */
 let root: string | undefined;
@@ -39,70 +33,8 @@ const HELD_MOST = 8;
 /** The servers whose database is held open by a standing connection, as sqld's own holds it: a stream's connection then closes without a checkpoint. The one least used lets go first. */
 const HELD = new LRUCache<Server, Sqlite>({ max: HELD_MOST, dispose: (standing) => standing.close() });
 
-/** A value as the spec writes it: an integer's digits are checked, as sqld checks them before it answers anything. */
-const VALUE = v.variant("type", [
-  v.object({ type: v.literal("null") }),
-  v.object({ type: v.literal("integer"), value: v.pipe(v.string(), v.regex(/^-?\d+$/)) }),
-  v.object({ type: v.literal("float"), value: v.number() }),
-  v.object({ type: v.literal("text"), value: v.string() }),
-  v.object({ type: v.literal("blob"), base64: v.string() }),
-]);
-
-/** A statement: its text and the values of its positional parameters. */
-const STATEMENT = v.object({ sql: v.string(), args: v.optional(v.array(VALUE), []) });
-
-/** A step's condition, which nests. The spec's `error` and `or` are left out: sqld reads `error` of a skipped step the other way from the spec, and no driver here sends either. */
-const CONDITION: v.GenericSchema<Condition> = v.lazy(() =>
-  v.variant("type", [
-    v.object({ type: v.literal("ok"), step: v.number() }),
-    v.object({ type: v.literal("not"), cond: CONDITION }),
-    v.object({ type: v.literal("and"), conds: v.array(CONDITION) }),
-    v.object({ type: v.literal("is_autocommit") }),
-  ]),
-);
-
-/** One step of a batch. */
-const STEP = v.object({ condition: v.optional(v.nullable(CONDITION)), stmt: STATEMENT });
-
-/** One request of a pipeline. */
-const REQUEST = v.variant("type", [
-  v.object({ type: v.literal("execute"), stmt: STATEMENT }),
-  v.object({ type: v.literal("batch"), batch: v.object({ steps: v.array(STEP) }) }),
-  v.object({ type: v.literal("close") }),
-]);
-
-/** A pipeline's body. */
-const PIPELINE = v.object({ baton: v.nullable(v.string()), requests: v.array(REQUEST) });
-
-type Value = v.InferOutput<typeof VALUE>;
-
-type WireStatement = v.InferOutput<typeof STATEMENT>;
-
-type Condition = { type: "ok"; step: number } | { type: "not"; cond: Condition } | { type: "and"; conds: Condition[] } | { type: "is_autocommit" };
-
-type Step = v.InferOutput<typeof STEP>;
-
-type StreamRequest = v.InferOutput<typeof REQUEST>;
-
-/** What a statement gave, as the spec writes it. */
-interface StatementResult {
-  readonly cols: readonly { readonly name: string; readonly decltype: null }[];
-  readonly rows: readonly (readonly Value[])[];
-  readonly affected_row_count: number;
-  readonly last_insert_rowid: null;
-}
-
-/** A failure, as the spec writes it. */
-interface Failure {
-  readonly message: string;
-  readonly code: string | null;
-}
-
-/** What became of a step. */
-type Outcome = { readonly kind: "ran"; readonly result: StatementResult } | { readonly kind: "failed"; readonly error: Failure } | { readonly kind: "skipped" };
-
-/** One stream: its connection, and its number among the server's pipelines, counted from 1. */
-interface Stream {
+/** One stream's connection, and its number among the server's pipelines, counted from 1. */
+interface Connection {
   readonly number: number;
   readonly sqlite: Sqlite;
 }
@@ -118,8 +50,8 @@ interface Server {
   /** The database's file. */
   readonly file: string;
 
-  /** The streams whose pipeline is running. */
-  readonly open: Set<Stream>;
+  /** The connections whose pipeline is running. */
+  readonly open: Set<Connection>;
 
   /** Every statement run so far, in order. */
   readonly ran: RanStatement[];
@@ -192,7 +124,7 @@ function ran(sqlite: Sqlite, statement: WireStatement): StatementResult {
 }
 
 /** What became of a statement that was run: its result, or the failure bun names. */
-function attempted(sqlite: Sqlite, statement: WireStatement): Exclude<Outcome, { kind: "skipped" }> {
+function attempted(sqlite: Sqlite, statement: WireStatement): Attempted {
   try {
     return { kind: "ran", result: ran(sqlite, statement) };
   } catch (error) {
@@ -204,8 +136,8 @@ function attempted(sqlite: Sqlite, statement: WireStatement): Exclude<Outcome, {
 }
 
 /** Whether another stream of the server is inside a transaction: the one that may hold the write lock a busy stream met. */
-function anotherInTransaction(server: Server, stream: Stream): boolean {
-  for (const other of server.open) if (other !== stream && other.sqlite.inTransaction) return true;
+function anotherInTransaction(server: Server, connection: Connection): boolean {
+  for (const other of server.open) if (other !== connection && other.sqlite.inTransaction) return true;
 
   return false;
 }
@@ -222,72 +154,26 @@ function transactionEnded(server: Server): void {
  * A statement outside a transaction that the write lock refused, a BEGIN IMMEDIATE, is asked again each time another stream's transaction ends, while one is open; SQLite does not say
  * whose lock it was, so the next end is the one waited for. One refused inside a transaction is answered as refused: a read that would write after another write has no snapshot to go on.
  */
-async function stepped(server: Server, stream: Stream, statement: WireStatement): Promise<Exclude<Outcome, { kind: "skipped" }>> {
-  const wasInside = stream.sqlite.inTransaction;
-  let outcome = attempted(stream.sqlite, statement);
-  while (!wasInside && outcome.kind === "failed" && outcome.error.code === "SQLITE_BUSY" && anotherInTransaction(server, stream)) {
+async function stepped(server: Server, connection: Connection, statement: WireStatement): Promise<Attempted> {
+  const wasInside = connection.sqlite.inTransaction;
+  let outcome = attempted(connection.sqlite, statement);
+  while (!wasInside && outcome.kind === "failed" && outcome.error.code === "SQLITE_BUSY" && anotherInTransaction(server, connection)) {
     await server.ended.promise;
-    outcome = attempted(stream.sqlite, statement);
+    outcome = attempted(connection.sqlite, statement);
   }
 
-  server.ran.push({ stream: stream.number, sql: statement.sql });
-  if (wasInside && !stream.sqlite.inTransaction) transactionEnded(server);
+  server.ran.push({ stream: connection.number, sql: statement.sql });
+  if (wasInside && !connection.sqlite.inTransaction) transactionEnded(server);
 
   return outcome;
 }
 
-/** Whether a condition holds over what became of the steps so far; a step not yet run did not run. */
-function holds(condition: Condition, outcomes: readonly Outcome[], sqlite: Sqlite): boolean {
-  switch (condition.type) {
-    case "ok":
-      return outcomes[condition.step]?.kind === "ran";
-    case "not":
-      return !holds(condition.cond, outcomes, sqlite);
-    case "and":
-      return condition.conds.every((cond) => holds(cond, outcomes, sqlite));
-    case "is_autocommit":
-      return !sqlite.inTransaction;
-  }
-}
-
-/** The steps of a batch in order, each run while its condition holds, answered in the spec's two lists. */
-async function batched(server: Server, stream: Stream, steps: readonly Step[]): Promise<{ step_results: (StatementResult | null)[]; step_errors: (Failure | null)[] }> {
-  const outcomes: Outcome[] = [];
-  for (const step of steps) {
-    // A microtask a step, which lets another pipeline advance a step.
-    await Promise.resolve();
-    const due = step.condition === null || step.condition === undefined || holds(step.condition, outcomes, stream.sqlite);
-    outcomes.push(due ? await stepped(server, stream, step.stmt) : { kind: "skipped" });
-  }
-
-  return {
-    step_results: outcomes.map((outcome) => (outcome.kind === "ran" ? outcome.result : null)),
-    step_errors: outcomes.map((outcome) => (outcome.kind === "failed" ? outcome.error : null)),
-  };
-}
-
 /** Drop the transaction a stream left open, if any. */
-function rolledBack(server: Server, stream: Stream): void {
-  if (!stream.sqlite.inTransaction) return;
+function rolledBack(server: Server, connection: Connection): void {
+  if (!connection.sqlite.inTransaction) return;
 
-  stream.sqlite.run("ROLLBACK");
+  connection.sqlite.run("ROLLBACK");
   transactionEnded(server);
-}
-
-/** One request of the pipeline answered: its response, or the failure of an execute. */
-async function answered(server: Server, stream: Stream, request: StreamRequest): Promise<unknown> {
-  if (request.type === "execute") {
-    const outcome = await stepped(server, stream, request.stmt);
-    if (outcome.kind === "failed") return { type: "error", error: outcome.error };
-
-    return { type: "ok", response: { type: "execute", result: outcome.result } };
-  }
-
-  if (request.type === "batch") return { type: "ok", response: { type: "batch", result: await batched(server, stream, request.batch.steps) } };
-
-  rolledBack(server, stream);
-
-  return { type: "ok", response: { type: "close" } };
 }
 
 /**
@@ -314,25 +200,30 @@ function standing(file: string): Sqlite {
   return sqlite;
 }
 
-/** Open a stream for one pipeline, with the server's database held open. */
+/** End a stream with its pipeline: a transaction left open is rolled back, and its connection closed. */
+function closed(server: Server, connection: Connection): void {
+  try {
+    rolledBack(server, connection);
+  } finally {
+    connection.sqlite.close();
+    server.open.delete(connection);
+  }
+}
+
+/** Open a stream for one pipeline, with the server's database held open: a connection of its own, run as the pipeline asks. */
 function opened(server: Server): Stream {
   if (HELD.get(server) === undefined) HELD.set(server, standing(server.file));
 
   server.streams += 1;
-  const stream: Stream = { number: server.streams, sqlite: connected(server.file) };
-  server.open.add(stream);
+  const connection: Connection = { number: server.streams, sqlite: connected(server.file) };
+  server.open.add(connection);
 
-  return stream;
-}
-
-/** End a stream with its pipeline: a transaction left open is rolled back, and its connection closed. */
-function closed(server: Server, stream: Stream): void {
-  try {
-    rolledBack(server, stream);
-  } finally {
-    stream.sqlite.close();
-    server.open.delete(stream);
-  }
+  return {
+    inTransaction: () => connection.sqlite.inTransaction,
+    run: (statement) => stepped(server, connection, statement),
+    rollBack: () => rolledBack(server, connection),
+    end: () => closed(server, connection),
+  };
 }
 
 /** A new, empty database file in WAL mode: the mode is kept in the file, so every connection to it after this one opens it so. */
@@ -360,24 +251,5 @@ export function closeFakes(): void {
 export function fakeLibsql(token?: string): FakeLibsql {
   const server: Server = { file: freshFile(), open: new Set(), ran: [], ended: Promise.withResolvers(), streams: 0 };
 
-  return {
-    ran: server.ran,
-    async fetch(request) {
-      if (request.method !== "POST" || new URL(request.url).pathname !== ROUTE) return new Response("not found", { status: 404 });
-      if (token !== undefined && request.headers.get("authorization") !== `Bearer ${token}`) return new Response("Unauthorized", { status: 401 });
-
-      const body = v.safeParse(PIPELINE, await request.json().catch(() => undefined));
-      if (!body.success) return new Response("Cannot deserialize client message from JSON", { status: 400 });
-
-      const stream = opened(server);
-      const results: unknown[] = [];
-      try {
-        for (const streamRequest of body.output.requests) results.push(await answered(server, stream, streamRequest));
-      } finally {
-        closed(server, stream);
-      }
-
-      return Response.json({ baton: null, base_url: null, results });
-    },
-  };
+  return { ran: server.ran, fetch: hranaPipeline(token, () => opened(server)) };
 }
