@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 import { type ApiInstall, answered, bytes } from "../../../app/tests/api/support/install";
 import { backupEntries, readZip, writeZip, type ZipEntry } from "./support/zips";
-import { type Bench, cleanUp, folderOf, jsonOf, loseAtFinish, openBench, published, scratch } from "../commands/support/harness";
+import { type Bench, cleanUp, folderOf, jsonOf, loseAtFinish, openBench, published, scratch, unfinished, uploadGoneAtResend } from "../commands/support/harness";
 
 /** A site as an install stores it, as far as these tests read it. */
 interface Stored {
@@ -351,6 +351,21 @@ describe("import", () => {
 
     expect([ran.code, ran.out.at(-1), into.sent.filter((line) => line.endsWith("/finish")).length]).toEqual([0, "1 imported, 0 skipped, 0 failed", 2]);
     expect([counted.length, counted.at(-1)]).toEqual([3, `Importing ${label}: 3/3 files`]);
+  });
+
+  // Drift: the import reads a refusal through the publish's table, where every `not_found` was a missing site. A site whose upload ran out was reported as one the install could not find.
+  test("an import whose resent file is refused for its ticket, and refused a fresh one as the upload is gone, reports the site's upload as run out, gives the upload up, and makes no site", async () => {
+    const from = await openBench();
+    const into = await openBench();
+    const label = await published(from, "notes", { "index.html": "<title>Notes</title>" });
+    const zip = await exportedZip(from);
+    uploadGoneAtResend(into);
+
+    const failed = await into.run(`import ${zip}`);
+
+    expect([failed.code, failed.out, failed.err]).toEqual([1, [`failed  ${label}  not_found: the upload ran out or was given up: upload aborted, site not created`, "0 imported, 0 skipped, 1 failed"], []]);
+    expect([into.sent.map((line) => line.split(" ")[0]).join(" "), (await unfinished(into)).said]).toEqual(["GET POST PUT POST GET PUT POST DELETE", ["import abandoned"]]);
+    expect((await answered(into.install.routes.sites.$get())).body.sites).toEqual([]);
   });
 
   test("--dry-run checks the zip and lists its sites without a login or a request, and --site picks one by label, id, or public name: without this the flags are read and dropped", async () => {

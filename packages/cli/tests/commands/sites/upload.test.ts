@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ORIGIN } from "../../../../app/tests/api/support/install";
 import type { Io } from "../../../src/commands/records";
 import { thrownBy } from "../../client/support/thrown-by";
-import { type Bench, cleanUp, folderOf, jsonOf, openBench, stateOf } from "../support/harness";
+import { type Bench, cleanUp, ELSEWHERE, folderOf, jsonOf, openBench, refusedElsewhere, stateOf, ticketsElsewhere, unfinished } from "../support/harness";
 
 /** A site of one file, so that one lane sends and no call is on its way while that file waits to be sent again. */
 const ONE = { "index.html": "<h1>notes</h1>" };
@@ -154,14 +154,6 @@ function faulty(bench: Bench, faults: readonly (() => Response | Promise<Respons
   };
 
   return () => sent;
-}
-
-/** The uploads that are no site, as `kind state`, and their ids. */
-async function unfinished(bench: Bench): Promise<{ readonly said: string[]; readonly ids: string[] }> {
-  const { uploads } = await bench.install.database.listUploads({ before: Number.MAX_SAFE_INTEGER, limit: 10 });
-  const open = uploads.filter((upload) => upload.state !== "finished");
-
-  return { said: open.map((upload) => `${upload.plan.kind} ${upload.state}`), ids: open.map((upload) => upload.id) };
 }
 
 afterEach(() => {
@@ -484,9 +476,6 @@ describe("upload", () => {
     ]);
   });
 
-  /** What a place that is not the install answers a file whose ticket it takes no more, in its own words. */
-  const refusedElsewhere = (status: number): Response => new Response("<Error><Code>its own word for it</Code></Error>", { status, headers: { "Content-Type": "application/xml" } });
-
   /**
    * Give the install a store of its own: every ticket it hands out names that place, until the sender asks for tickets through the install.
    *
@@ -498,19 +487,12 @@ describe("upload", () => {
     const asked: { paths: string[]; through?: string }[] = [];
     let sent = 0;
 
-    bench.install.direct.tickets = {
-      issue: async (upload, files) =>
-        files.map(({ file }) => {
-          const url = `https://files.example.net/${upload.id}?${new URLSearchParams({ path: file.path })}`;
-
-          return { path: file.path, url, method: "PUT", headers: { "Content-Type": "application/octet-stream", "Content-Length": String(file.size) }, expires: upload.expires };
-        }),
-    };
+    ticketsElsewhere(bench);
     bench.hook = async (request) => {
       const url = new URL(request.url);
       if (url.pathname.endsWith("/tickets")) asked.push((await request.clone().json()) as { paths: string[]; through?: string });
 
-      if (url.host !== "files.example.net") return undefined;
+      if (url.host !== ELSEWHERE) return undefined;
 
       const sentBefore = sent;
       sent += 1;

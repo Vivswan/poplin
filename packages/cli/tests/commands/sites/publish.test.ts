@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { answered, type LayoutInput, ORIGIN } from "../../../../app/tests/api/support/install";
 import { planPublish } from "../../../src/commands/sites/publish";
-import { type Bench, cleanUp, folderOf, jsonOf, loseAtFinish, openBench, type Ran, stateOf } from "../support/harness";
+import { type Bench, cleanUp, folderOf, isResend, jsonOf, loseAtFinish, openBench, type Ran, stateOf, unfinished, uploadGoneAtResend } from "../support/harness";
 
 /** The pages of the fixture site. The test install takes files of at most 64 bytes. */
 const PAGES = { "index.html": "<title>Field notes</title><h1>notes</h1>", "css/site.css": "body{}", ".env": "KEY=1" };
@@ -65,11 +65,6 @@ async function publishedLabel(bench: Bench, folder: string): Promise<string> {
   const made = jsonOf(await bench.run(`${folder} --json`));
 
   return (made.site as { label: string }).label;
-}
-
-/** Whether a request sends a file again after the first finish: a PUT once a finish was sent. */
-function isResend(bench: Bench, request: Request): boolean {
-  return request.method === "PUT" && bench.sent.some((line) => line.endsWith("/finish"));
 }
 
 afterEach(cleanUp);
@@ -233,6 +228,24 @@ describe("publish", () => {
     };
 
     expect(came).toEqual({ code: row.code, err: [...row.err], finishes: row.finishes, resent: row.resent, stored: row.stored });
+  });
+
+  // Drift: an upload in its last second is refused a ticket as `not_found` about `upload`, as one that ran out is. Read as a missing site, the person was sent to look for a label that was never made.
+  test("a publish whose resent file is refused for its ticket, and refused a fresh one as the upload is gone, says the upload ran out and the publish starts over, gives the upload up, and changes no site", async () => {
+    const bench = await openBench();
+    const folder = folderOf("notes", { "index.html": "<h1>notes</h1>" });
+    const before = await stateOf(bench);
+    uploadGoneAtResend(bench);
+
+    const failed = await bench.run(folder);
+    const calls = bench.sent.map((line) => line.split(" ")[0]).join(" ");
+    // The second run meets the same chain: the hook reads the resend off the requests of one run.
+    bench.sent.length = 0;
+    const asJson = await bench.run(`${folder} --json`);
+
+    expect([failed.code, failed.err, failed.status]).toEqual([1, ["The upload ran out or was given up", "Nothing changed. Fix: publish again from the top"], []]);
+    expect([asJson.code, jsonOf(asJson).error]).toEqual([1, { code: "not_found", message: "The upload ran out or was given up", about: "upload", hint: "Nothing changed. Fix: publish again from the top" }]);
+    expect([calls, (await unfinished(bench)).said, await stateOf(bench)]).toEqual(["GET POST PUT POST GET PUT POST DELETE", ["create abandoned", "create abandoned"], before]);
   });
 
   // Drift: a 5xx on a file is sent again up to three times, which is right for a fault and a flood for an install whose database is spent until midnight UTC.
