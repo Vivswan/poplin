@@ -464,6 +464,7 @@ export function tokensAndSettings(label: string, makeDatabase: DatabaseFactory):
         expect.arrayContaining([
           { added: [bo], removed: [] },
           { added: [cy], removed: [] },
+          { trash_days: 30 },
         ]),
         [
           { added: [], removed: [cy] },

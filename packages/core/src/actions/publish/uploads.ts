@@ -88,19 +88,18 @@ function uploadPrefix(upload: Placed): string {
 }
 
 /**
- * The key of one file an upload declares, built by `fileKey` alone.
+ * The key of one file an upload declares, built by `fileKey` alone. The path passed the store's bound as the upload began, under the widest prefix a site can have, so the key rule alone measures it here.
  *
  * @param path - the path as the manifest names it: a path in the upload's version, or for an import `v<number>/<path>`
- * @param keyBytes - the longest key the store takes, `store.keyBytes`, for a file new to it; the key rule alone, `MAX_KEY_BYTES`, when left out
  * @returns the key, or why the path is none; an import's path that names no version is `empty`
  */
-export function uploadKey(upload: Placed, path: string, keyBytes: number = MAX_KEY_BYTES): ReturnType<typeof fileKey> {
-  if (upload.plan.kind !== "import") return fileKey(upload.folder, upload.number, path, keyBytes);
+export function uploadKey(upload: Placed, path: string): ReturnType<typeof fileKey> {
+  if (upload.plan.kind !== "import") return fileKey(upload.folder, upload.number, path, MAX_KEY_BYTES);
 
   const [, number, rest] = IMPORTED_PATH.exec(path) ?? [];
   if (number === undefined || rest === undefined) return { ok: false, refusal: "empty" };
 
-  return fileKey(upload.folder, Number(number), rest, keyBytes);
+  return fileKey(upload.folder, Number(number), rest, MAX_KEY_BYTES);
 }
 
 /**

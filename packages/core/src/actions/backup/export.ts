@@ -205,7 +205,7 @@ export async function exportFile(
   const reached = await reachVersion(install, actor, request);
   if (!reached.ok) return reached;
 
-  const key = fileKey(reached.site.folder, request.version, request.path);
+  const key = fileKey(reached.site.folder, request.version, request.path, install.store.keyBytes);
   if (!key.ok) return refuse("not_found", "path");
 
   const read = await install.store.read(key.key);

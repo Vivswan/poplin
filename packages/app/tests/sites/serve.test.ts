@@ -1,6 +1,8 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { Site } from "@poplin/core/src/records/site";
 import { UNKNOWN_CONTENTS } from "@poplin/core/src/records/version-contents";
+import { MemoryStore } from "@poplin/core/src/storage/memory";
+import { withPrefix } from "@poplin/core/src/storage/prefixed";
 import { parseObjectKey } from "@poplin/core/src/storage/storage";
 import type { SiteAddresses } from "../../src/sites/addresses";
 import { DEFAULT_ICON } from "../../src/sites/default-icon";
@@ -365,6 +367,28 @@ describe("paths", () => {
     const keys = world.install.keys.slice(before);
 
     expect({ ...(await whole(response)), outside: keys.filter((key) => !key.startsWith(prefixOf(world.report))), reads: keys.length }).toEqual({ ...NO_FILE, outside: [], reads: 1 });
+  });
+
+  // Drift: an install on a bucket of the user's own keeps its files under a folder, which takes its share of the longest key; a path measured against the bare key rule alone would reach the store
+  // as a key the folder takes past its bound, and the request would fail instead of finding nothing.
+  test("under a folder of the bucket, the longest page's address names a key the folder takes past the store's bound and is the 404 after no read, where a page at the longest path a publish takes there is served", async () => {
+    const inner = new MemoryStore();
+    const store = withPrefix(inner, "installs/one/");
+    // The site's folder and `/v1/` take 20 bytes: the longest page, 1004, fills the bare 1024 and passes the 1011 the folder leaves. A publish measures under the widest prefix, 35 bytes, and takes 976 there.
+    const longest = `${"a".repeat(971)}.html`;
+    const key = parseObjectKey(`${prefixOf(world.report)}${longest}`);
+    if (!key.ok) throw new Error(`the test's own key was refused: ${key.refusal}`);
+
+    await store.write(key.key, new TextEncoder().encode("longest under the folder"), { contentType: HTML });
+    const asked = [spyOn(inner, "head"), spyOn(inner, "read")];
+    const refused = await serve(ask(labelHost(world.report), `/${LONGEST_NAME}`), { store });
+    const served = await serve(ask(labelHost(world.report), `/${longest}`), { store });
+
+    expect({ refused: await whole(refused), served: [served.status, await served.text()], asked: asked.map((spy) => spy.mock.calls.length) }).toEqual({
+      refused: NO_FILE,
+      served: [200, "longest under the folder"],
+      asked: [0, 1],
+    });
   });
 });
 
@@ -1317,7 +1341,7 @@ describe("three calls to the store at most", () => {
   // Drift: a publish that stops keeping a version removes its files while requests for it are under way. A file that went between the look at it and its read took two calls, and the site's 404 page after it would be a fourth.
   test("a file that goes between the look at it and its read is the plain 404, and nothing more is asked of the store", async () => {
     const { store } = bound.install.serving;
-    const gone: Pick<typeof store, "head" | "read"> = { head: (key) => store.head(key), read: async (key) => ((await store.read(key, {})).kind === "found" ? { kind: "missing" } : { kind: "missing" }) };
+    const gone: typeof store = { keyBytes: store.keyBytes, head: (key) => store.head(key), read: async (key) => ((await store.read(key, {})).kind === "found" ? { kind: "missing" } : { kind: "missing" }) };
     const before = bound.install.keys.length;
     const response = await serveSite(ask(labelHost(bound.known), "/notes", { "If-None-Match": '"one", "two"' }), { ...bound.install.serving, store: gone });
     const asked = bound.install.keys.slice(before).map((key) => key.replace(prefixOf(bound.known), ""));

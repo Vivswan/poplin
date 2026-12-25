@@ -103,8 +103,8 @@ interface Serving {
   /** Finds the site an address serves. */
   readonly database: Pick<Database, "findServed">;
 
-  /** Holds every site's files. */
-  readonly store: Pick<ObjectStore, "head" | "read">;
+  /** Holds every site's files, and says how long a key it takes. */
+  readonly store: Pick<ObjectStore, "head" | "read" | "keyBytes">;
 
   /** The install's framing setting, and whether it lets search engines in at all. */
   readonly settings: Pick<SettingValues, "outside_pages" | "search_engines_allowed">;
@@ -255,7 +255,7 @@ function missingPageHeaders(info: ObjectInfo, served: Served): Headers {
 
 /** Decide whether the keys a request tried are the one the site's own icon would sit at, however the path spelled it. */
 function asksForIcon(keys: readonly ObjectKey[], served: Served): boolean {
-  const [icon] = fileKeys(served.site, ICON_PATH, served.contents);
+  const [icon] = fileKeys(served.site, ICON_PATH, served.contents, served.serving.store.keyBytes);
 
   return keys.length === 1 && keys[0] === icon;
 }
@@ -289,7 +289,7 @@ async function missingFile(request: Request, keys: readonly ObjectKey[], served:
   // A version without the page costs no read, and a request that tried three keys has none left.
   if (!served.contents.missing_page || keys.length > MOST_KEYS_AS_ASKED) return without;
 
-  const [key] = fileKeys(served.site, MISSING_PAGE_PATH, served.contents);
+  const [key] = fileKeys(served.site, MISSING_PAGE_PATH, served.contents, served.serving.store.keyBytes);
   // A request for the page itself has already found it missing.
   if (key === undefined || keys.includes(key)) return without;
 
@@ -455,7 +455,7 @@ export async function serveSite(request: Request, serving: Serving): Promise<Res
   if (held === "same") return unchangedPage(verdict.site, serving, tag);
 
   const served = { site: verdict.site, contents: verdict.contents, serving, tag, held };
-  const keys = fileKeys(verdict.site, address.path, verdict.contents);
+  const keys = fileKeys(verdict.site, address.path, verdict.contents, serving.store.keyBytes);
   if (request.method === "HEAD") return answerHead(request, keys, served);
 
   return answerGet(request, keys, served);
