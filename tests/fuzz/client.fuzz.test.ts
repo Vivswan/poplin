@@ -7,6 +7,7 @@ import { join } from "node:path";
 import fc from "fast-check";
 
 import { type Called, type Client, createClient } from "../../packages/cli/src/client/client";
+import { thrownBy } from "../../packages/cli/tests/client/support/thrown-by";
 import type { Io } from "../../packages/cli/src/commands/records";
 import { run } from "../../packages/cli/src/commands/run";
 import { plainScreen } from "../../packages/cli/src/local/screen";
@@ -32,7 +33,7 @@ const SERVER = "https://poplin.example.com";
 const TOKEN = `poplin_${"0".repeat(16)}_${"a".repeat(64)}`;
 const CRASHED = "poplin failed in a way it has no word for";
 const EXIT_CODES = [0, 1, 5];
-const STATUSES = [200, 201, 204, 301, 302, 304, 400, 401, 403, 404, 409, 412, 413, 429, 500, 502, 503];
+const STATUSES = [200, 201, 204, 301, 302, 304, 400, 401, 403, 404, 409, 411, 412, 413, 429, 500, 502, 503];
 const SCRATCH = mkdtempSync(join(tmpdir(), "poplin-fuzz-"));
 const FOLDER = join(SCRATCH, "report");
 const SITE = {
@@ -60,6 +61,7 @@ const UPLOAD = { id: "0123456789abcdef", state: "pending", version: 1, files: 1,
 const ADMIN = { id: "0000000000000000", scope: "admin", note: "", created: 0, expires: "never" };
 const PARAM = { site: SITE.label, upload: UPLOAD.id };
 const TICKET = { path: "index.html", url: `/api/uploads/${UPLOAD.id}/file?path=index.html`, method: "PUT", headers: { "Content-Type": "application/octet-stream", "Content-Length": "1" }, expires: 0 } as const;
+const BROKEN_OFF: readonly Error[] = [thrownBy("node", "UND_ERR_REQ_CONTENT_LENGTH_MISMATCH"), thrownBy("bun-body", "ERR_HTTP_CONTENT_LENGTH_MISMATCH")];
 const NEAR_ANSWERS: readonly unknown[] = [
   {},
   [],
@@ -160,6 +162,7 @@ const answers = fc.oneof(
   { arbitrary: fc.record({ status: fc.oneof({ arbitrary: fc.constant(200), weight: 3 }, { arbitrary: statuses, weight: 2 }), body: bodies }), weight: 8 },
   { arbitrary: fc.anything().map((thrown) => ({ thrown })), weight: 1 },
 );
+const fileAnswers = fc.oneof({ arbitrary: answers, weight: 9 }, { arbitrary: fc.constantFrom(...BROKEN_OFF).map((thrown) => ({ thrown })), weight: 1 });
 
 /** The response of an address that may be no install; a status that takes no body is answered without one. */
 function respond(status: number, body: Uint8Array): Response {
@@ -229,8 +232,8 @@ property(
 );
 
 property(
-  "a file sent by its ticket is taken only for a status in the 200s, or a 412 of another place, anything else is a failure and never a throw, the token leaves for no origin but the one of the install, and no word of another place is kept",
-  fc.asyncProperty(answers, hostile(fc.constantFrom(TICKET.url, `${SERVER}${TICKET.url}`, "https://files.example.net/drop?leave=1", "//files.example.net/drop", "https://")), async (answer, url) => {
+  "a file sent by its ticket is taken only for a status in the 200s, a 400, 411, or 412 of another place, or a request fetch broke off for its length, else fails and never throws, the token goes to the install alone, and no word of another place is kept",
+  fc.asyncProperty(fileAnswers, hostile(fc.constantFrom(TICKET.url, `${SERVER}${TICKET.url}`, "https://files.example.net/drop?leave=1", "//files.example.net/drop", "https://")), async (answer, url) => {
     const answering = scripted([answer]);
     const withToken: string[] = [];
     const watched = (input: string, init: RequestInit): Promise<Response> => {
@@ -255,8 +258,8 @@ property(
 
     if (!sent.ok) return;
 
-    // Another place's 412 is a file it holds already or would not take: the finish of the upload tells which.
-    expect("thrown" in answer ? undefined : (answer.status >= 200 && answer.status < 300) || (away && answer.status === 412)).toBe(true);
+    // Another place's 400, 411, or 412 is a file it holds already or would not take, and a request broken off for its length may have arrived: the finish of the upload tells which.
+    expect("thrown" in answer ? BROKEN_OFF.includes(answer.thrown as Error) : (answer.status >= 200 && answer.status < 300) || (away && [400, 411, 412].includes(answer.status))).toBe(true);
   }),
 );
 

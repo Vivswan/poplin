@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { ORIGIN } from "../../../../app/tests/api/support/install";
 import type { Io } from "../../../src/commands/records";
+import { thrownBy } from "../../client/support/thrown-by";
 import { type Bench, cleanUp, folderOf, jsonOf, openBench, stateOf } from "../support/harness";
 
 /** A site of one file, so that one lane sends and no call is on its way while that file waits to be sent again. */
@@ -129,6 +130,11 @@ function badGateway(): Response {
 /** A connection that drops before any answer. */
 function dropped(): Promise<Response> {
   return Promise.reject(new TypeError("the socket closed"));
+}
+
+/** A request Node's `fetch` broke off because the body was not as long as the `Content-Length` header says. */
+function brokenOff(): Promise<Response> {
+  return Promise.reject(thrownBy("node", "UND_ERR_REQ_CONTENT_LENGTH_MISMATCH"));
 }
 
 /**
@@ -484,11 +490,11 @@ describe("upload", () => {
   /**
    * Give the install a store of its own: every ticket it hands out names that place, until the sender asks for tickets through the install.
    *
-   * @param answer - what the store answers each file it is sent, by how many it was sent before; `undefined` passes the file on to the install's own route, as a store that took it would keep it.
-   *   `lost` does the same and answers a failure, as a store whose answer never arrived
+   * @param answer - what the store answers each file it is sent, by how many it was sent before: a `Response`, or a promise of one, which a `fetch` that broke the request off rejects.
+   *   `undefined` passes the file on to the install's own route and answers as a store would, taken or refused by its status alone; `lost` does the same and answers a failure, as a store whose answer never arrived
    * @returns the bodies of the calls that asked for tickets, in order
    */
-  function elsewhere(bench: Bench, answer: (sentBefore: number) => Response | "lost" | undefined): { readonly asked: { paths: string[]; through?: string }[] } {
+  function elsewhere(bench: Bench, answer: (sentBefore: number) => Response | Promise<Response> | "lost" | undefined): { readonly asked: { paths: string[]; through?: string }[] } {
     const asked: { paths: string[]; through?: string }[] = [];
     let sent = 0;
 
@@ -506,15 +512,17 @@ describe("upload", () => {
 
       if (url.host !== "files.example.net") return undefined;
 
-      const refused = answer(sent);
+      const sentBefore = sent;
       sent += 1;
+      const refused = await answer(sentBefore);
       if (refused instanceof Response) return refused;
 
       const headers = new Headers(request.headers);
       headers.set("Authorization", `Bearer ${bench.install.tokens.admin}`);
       const kept = await bench.install.api.fetch(new Request(`https://poplin.example.com/api/uploads${url.pathname}/file${url.search}`, { method: "PUT", headers, body: await request.arrayBuffer() }));
+      if (refused === "lost") return refusedElsewhere(502);
 
-      return refused === "lost" ? new Response("<Error><Code>its own word for it</Code></Error>", { status: 502 }) : kept;
+      return kept.ok ? new Response(null, { status: 200 }) : refusedElsewhere(kept.status);
     };
 
     return { asked };
@@ -581,17 +589,81 @@ describe("upload", () => {
     expect(callsOf(bench)).toEqual(["GET /api/whoami", "POST /api/uploads", "PUT /:upload?path=index.html", "PUT /:upload?path=index.html", "POST /api/uploads/:upload/finish"]);
   });
 
-  // Drift: the store answers the same 412 to bytes that are not the ones a ticket binds, and stores nothing. The finish is what tells the two apart: a publish that took the 412 for the file would go live with a file missing.
-  test("a file the store answers 412 and stored nothing of is found missing at the finish, sent again, and ends the publish as a file that did not arrive, with nothing of the store's answer printed", async () => {
+  /** How a file that changed since it was read, or is held already, is met on its way: by the store's own status, or by `fetch`, which breaks a request off when its body is not as long as its ticket says. */
+  const CHANGED: readonly [string, (bench: Bench) => void][] = [
+    ["the store answers 400 to, as it does other bytes than the ticket binds", (bench) => void elsewhere(bench, () => refusedElsewhere(400))],
+    ["the store answers 411 to", (bench) => void elsewhere(bench, () => refusedElsewhere(411))],
+    ["the store answers 412 to and stored nothing of", (bench) => void elsewhere(bench, () => refusedElsewhere(412))],
+    ["fetch breaks off on its way to the store, as not as long as its ticket says", (bench) => void elsewhere(bench, brokenOff)],
+    [
+      "fetch breaks off on its way to the install, as not as long as its ticket says",
+      (bench) => {
+        bench.hook = (request) => (isPut(request) ? brokenOff() : undefined);
+      },
+    ],
+  ];
+
+  // Drift: the store answers bytes that are not the ones a ticket binds, and a key that holds a file, with statuses alone, and stores nothing of the first; `fetch` breaks off a request whose body is of another length.
+  // The finish is what tells: a publish that took the answer for the file would go live with a file missing.
+  // One that took it for a failure, or for an install out of reach, would end in words that send the person the wrong way.
+  test.each(CHANGED)("a file that %s, every time, is found missing at each finish and sent again, read anew, and the publish ends as a file that did not arrive, with no pause", async (_how, setUp) => {
     const bench = await openBench();
     const before = await stateOf(bench);
-    elsewhere(bench, () => refusedElsewhere(412));
+    setUp(bench);
 
     const made = await bench.run(folderOf("notes", ONE));
+    const calls = callsOf(bench);
 
-    expect([made.code, made.out, made.err.some((line) => line.includes("The upload is missing a file")), made.err.join().includes("its own word")]).toEqual([1, [], true, false]);
-    expect(callsOf(bench).filter((line) => line.endsWith("/finish"))).toHaveLength(3);
+    expect([made.code, made.out, made.err, made.waits]).toEqual([1, [], ["The upload is missing a file: index.html", "Nothing changed. Fix: publish again"], []]);
+    expect([calls.filter((line) => line.startsWith("PUT")).length, calls.filter((line) => line.endsWith("/finish")).length, made.err.join().includes("its own word")]).toEqual([3, 3, false]);
     expect(await stateOf(bench)).toEqual(before);
+  });
+
+  // Drift: a file is hashed when the folder is read and sent later, read anew each time. One that changed in between is refused by the store.
+  // A publish that gave up at that refusal, or sent the bytes it first read once more, would never publish a folder whose files settle.
+  test("a file that changed after it was read, sent straight to the store, is found missing at the finish and sent again, read anew: with its bytes as read it is published, by the ticket it had and with no pause", async () => {
+    const bench = await openBench();
+    const folder = folderOf("notes", ONE);
+    const { asked } = elsewhere(bench, () => undefined);
+    const store = bench.hook;
+    bench.hook = (request) => {
+      if (request.method === "POST" && request.url.endsWith("/api/uploads")) writeFileSync(join(folder, "index.html"), "<h1>motes</h1>");
+
+      // The install is asked which files it lacks after the first sending was read, and before the second opens the file.
+      if (request.method === "GET" && UPLOAD_ID.test(request.url)) writeFileSync(join(folder, "index.html"), ONE["index.html"]);
+
+      return store?.(request);
+    };
+
+    const made = await bench.run(folder);
+
+    expect([made.code, made.err, made.waits, asked]).toEqual([0, [], [], []]);
+    expect(callsOf(bench)).toEqual([
+      "GET /api/whoami",
+      "POST /api/uploads",
+      "PUT /:upload?path=index.html",
+      "POST /api/uploads/:upload/finish",
+      "GET /api/uploads/:upload",
+      "PUT /:upload?path=index.html",
+      "POST /api/uploads/:upload/finish",
+    ]);
+  });
+
+  // Drift: a store's own failure is no changed file. Taken for one, a store that is down would have the publish finish three times over with nothing stored, and end as a file that did not arrive instead of as the wrong answer it got.
+  test("a file the store fails on every time is sent four times, after a pause each, and ends the publish as an unexpected answer, with no finish", async () => {
+    const bench = await openBench();
+    elsewhere(bench, () => refusedElsewhere(502));
+    using _half = spyOn(Math, "random").mockReturnValue(0.5);
+
+    const made = await bench.run(folderOf("notes", ONE));
+    const calls = callsOf(bench);
+
+    expect([made.code, made.err, made.waits]).toEqual([
+      5,
+      [againPiped(2, 2), againPiped(3, 3), againPiped(6, 4), "Unexpected response from the install: status 502", "Nothing changed. A login page in front of the install or a version mismatch can cause this."],
+      [1500, 3000, 6000],
+    ]);
+    expect([calls.filter((line) => line.startsWith("PUT")).length, calls.some((line) => line.endsWith("/finish"))]).toEqual([4, false]);
   });
 
   // Drift: the store asks for a pause as the install does. A sender that took its "too many requests" for a refused ticket would ask for new tickets in a loop, and one that took it for a failure would give the publish up.
