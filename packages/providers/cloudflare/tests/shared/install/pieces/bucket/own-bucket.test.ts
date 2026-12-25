@@ -53,7 +53,11 @@ describe("the Worker's variable and secret", () => {
   test("the value the install writes is the value the Worker reads, and its secret reads back from its text", () => {
     const value = storageValue(NAMED, true);
 
-    expect([readStorageBinding(value), readStorageBinding({ ...value, endpoint: "HTTPS://S3.Example.com" }), readStorageKey(storageKeyText(KEY)), bucketText(value)]).toEqual([
+    const spelled = ["HTTPS://S3.Example.com", "https://s3.example.com:443", "https://s3.example.com/"].map((endpoint) => readStorageBinding({ ...value, endpoint }));
+
+    expect([readStorageBinding(value), ...spelled, readStorageKey(storageKeyText(KEY)), bucketText(value)]).toEqual([
+      { ok: true, value: { ...NAMED, direct_uploads: true } },
+      { ok: true, value: { ...NAMED, direct_uploads: true } },
       { ok: true, value: { ...NAMED, direct_uploads: true } },
       { ok: true, value: { ...NAMED, direct_uploads: true } },
       KEY,
@@ -67,7 +71,7 @@ describe("the Worker's variable and secret", () => {
     ["text", "my-bucket", "bad-shape"],
     ["a key too many", { ...NAMED, direct_uploads: false, extra: 1 }, "bad-shape"],
     ["an endpoint with a path", { ...NAMED, direct_uploads: false, endpoint: "https://s3.example.com/v1" }, "bad-endpoint"],
-    ["an endpoint with a slash at its end", { ...NAMED, direct_uploads: false, endpoint: "https://s3.example.com/" }, "bad-endpoint"],
+    ["an endpoint with two slashes at its end", { ...NAMED, direct_uploads: false, endpoint: "https://s3.example.com//" }, "bad-endpoint"],
     ["an endpoint that is an IP address, which the Worker cannot reach", { ...NAMED, direct_uploads: false, endpoint: "https://203.0.113.5" }, "bad-endpoint"],
     ["an endpoint at the installing machine, which the Worker cannot reach", { ...NAMED, direct_uploads: false, endpoint: "http://localhost:9000" }, "bad-endpoint"],
     ["a prefix with no slash at its end", { ...NAMED, direct_uploads: false, prefix: "poplin" }, "bad-prefix"],
@@ -107,6 +111,8 @@ describe("the options", () => {
     ],
     ["host addressing", [...S3, ["addressing", "host"]], {}, { kind: "s3", bucket: { ...NAMED, addressing: "host" } }],
     ["an endpoint in capitals, as the parser spells its origin", [...S3.slice(0, 2), ["endpoint", "HTTPS://S3.Example.com"], S3[3]], {}, { kind: "s3", bucket: NAMED }],
+    ["an endpoint naming the scheme's own port, which the parser leaves out", [...S3.slice(0, 2), ["endpoint", "https://s3.example.com:443"], S3[3]], {}, { kind: "s3", bucket: NAMED }],
+    ["an http endpoint naming its own port", [...S3.slice(0, 2), ["endpoint", "http://s3.example.com:80/"], S3[3]], {}, { kind: "s3", bucket: { ...NAMED, endpoint: "http://s3.example.com" } }],
     ["a prefix that takes its whole share of a key, 512 bytes", [...S3, ["prefix", `${"p".repeat(511)}/`]], {}, { kind: "s3", bucket: { ...NAMED, prefix: `${"p".repeat(511)}/` } }],
     ["a variable set to nothing as none given", [...S3], { POPLIN_PREFIX: "" }, { kind: "s3", bucket: NAMED }],
   ] as const)("reads %s", (_name, flags, env, answer) => {
@@ -123,6 +129,7 @@ describe("the options", () => {
     ["a bucket name with a capital", [...S3.slice(0, 1), ["bucket", "My-Bucket"], ...S3.slice(2)], {}, "--bucket takes a bucket name: 3 to 63 lowercase letters, digits, dots, and hyphens"],
     ["an endpoint with a path", [...S3.slice(0, 2), ["endpoint", "https://s3.example.com/v1"], S3[3]], {}, "--endpoint takes an origin, such as https://s3.us-east-1.amazonaws.com: a scheme and a host, with no path"],
     ["an endpoint with a login", [...S3.slice(0, 2), ["endpoint", "https://octocat:hush@s3.example.com"], S3[3]], {}, "--endpoint takes an origin, such as https://s3.us-east-1.amazonaws.com: a scheme and a host, with no path"],
+    ["an endpoint with two slashes at its end, a path", [...S3.slice(0, 2), ["endpoint", "https://s3.example.com//"], S3[3]], {}, "--endpoint takes an origin, such as https://s3.us-east-1.amazonaws.com: a scheme and a host, with no path"],
     ["an endpoint of another scheme", [...S3.slice(0, 2), ["endpoint", "s3://my-bucket"], S3[3]], {}, "--endpoint takes an origin, such as https://s3.us-east-1.amazonaws.com: a scheme and a host, with no path"],
     ["a region with a space", [...S3.slice(0, 3), ["region", "us east"]], {}, "--region takes a region name, such as us-east-1"],
     ["a region that is an option, which a line named next would read as one", [...S3.slice(0, 3), ["region", "--help"]], {}, "--region takes a region name, such as us-east-1"],

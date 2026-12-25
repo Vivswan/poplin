@@ -3,7 +3,7 @@
 //   STORAGE       a variable of the Worker, JSON: { bucket, endpoint, region, addressing, prefix, direct_uploads }
 //   STORAGE_KEY   a secret of the Worker, JSON text: { id, secret }
 //
-//   endpoint        an origin: a scheme and a host, no path and no slash at its end
+//   endpoint        an origin as the parser spells it: a scheme and a host, no path, no slash at its end, the scheme's own port left out; taken with a slash at its end or that port named
 //   prefix          a folder, ending in a slash and never empty: the sweep walks under it alone, and a removal names the folders the database records, for a hand to clear; what else the bucket holds stays
 //   direct_uploads  whether an upload's files go to the bucket straight rather than through the Worker: on where the install's probe saw the bucket refuse a wrong checksum and a second write of one key, which a direct upload's tickets rely on
 //
@@ -165,18 +165,18 @@ interface Refused {
 }
 
 /**
- * Whether a text is an origin: a scheme and a host, a port where it has one, and nothing else, in any case, since the parser lowercases both. A slash at its end, a path, or a login before the host makes it
- * another text than its own origin.
+ * Whether a text is an origin: a scheme and a host, with a port or the scheme's own named or not, in any case, and nothing else, which is a text the parser reads as its origin and a slash. A path, a
+ * search, a hash, or a login before the host makes it another text than its own origin.
  */
 function isOrigin(text: string): boolean {
   if (!URL.canParse(text)) return false;
 
   const url = new URL(text);
 
-  return (url.protocol === "https:" || url.protocol === "http:") && url.origin === text.toLowerCase();
+  return (url.protocol === "https:" || url.protocol === "http:") && url.href === `${url.origin}/`;
 }
 
-/** An origin as the parser spells it, the scheme and the host in lowercase, for a text that is one; any other text as it is, for the refusal to name. */
+/** An origin as the parser spells it, the scheme and the host in lowercase and the scheme's own port left out, for a text that is one; any other text as it is, for the refusal to name. */
 function originOf(text: string): string {
   return isOrigin(text) ? new URL(text).origin : text;
 }
@@ -304,11 +304,6 @@ function saidOf(given: Given, answer: (typeof ANSWERS)[keyof typeof ANSWERS]): s
   return held === "" ? undefined : held;
 }
 
-/** An endpoint as a person typed it, with one slash at its end taken off, the one form of an origin that is read as it was meant, and spelled as the parser spells an origin, in lowercase. */
-function endpointOf(typed: string): string {
-  return originOf(typed.endsWith(FOLDER_END) ? typed.slice(0, -FOLDER_END.length) : typed);
-}
-
 /** A folder as a person typed it, with its slash at the end put on where it was left off. */
 function prefixOf(typed: string | undefined): string {
   if (typed === undefined) return DEFAULT_BUCKET.prefix;
@@ -332,7 +327,7 @@ interface Rule {
 /** The bucket's options, each with its one rule, in the order a refusal names them. */
 const BUCKET_RULES: Readonly<Record<"bucket" | "endpoint" | "region" | "addressing" | "prefix", Rule>> = {
   bucket: { answer: ANSWERS.bucket, read: (typed) => typed, refusal: (value) => (BUCKET.test(value) ? undefined : WORDS.bucket) },
-  endpoint: { answer: ANSWERS.endpoint, read: endpointOf, refusal: (value) => endpointWords(value) },
+  endpoint: { answer: ANSWERS.endpoint, read: originOf, refusal: (value) => endpointWords(value) },
   region: { answer: ANSWERS.region, read: (typed) => typed.toLowerCase(), refusal: (value) => (REGION.test(value) ? undefined : WORDS.region) },
   addressing: { answer: ANSWERS.addressing, read: (typed) => typed, refusal: (value) => (addressingOf(value) === undefined ? WORDS.addressing : undefined) },
   prefix: { answer: ANSWERS.prefix, read: prefixOf, refusal: (value) => (isPrefix(value) ? undefined : WORDS.prefix) },
