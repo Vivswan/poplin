@@ -140,6 +140,7 @@ const ABOUT_REFUSALS: Readonly<Record<string, Readonly<Record<string, string>>>>
     digest_differs: "The files fetched for the release are not the files poplin published. Nothing was changed. Try again; if it says this again, tell the project.",
     other_version: "The files published for the release say they are of another version. Nothing was changed. Tell the project.",
     database: "That release changes the database, and the version asked for cannot read it. Nothing was changed.",
+    no_own_database: "That release keeps its records in the database poplin makes alone, and this install keeps them in a database of your own. Nothing was changed.",
     needs_hand: `Nothing was changed. ${TAKEN_BY_REPAIR}`,
     host: "The provider did not answer before anything was sent. Nothing was changed. Try again in a few minutes.",
   },

@@ -1,7 +1,7 @@
 // A whole removal against an account at the fake API, after a real install of each kind made it.
 // Without these a removal could take an object that is not poplin's, leave one that is, remove the Worker while a key or the files it is the record of stay, or run on a typed name that is another install's.
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import fastCartesian from "fast-cartesian";
 import { type Login, parseLogin } from "@poplin/core/src/auth/logins";
 import { type Found, type Installer, LAST_WORDS_MS, type Reach, type Removable, type Removal, type Removed, type Token } from "@poplin/core/src/install/installer";
@@ -13,12 +13,17 @@ import { BUDGET_ALERT } from "../../../../../src/shared/install/pieces/alerts/bu
 import { CERTIFICATE_ALERT } from "../../../../../src/with-domain/pieces/alerts/certificate-alert";
 import { rightFor } from "../../../../../src/with-domain/zone-plug";
 import { ACCOUNT, type Account, emptyAccount, TOKEN, ZONE } from "../../support/fake-install";
-import { bucketOf, worldOf } from "../../support/fake-reach";
+import { bucketOf, ownDatabaseOf, worldOf } from "../../support/fake-reach";
+import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
+import { closeFakes } from "@poplin/core/tests/database/libsql/support/fake-libsql";
 import { type Store, storeOf } from "../../support/fake-store";
 import { stopOf as repairStop } from "../../../../../../../cli/src/install/repair/report";
 import { jsonOf } from "../../../../../../../cli/tests/commands/support/harness";
 import { emptyAccount as cliAccount, runLine } from "../../../../../../../cli/tests/install/support/stand-in";
 import { lineAt } from "../../support/line";
+
+// The servers in memory each keep a file of their own, which the file that made them removes once its cases ran.
+afterAll(closeFakes);
 
 /** The provider as the CLI's stop producers take it. */
 const PROVIDER = installer as Installer<unknown, unknown>;
@@ -740,6 +745,17 @@ test.each([
   const again = await removed(account, "domain", applyOf(KINDS.domain.confirm));
 
   expect([again.done.ok && again.done.ready, left(account)]).toEqual([true, NOTHING]);
+});
+
+// Drift: the token's variable was checked for its shape before the look, so a stray one in the environment refused the removal of an install whose files are in R2, which never reads it.
+test("a stray database token of no token's shape in the environment stops no removal of an install whose files are in R2: the install goes, whole", async () => {
+  const read = installer.read({ flags: new Map([["domain", "example.com"]]), env: { POPLIN_DATABASE_TOKEN: "two words" }, work: "remove" });
+  if (!read.ok) throw new Error(`the place was refused: ${JSON.stringify(read)}`);
+
+  const account = await installedAccount("domain");
+  const run = await removed(account, "domain", applyOf(KINDS.domain.confirm), read.where);
+
+  expect([run.found, run.done.ok && run.done.ready, left(account)]).toEqual(["whole", true, NOTHING]);
 });
 
 describe.each(Object.keys(KINDS) as Kind[])("an install is removed, %s", (kind) => {
@@ -1543,4 +1559,148 @@ test("an uninstall whose settings change Cloudflare asks to wait for, longer tha
   const value = jsonOf(ran);
 
   expect([ran.code, value.problem, (value.rows as unknown[]).length >= 1, took < LAST_WORDS_MS, ran.slept]).toEqual([1, "stopped", true, true, []]);
+});
+
+describe("a removal of an install whose records are in a database of the person's own", () => {
+  /** The database the install names, and its token, made up. */
+  const OWN_DATABASE = { url: "https://my-database-example.turso.io" } as const;
+  const TOKEN_GIVEN = "example-database-token";
+
+  /** What the row of the database says, by what the run leaves: a run, a dry run, and the Worker staying as the record of what failed. */
+  const LEFT = {
+    gone: "my-database-example.turso.io: your own database is left as it is; the install's records are its tables: drop them yourself, or delete the database",
+    planned: "my-database-example.turso.io: your own database will be left as it is; once the run is through, remove the install's records yourself: drop its tables, or delete the database",
+    kept: "my-database-example.turso.io: your own database is left as it is, the install's records with it",
+  } as const;
+
+  /** The install under the domain whose records are in that database, with its files in the bucket poplin makes or in a bucket of the person's own; as a removal's line names it, with the token and without. */
+  const PLACES = {
+    install: readPlace([["domain", "example.com"], ["database", "libsql"], ["database-url", OWN_DATABASE.url]], { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }),
+    both: readPlace([["domain", "example.com"], ["database", "libsql"], ["database-url", OWN_DATABASE.url], ["storage", "s3"], ["bucket", "my-bucket"], ["endpoint", "https://s3.example.com"], ["region", "us-east-1"]], {
+      POPLIN_DATABASE_TOKEN: TOKEN_GIVEN,
+      POPLIN_STORAGE_KEY_ID: "AKIAEXAMPLE",
+      POPLIN_STORAGE_KEY_SECRET: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    }),
+    tokened: readPlace([["domain", "example.com"]], { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }, "remove"),
+  } as const;
+
+  /** Read a place from options and variables a test wrote by hand, as the work's line names it: an install's reads the database options, a removal's the token's variable as the environment holds it; a refusal is a mistake in the test. */
+  function readPlace(flags: readonly (readonly [string, string])[], env: Readonly<Record<string, string>>, work: "install" | "remove" = "install"): Where {
+    const read = installer.read({ flags: new Map(flags), env, work });
+    if (!read.ok) throw new Error(`the test's place was refused: ${JSON.stringify(read)}`);
+
+    return read.where;
+  }
+
+  /** An account an install was made in on the person's own database, with the server it was made against; the bucket poplin makes holds two files, as every account here. */
+  async function ownAccount(place: Where = PLACES.install, changes: Partial<Account> = {}): Promise<{ readonly account: Account; readonly server: ReturnType<typeof ownDatabaseOf> }> {
+    const account: Account = { ...emptyAccount(), bindings: [], noWorker: true };
+    const server = ownDatabaseOf(OWN_DATABASE, TOKEN_GIVEN);
+    const world = await worldOf(account, { ...bucketOf(place), ...server.meets });
+    const found = await installer.find(KEY, place, world.reach, "install");
+    if (found.state !== "none") throw new Error(`the test's install could not start: ${found.state}`);
+
+    const made = await installer.install(found, place, LOGIN, "apply", world.reach, () => undefined);
+    if (!made.ok || !made.ready) throw new Error(`the test's install was not made: ${JSON.stringify(made)}`);
+
+    const objects = place.storage.kind === "r2" ? [{ key: "a/index.html", size: 10 }, { key: "b.css", size: 5 }] : [];
+
+    return { account: Object.assign(account, { objects }, changes), server };
+  }
+
+  /** Find, then remove, in one stand-in world that meets the server. */
+  async function removedOwn(account: Account, removal: Removal, where: Where, meets: Parameters<typeof worldOf>[1]): Promise<{ readonly done: Removed<Where>; readonly found: Found<Where, Place>; readonly asked: string[] }> {
+    const world = await worldOf(account, meets);
+    const found = await installer.find(KEY, where, world.reach, "remove");
+    const done = await installer.remove(removable(found), where, removal, world.reach, () => undefined);
+
+    return { done, found, asked: world.asked.map((entry) => `${entry.method} ${entry.path}`) };
+  }
+
+  /** The rows of a removal of such an install: the domain's rows, with the person's database after the Worker in place of the install's. */
+  function ownRows(left: keyof typeof LEFT): string[] {
+    return ROWS.domain.flatMap((row) => (row.startsWith("D1 database |") ? [`Database | stay | ${LEFT[left]}`] : [row]));
+  }
+
+  // Drift: the database is the person's, so a removal lists no D1 database, deletes none, and touches nothing of the server: a run that reached for the database poplin makes would skip a stranger's or delete the wrong one.
+  test("a dry run and the run leave the database as it is and say what to remove by hand, list no D1 database, and send nothing to the D1 API or to the server", async () => {
+    const { account, server } = await ownAccount();
+    const ran = server.fake.ran.length;
+    const dry = await removedOwn(account, DRY, KINDS.domain.where, server.meets);
+    const run = await removedOwn(account, applyOf(KINDS.domain.confirm), KINDS.domain.where, server.meets);
+
+    expect([dry.found.state, shown(dry.done), shown(run.done), run.done.ok && run.done.ready]).toEqual(["whole", ownRows("planned"), ownRows("gone"), true]);
+    expect([[...dry.asked, ...run.asked].filter((call) => call.includes("/d1/")), server.fake.ran.length - ran, account.databases]).toEqual([[], 0, []]);
+  });
+
+  // Drift: data kept by choice stays with its records named; and where the Worker stays as the record of what failed, the records stay with it, where the dry run, which cannot know the refusal, promised the removal.
+  test("a run that keeps the data says the records stay with the database; one that could not remove the Worker says they stay with it, after a dry run that promised the removal", async () => {
+    const { account, server } = await ownAccount();
+    const kept = await removedOwn(account, applyOf(KINDS.domain.confirm, "keep"), KINDS.domain.where, server.meets);
+    const held = await ownAccount(PLACES.install, { refuse: `DELETE /accounts/${ACCOUNT}/workers/scripts/poplin`, refuseAs: { status: 400, code: 7000 } });
+    const planned = await removedOwn(held.account, DRY, KINDS.domain.where, held.server.meets);
+    const failed = await removedOwn(held.account, applyOf(KINDS.domain.confirm), KINDS.domain.where, held.server.meets);
+    const database = (done: Removed<Where>): string[] => shown(done).filter((row) => row.startsWith("Database |"));
+
+    expect([database(kept.done), database(planned.done), database(failed.done), undoneRows(failed.done)]).toEqual([
+      [`Database | keep | ${LEFT.kept}`],
+      [`Database | stay | ${LEFT.planned}`],
+      [`Database | stay | ${LEFT.kept}`],
+      ["Worker | fail"],
+    ]);
+  });
+
+  /** Seed the server's database with the install's folders, as the real schema records them: a site's, a pending upload's, and a removed site's. */
+  async function foldersIn(server: ReturnType<typeof ownDatabaseOf>): Promise<void> {
+    const owner = "owner@example.com";
+    await new LibsqlDriver({ ...OWN_DATABASE, token: TOKEN_GIVEN }, { fetch: server.fake.fetch }).batch([
+      {
+        sql: "INSERT INTO sites (id, name, folder, access, search_engines, live_version, next_version, owner, created_at, updated_at) VALUES (?1, ?1, ?2, 'private', 0, 1, 2, ?3, 0, 0)",
+        params: ["site00000001", "folder0000000001", owner],
+      },
+      { sql: "INSERT INTO uploads (id, folder, number, owner, plan, manifest, bytes, files, created_at) VALUES (?1, ?2, 1, ?3, '{}', '{}', 0, 1, 0)", params: ["upload0000000001", "pending000000001", owner] },
+      { sql: "INSERT INTO leftovers (folder) VALUES (?1)", params: ["removed000000001"] },
+    ]);
+  }
+
+  // Drift: with the files in a bucket of the person's own too, the folders to clear by hand are recorded on the server: the look asks for the token to read them with, and the row names them from the server's answer.
+  test("with the files in a bucket of the person's own too, the look asks for the token, the folders are read from the server through the question's answer, and a server that refuses the token holds the bucket's row and the Worker", async () => {
+    const { account, server } = await ownAccount(PLACES.both);
+    await foldersIn(server);
+    const meets = { ...bucketOf(PLACES.both), ...server.meets };
+    const world = await worldOf(account, meets);
+    const asked = await installer.find(KEY, KINDS.domain.where, world.reach, "remove");
+    const answered = asked.state === "choice" ? asked.question.answer(TOKEN_GIVEN) : undefined;
+    if (answered?.ok !== true) throw new Error(`the look asked nothing: ${asked.state}`);
+
+    const run = await removedOwn(account, applyOf(KINDS.domain.confirm), answered.where, meets);
+    const bucket = (done: Removed<Where>): string[] => shown(done).filter((row) => row.startsWith("Bucket |"));
+    const refusing = await ownAccount(PLACES.both);
+    const refused = await removedOwn(refusing.account, applyOf(KINDS.domain.confirm), PLACES.tokened, { ...bucketOf(PLACES.both), ...ownDatabaseOf(OWN_DATABASE, "another-token").meets });
+    const folders = "the install's files are its folders under that one (folder0000000001, pending000000001, removed000000001): remove those folders yourself; an adopted folder may hold others' folders of the same shape, which are not the install's";
+
+    expect([asked.state === "choice" ? asked.question.key : asked.state, bucket(run.done), run.done.ok && run.done.ready, server.fake.ran.some((step) => step.sql.startsWith("SELECT folder FROM sites"))]).toEqual([
+      "database_token",
+      [`Bucket | stay | my-bucket at s3.example.com, under poplin/: your own bucket is left as it is; ${folders}`],
+      true,
+      true,
+    ]);
+    expect([bucket(refused.done), undoneRows(refused.done)]).toEqual([
+      ["Bucket | fail | my-bucket at s3.example.com, under poplin/: the install's folders under that one could not be read from the database that records them: the server refused the token"],
+      ["Bucket | fail", "Worker | not-run"],
+    ]);
+  });
+
+  // Drift: the removal's form, where a permission is added, is named by the records the Worker binds, not by the line, which names no database: a link made of the line asked for the D1 right on an install that has no D1 database.
+  test("a blocked row's way to the token form asks for no D1 right on an install whose records are in a database of the person's own, and asks for it on one whose records are in the database poplin made", async () => {
+    const lacking = { refuse: `DELETE /accounts/${ACCOUNT}/workers/scripts/poplin`, refuseAs: { status: 403, code: 10000 } };
+    const own = await ownAccount(PLACES.install, lacking);
+    const made = await installedAccount("domain", lacking);
+    const keysOf = (address: string): string[] => JSON.parse(decodeURIComponent(new URL(address).searchParams.get("permissionGroupKeys") ?? "[]")).map((right: { readonly key: string }) => right.key);
+    const keys = (done: Removed<Where>): string[] => (done.ok ? done.blocked : []).flatMap((block) => keysOf(block.address));
+    const blockedOwn = await removedOwn(own.account, applyOf(KINDS.domain.confirm), KINDS.domain.where, own.server.meets);
+    const blockedMade = await removed(made, "domain", applyOf(KINDS.domain.confirm));
+
+    expect([undoneRows(blockedOwn.done).includes("Worker | block"), keys(blockedOwn.done).includes("d1"), keys(blockedMade.done).includes("d1")]).toEqual([true, false, true]);
+  });
 });

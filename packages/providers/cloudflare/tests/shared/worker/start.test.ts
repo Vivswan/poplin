@@ -11,7 +11,9 @@ import { type Outside, startInstance } from "../../../src/shared/worker/start";
 import { emptyAccount, KEY_VALUE_START, TOKEN } from "../install/support/fake-install";
 import type { Asked } from "../install/support/replies";
 import { EXAMPLE_ACCOUNT } from "./support/example-bindings";
-import { ADMIN, accessHeaders, api, ask, BINDINGS, cloudflareOf, done, instance, page, publish, send, tokenOf, type World, world } from "./support/install";
+import { createWorker } from "../../../src/shared/worker/worker";
+import { fakeLibsqlOverD1 } from "./support/fake-libsql-d1";
+import { ADMIN, accessHeaders, api, ask, BINDINGS, cloudflareOf, done, instance, OWNER, page, publish, send, tokenOf, type World, world } from "./support/install";
 
 /** A key in the form the reader takes, and nothing like one Cloudflare makes. */
 const KEY = "kept-key-of-the-test";
@@ -305,5 +307,188 @@ describe("an install whose files are in a bucket of the person's own", () => {
     const started = await startInstance(ownEnv(changes), outsideOf(w, []), async () => "a visitor");
 
     expect([started, JSON.stringify(started).includes(OWN_KEY.secret)]).toEqual([{ ok: false, failure }, false]);
+  });
+});
+
+describe("an install whose records are in a database of the person's own", () => {
+  /** The database as the install wrote it onto the Worker. */
+  const OWN_DATABASE = { url: "https://my-database-example.turso.io" } as const;
+
+  /** The token as the install wrote it, in the secret: made up, and no secret of anybody's. */
+  const OWN_TOKEN = "example-database-token";
+
+  /** The bindings of such an install: no database of the install's, the variable, and the token. */
+  function ownEnv(changes: Partial<Record<"DATABASE" | "DATABASE_TOKEN", unknown> & { readonly DB: Parameters<typeof startInstance>[0]["DB"] }> = {}): Parameters<typeof startInstance>[0] {
+    return { ...KEYED, DB: undefined, DATABASE: OWN_DATABASE, DATABASE_TOKEN: OWN_TOKEN, ...changes };
+  }
+
+  /** The server in the runtime, over the tests' own D1 database, which the Worker's own binding of it never reaches here. */
+  function serverOf(token: string = OWN_TOKEN): ReturnType<typeof fakeLibsqlOverD1> {
+    return fakeLibsqlOverD1(BINDINGS.DB, token);
+  }
+
+  // Drift: the Worker reads the server and its token from two variables an install wrote, and reaches the server through the outside. A driver that read D1's binding, or sent no token, would open nothing, or another database, with no line saying why.
+  test("the instance starts on the two variables, brings the server's database to this code's schema and stores its first settings through the server's API, and counts no rows and no bytes of D1", async () => {
+    const server = serverOf();
+    const started = await startInstance(ownEnv(), { ...outsideOf(w, []), database: (request) => server.fetch(request) }, async () => "a visitor");
+    if (!started.ok) throw new Error(`the instance did not start: ${started.failure.kind}`);
+
+    const settings = await started.instance.install.database.readSettings();
+    const stepped = server.ran.filter((sql) => sql.startsWith("INSERT INTO schema_steps")).length;
+
+    expect([settings?.users, stepped > 0, server.ran.some((sql) => /insert into "?settings"?\s/i.test(sql)), started.instance.usage.unwrittenRows?.("2026-11-15"), started.instance.usage.databaseBytes?.()]).toEqual([
+      [OWNER],
+      true,
+      true,
+      { read: 0, written: 0 },
+      undefined,
+    ]);
+  });
+
+  // Drift: an install writes the variable with the Worker and the token in the settings change after it; the variable without the token is an install that stopped between the two, and either in a shape the install
+  // never writes is no install's: each is a Worker that cannot start, and the start says which, with nothing of the token in what it says.
+  test.each([
+    ["the variable without its token", { DATABASE_TOKEN: undefined }, { kind: "unset" }],
+    ["the variable in a shape the install never writes", { DATABASE: { url: 7 } }, { kind: "binding", refused: [{ binding: "DATABASE", refusal: "bad-url" }] }],
+    ["the variable as text", { DATABASE: OWN_DATABASE.url }, { kind: "binding", refused: [{ binding: "DATABASE", refusal: "bad-shape" }] }],
+    ["a token in a shape the install never writes", { DATABASE_TOKEN: "two words" }, { kind: "binding", refused: [{ binding: "DATABASE_TOKEN", refusal: "bad-shape" }] }],
+    ["the variable beside the database poplin made, which says two places for the records", { DB: BINDINGS.DB }, { kind: "binding", refused: [{ binding: "DATABASE", refusal: "beside-DB" }] }],
+    ["neither the variable nor a database of the install's", { DATABASE: undefined }, { kind: "unset" }],
+  ])("%s: the start says so, and nothing of the token is in what it says", async (_name, changes, failure) => {
+    const started = await startInstance(ownEnv(changes), outsideOf(w, []), async () => "a visitor");
+
+    expect([started, JSON.stringify(started).includes(OWN_TOKEN)]).toEqual([{ ok: false, failure }, false]);
+  });
+
+  // Drift: a deployment that changes the bindings alone may reuse the isolate, so an instance built on the first request's bindings would read with a token a repair has replaced, for the life of the isolate.
+  test("an instance started on other database bindings is dropped once the token moves: the next request reads through the server that takes the new token", async () => {
+    const rotated = "rotated-database-token";
+    const [before, after] = [serverOf(OWN_TOKEN), serverOf(rotated)];
+    const byToken = (request: Request): Promise<Response> => (request.headers.get("authorization") === `Bearer ${rotated}` ? after.fetch(request) : before.fetch(request));
+    const worker = createWorker({ ...outsideOf(w, []), cloudflare: async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in")), database: byToken });
+    const session = await accessHeaders(w);
+    const first = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, ownEnv());
+    const second = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, ownEnv({ DATABASE_TOKEN: rotated }));
+
+    expect([first.status, second.status, before.ran.length > 0, after.ran.length > 0]).toEqual([200, 200, true, true]);
+  });
+
+  // Drift: the instance's fingerprint once covered the variables and the secrets alone, so a binding-only deployment that added the database poplin makes beside the person's own, or took the only one away,
+  // kept a started instance on a warm isolate that a cold one would refuse or miss.
+  test("a warm instance is dropped once the database poplin makes is bound beside the person's own, which the start refuses, or the only one is taken away, which the start misses", async () => {
+    const server = serverOf();
+    const worker = createWorker({ ...outsideOf(w, []), cloudflare: async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in")), database: (request) => server.fetch(request) });
+    const session = await accessHeaders(w);
+    const warm = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, ownEnv());
+    const beside = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, ownEnv({ DB: BINDINGS.DB }));
+    const made = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, KEYED);
+    const gone = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, { ...KEYED, DB: undefined });
+
+    expect([warm.status, beside.status, (await beside.text()).includes("DATABASE: beside-DB"), made.status, gone.status, (await gone.text()).includes("not finished")]).toEqual([200, 503, true, 200, 503, true]);
+  });
+
+  // Drift: a changed address dropped the started instance and kept what it held of the settings and the users for the minute a site request trusts them, so site requests mixed the new database's sites with
+  // the old database's settings until the minute ran out. The dashboard reads them anew on every request, so a site request within the minute is what shows the holding.
+  test("a warm instance's held settings go with it: a site request within the minute reads nothing of them anew, and once the address moves, the next one reads them through the new server", async () => {
+    const [first, second] = [serverOf(), serverOf()];
+    const moved = { url: "https://other-database-example.turso.io" } as const;
+    const byAddress = (request: Request): Promise<Response> => (new URL(request.url).origin === moved.url ? second.fetch(request) : first.fetch(request));
+    const worker = createWorker({ ...outsideOf(w, []), cloudflare: async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in")), database: byAddress });
+    const site = "https://notes-page.example.com/";
+    const readsOf = (ran: readonly string[]): number => ran.filter((sql) => /from "?settings"?\b/i.test(sql)).length;
+    const warmed = await ask(worker, site, {}, ownEnv());
+    const warm = readsOf(first.ran);
+    const again = await ask(worker, site, {}, ownEnv());
+    const held = [readsOf(first.ran) - warm, readsOf(second.ran)];
+    // The start on the moved address reads the settings itself; what the site request after it reads is the holding's, which stale settings of the old address would have answered instead.
+    await worker.starting(ownEnv({ DATABASE: moved }));
+    const started = readsOf(second.ran);
+    const moving = await ask(worker, site, {}, ownEnv({ DATABASE: moved }));
+
+    expect([warmed.status, again.status, moving.status, warm > 0, held, started > 0, readsOf(second.ran) - started]).toEqual([404, 404, 404, true, [0, 0], true, 1]);
+  });
+
+  // Drift: a start still on its way on the bindings before landed after a start on the new bindings and filled the isolate's one holding with the old database's settings, which the new bindings' site requests
+  // then read for the minute a holding lasts. Each run keeps its own holding, and a landing start fills the holding of the run it belongs to.
+  test("a start still on its way on the bindings before fills no holding of the run after it: the new bindings' first site request reads its own settings", async () => {
+    const [first, second] = [serverOf(), serverOf()];
+    const moved = { url: "https://other-database-example.turso.io" } as const;
+    const byAddress = (request: Request): Promise<Response> => (new URL(request.url).origin === moved.url ? second.fetch(request) : first.fetch(request));
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The start on the first bindings reads its database, then waits at the gate before it is handed back, as a slow server would hold it.
+    const starting: typeof startInstance = async (env, outside, visitorOf) => {
+      const made = await startInstance(env, outside, visitorOf);
+      if (env.DATABASE === OWN_DATABASE) await gate;
+
+      return made;
+    };
+    const worker = createWorker({ ...outsideOf(w, []), cloudflare: async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in")), database: byAddress }, starting);
+    const site = "https://notes-page.example.com/";
+    const readsOf = (ran: readonly string[]): number => ran.filter((sql) => /from "?settings"?\b/i.test(sql)).length;
+    const pending = ask(worker, site, {}, ownEnv());
+    await worker.starting(ownEnv({ DATABASE: moved }));
+    const started = readsOf(second.ran);
+    release();
+    const landed = await pending;
+    const afterLanding = readsOf(second.ran) - started;
+    const moving = await ask(worker, site, {}, ownEnv({ DATABASE: moved }));
+
+    expect([landed.status, moving.status, afterLanding, readsOf(second.ran) - started]).toEqual([404, 404, 0, 1]);
+  });
+
+  // Drift: a status the server answered was thrown with the body, which a gateway's page may fill with the request it refused, its bearer among it, and a request's failure is noted as a problem with its words.
+  test("a server that answers the start's first read with a status and the request's own bearer in the body stops the start with the status alone", async () => {
+    const echoing = async (request: Request): Promise<Response> => new Response(`refused: ${request.headers.get("authorization")}`, { status: 503 });
+    const thrown: unknown = await startInstance(ownEnv(), { ...outsideOf(w, []), database: echoing }, async () => "a visitor").catch((error: unknown) => error);
+
+    expect([thrown instanceof Error ? thrown.message : thrown, JSON.stringify(thrown instanceof Error ? [thrown.message, thrown.stack] : thrown).includes(OWN_TOKEN)]).toEqual(["the database answered 503", false]);
+  });
+
+  // Drift: the database a request's failure was noted in stayed the last instance's when the bindings moved, so a failed start at the new address wrote the problem into the old database.
+  test("a failed start at a moved address notes nothing in the database the instance before it ran on", async () => {
+    const [first, refusing] = [serverOf(), serverOf("another-token")];
+    const moved = { url: "https://other-database-example.turso.io" } as const;
+    const byAddress = (request: Request): Promise<Response> => (new URL(request.url).origin === moved.url ? refusing.fetch(request) : first.fetch(request));
+    const worker = createWorker({ ...outsideOf(w, []), cloudflare: async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in")), database: byAddress });
+    const session = await accessHeaders(w);
+    const before = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, ownEnv());
+    const ran = first.ran.length;
+    const failed = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, ownEnv({ DATABASE: moved }));
+
+    expect([before.status, failed.status, first.ran.length - ran, refusing.ran]).toEqual([200, 503, 0, []]);
+  });
+
+  // Drift: a failure the server answered under a status of 200, a pipeline's or a statement's, reached the install's problems in the server's own words, which may quote the request and its bearer.
+  test("a server that answers the start's first read with an error in its own words, the bearer among them, stops the start with fixed words, one that gives no answer with the probe's, and the run's stop stays the stop", async () => {
+    const quoting = async (request: Request): Promise<Response> => Response.json({ results: [{ type: "error", error: { message: `refused: ${request.headers.get("authorization")}` } }, { type: "ok", response: { type: "close" } }] });
+    const stopping = async (): Promise<Response> => {
+      const stop = new Error("the run stopped");
+      stop.name = "AbortError";
+      throw stop;
+    };
+    const silent = async (): Promise<Response> => Promise.reject(new TypeError("fetch failed"));
+    const worded: unknown = await startInstance(ownEnv(), { ...outsideOf(w, []), database: quoting }, async () => "a visitor").catch((error: unknown) => error);
+    const unanswered: unknown = await startInstance(ownEnv(), { ...outsideOf(w, []), database: silent }, async () => "a visitor").catch((error: unknown) => error);
+    const stopped: unknown = await startInstance(ownEnv(), { ...outsideOf(w, []), database: stopping }, async () => "a visitor").catch((error: unknown) => error);
+    const messageOf = (thrown: unknown): unknown => (thrown instanceof Error ? thrown.message : thrown);
+
+    expect([messageOf(worded), JSON.stringify(worded instanceof Error ? [worded.message, worded.stack] : worded).includes(OWN_TOKEN), messageOf(unanswered), stopped instanceof Error ? [stopped.name, stopped.message] : stopped]).toEqual([
+      "the database answered an error",
+      false,
+      "no answer from the server",
+      ["AbortError", "the run stopped"],
+    ]);
+  });
+
+  // Drift: a server that refuses the token answers the start's first read with its status; the start passes the database's own failure on, as it does D1's, and the token is in no word of it.
+  test("a server that refuses the token stops the start with the database's refusal, which names the status and nothing of the token", async () => {
+    const server = serverOf("another-token");
+    const thrown: unknown = await startInstance(ownEnv(), { ...outsideOf(w, []), database: (request) => server.fetch(request) }, async () => "a visitor").catch((error: unknown) => error);
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+
+    expect([message.startsWith("the database answered 401"), message.includes(OWN_TOKEN), server.ran]).toEqual([true, false, []]);
   });
 });

@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { type Login, parseLogin } from "@poplin/core/src/auth/logins";
-import { readStored, storeUser } from "../../../../../src/shared/install/upkeep/repair/settings";
+import { d1Records, readStored, storeUser } from "../../../../../src/shared/install/upkeep/repair/settings";
 import { ACCOUNT, type Account, emptyAccount, TOKEN } from "../../support/fake-install";
 import { worldOf } from "../../support/fake-reach";
 import { type Store, storeOf } from "../../support/fake-store";
@@ -37,7 +37,7 @@ describe("the settings an install has stored, read with the token", () => {
   test("the settings of an install that has answered are the ones its own store reads, in two calls that write nothing", async () => {
     const store = await storeOf(OWNER);
     const { world } = await reached(store);
-    const stored = await readStored({ key: TOKEN, fetch: world.reach.fetch }, ASKED);
+    const stored = await readStored(d1Records({ key: TOKEN, fetch: world.reach.fetch }, ASKED));
 
     expect<unknown>(stored.state === "stored" ? stored.settings : stored).toEqual(await store.database.readSettings());
     expect(world.asked.map((entry) => `${entry.method} ${entry.path}`)).toEqual(Array(2).fill(`POST /accounts/${ACCOUNT}/d1/database/database-1/query`));
@@ -67,7 +67,7 @@ describe("the settings an install has stored, read with the token", () => {
   ] as const)("a database that %s is not read as settings", async (_, make, changes, state) => {
     const { world } = await reached(await make(), changes);
 
-    expect(await readStored({ key: TOKEN, fetch: world.reach.fetch }, ASKED)).toMatchObject(state);
+    expect(await readStored(d1Records({ key: TOKEN, fetch: world.reach.fetch }, ASKED))).toMatchObject(state);
     expect(world.asked.filter((entry) => /\b(insert|update|delete|create)\b/i.test(JSON.stringify(entry.body)))).toEqual([]);
   });
 });
@@ -77,9 +77,9 @@ describe("one more user, stored with the token", () => {
   test("the user, the entry of the change, and the mark are one call, whose placeholders are numbered once over all of its statements", async () => {
     const store = await storeOf(OWNER);
     const { world } = await reached(store);
-    const stored = await readStored({ key: TOKEN, fetch: world.reach.fetch }, ASKED);
+    const stored = await readStored(d1Records({ key: TOKEN, fetch: world.reach.fetch }, ASKED));
     const before = world.asked.length;
-    const kept = stored.state === "stored" ? await storeUser(stored.database, LOST, 1_700_000_000_000) : "unread";
+    const kept = stored.state === "stored" ? await storeUser(d1Records({ key: TOKEN, fetch: world.reach.fetch }, ASKED), stored.database, LOST, 1_700_000_000_000) : "unread";
     const sent = world.asked.slice(before).map((entry) => entry.body as { readonly sql: string; readonly params: readonly unknown[] });
     const numbers = [...(sent[0]?.sql.matchAll(/\?(\d+)/g) ?? [])].map((found) => Number(found[1]));
     const [entry] = await store.database.listAudit({ limit: 1 });
@@ -93,9 +93,9 @@ describe("one more user, stored with the token", () => {
   test("an email that is a user already is answered so, and writes no entry", async () => {
     const store = await storeOf(OWNER);
     const { world } = await reached(store);
-    const stored = await readStored({ key: TOKEN, fetch: world.reach.fetch }, ASKED);
+    const stored = await readStored(d1Records({ key: TOKEN, fetch: world.reach.fetch }, ASKED));
 
-    expect(stored.state === "stored" ? await storeUser(stored.database, OWNER, 5) : "unread").toBe("already");
+    expect(stored.state === "stored" ? await storeUser(d1Records({ key: TOKEN, fetch: world.reach.fetch }, ASKED), stored.database, OWNER, 5) : "unread").toBe("already");
     expect((await store.database.listAudit({ limit: 10 })).map((entry) => entry.action)).toEqual(["settings_set"]);
   });
 });

@@ -11,14 +11,14 @@
 // The key's id and secret have no option: a secret on a command line lands in the shell's history. They come from two variables, or two questions.
 // Nothing here logs, and no answer carries the secret.
 
-import { isLoopback } from "@poplin/core/src/api/loopback";
 import type { Given, OptionRow, Question, Read, VariableOnly } from "@poplin/core/src/install/installer";
-import { parseHostname } from "@poplin/core/src/names/hostname";
 import { checkFolderPrefix } from "@poplin/core/src/storage/prefixed";
 import { byteLength, MAX_KEY_BYTES } from "@poplin/core/src/storage/storage";
 import { checkPlace, type S3Place } from "@poplin/core/src/storage/s3/store";
 import * as v from "valibot";
 import type { Bucket } from "../../key/rights";
+import { saidOf, sourceOf } from "../own/answer";
+import { originRefusal, spelledOrigin } from "../own/origin";
 
 /** The two variables the key is read from. */
 export const KEY_VARIABLES = { id: "POPLIN_STORAGE_KEY_ID", secret: "POPLIN_STORAGE_KEY_SECRET" } as const;
@@ -43,9 +43,6 @@ const BUCKET = /^(?!\d+(?:\.\d+){3}$)[a-z0-9](?:[a-z0-9-]|\.(?!\.)){1,61}[a-z0-9
 
 /** The characters a folder's prefix is made of: a command names it as one word with no quoting, so a shell reads it as that word. */
 const PREFIX = /^[A-Za-z0-9._/-]+$/;
-
-/** An IP address, which a Worker cannot fetch from: four numbers, or an IPv6 address. */
-const IP = v.pipe(v.string(), v.ip());
 
 /** A region's name, such as `us-east-1`, `auto`, or `eu-central-003`: a letter first, so no option of a line passes as one. */
 const REGION = /^[a-z][a-z0-9-]{0,31}$/;
@@ -111,7 +108,7 @@ export const FOREIGN_FOLDER_WORDS = "holds an object named in a way the install 
 /** The variable's value: the bucket, where and how it is reached, the folder, and whether uploads go to it straight. */
 const OWN_BUCKET = v.strictObject({
   bucket: v.pipe(v.string(), v.regex(BUCKET)),
-  endpoint: v.pipe(v.string(), v.check((text) => endpointRefusal(text) === undefined), v.transform(originOf)),
+  endpoint: v.pipe(v.string(), v.check((text) => originRefusal(text) === undefined), v.transform(spelledOrigin)),
   region: v.pipe(v.string(), v.regex(REGION)),
   addressing: v.picklist(ADDRESSING_KINDS),
   prefix: v.pipe(v.string(), v.check(isPrefix)),
@@ -162,49 +159,6 @@ export type ReadStorage = { readonly ok: true; readonly value: OwnBucket } | { r
 /** An answer a person gave that is refused, in the one line that says why. */
 interface Refused {
   readonly refused: string;
-}
-
-/**
- * Whether a text is an origin: a scheme and a host, with a port or the scheme's own named or not, in any case, and nothing else, which is a text the parser reads as its origin and a slash. A path, a
- * search, a hash, or a login before the host makes it another text than its own origin.
- */
-function isOrigin(text: string): boolean {
-  if (!URL.canParse(text)) return false;
-
-  const url = new URL(text);
-
-  return (url.protocol === "https:" || url.protocol === "http:") && url.href === `${url.origin}/`;
-}
-
-/** An origin as the parser spells it, the scheme and the host in lowercase and the scheme's own port left out, for a text that is one; any other text as it is, for the refusal to name. */
-function originOf(text: string): string {
-  return isOrigin(text) ? new URL(text).origin : text;
-}
-
-/** Whether a host is an IP address; a URL keeps an IPv6 address in brackets, which are no part of it. */
-function isIpHost(hostname: string): boolean {
-  return v.safeParse(IP, hostname.replace(/^\[|\]$/g, "")).success;
-}
-
-/** Whether a host names the machine itself: the loopback names a URL writes, and any name under `localhost`, which no Worker's fetch reaches. */
-function isLocalHost(hostname: string): boolean {
-  return isLoopback(hostname) || hostname.endsWith(".localhost");
-}
-
-/**
- * Why a text is no endpoint the Worker can reach: no origin, or a host that is no hostname of the internet; an IP address, which a Worker's fetch refuses; or a name of the installing machine, which it never reaches.
- *
- * @returns the refusal, which the line's reader words and the variable's schema refuses on; `undefined` for an endpoint the Worker can reach
- */
-function endpointRefusal(text: string): "endpoint" | "ip" | "local" | undefined {
-  if (!isOrigin(text)) return "endpoint";
-
-  const { hostname } = new URL(text);
-  if (isIpHost(hostname)) return "ip";
-
-  if (isLocalHost(hostname)) return "local";
-
-  return parseHostname(hostname).ok ? undefined : "endpoint";
 }
 
 /** Whether a text is a folder's prefix: a key by core's rules with a slash after it, of the plain characters alone, within its share of a key's bytes, and never empty, since the folder is poplin's alone. */
@@ -294,16 +248,6 @@ export function storageValue(bucket: NamedBucket, directUploads: boolean): OwnBu
   return { ...bucket, direct_uploads: directUploads };
 }
 
-/** One answer as its option or its variable gave it; `undefined` where neither did, or the variable holds nothing. An option with nothing in it is kept, and refused by its own rule. */
-function saidOf(given: Given, answer: (typeof ANSWERS)[keyof typeof ANSWERS]): string | undefined {
-  const typed = given.flags.get(answer.flag.slice(2));
-  if (typeof typed === "string") return typed.trim();
-
-  const held = given.env[answer.variable]?.trim() ?? "";
-
-  return held === "" ? undefined : held;
-}
-
 /** A folder as a person typed it, with its slash at the end put on where it was left off. */
 function prefixOf(typed: string | undefined): string {
   if (typed === undefined) return DEFAULT_BUCKET.prefix;
@@ -327,7 +271,7 @@ interface Rule {
 /** The bucket's options, each with its one rule, in the order a refusal names them. */
 const BUCKET_RULES: Readonly<Record<"bucket" | "endpoint" | "region" | "addressing" | "prefix", Rule>> = {
   bucket: { answer: ANSWERS.bucket, read: (typed) => typed, refusal: (value) => (BUCKET.test(value) ? undefined : WORDS.bucket) },
-  endpoint: { answer: ANSWERS.endpoint, read: originOf, refusal: (value) => endpointWords(value) },
+  endpoint: { answer: ANSWERS.endpoint, read: spelledOrigin, refusal: (value) => endpointWords(value) },
   region: { answer: ANSWERS.region, read: (typed) => typed.toLowerCase(), refusal: (value) => (REGION.test(value) ? undefined : WORDS.region) },
   addressing: { answer: ANSWERS.addressing, read: (typed) => typed, refusal: (value) => (addressingOf(value) === undefined ? WORDS.addressing : undefined) },
   prefix: { answer: ANSWERS.prefix, read: prefixOf, refusal: (value) => (isPrefix(value) ? undefined : WORDS.prefix) },
@@ -335,9 +279,9 @@ const BUCKET_RULES: Readonly<Record<"bucket" | "endpoint" | "region" | "addressi
 
 /** Why an endpoint is refused: not an origin, an IP address, or a local name; `undefined` for one the Worker can reach. */
 function endpointWords(origin: string): string | undefined {
-  const why = endpointRefusal(origin);
+  const why = originRefusal(origin);
 
-  return why === undefined ? undefined : WORDS[why];
+  return why === undefined ? undefined : WORDS[why === "origin" ? "endpoint" : why];
 }
 
 /** Each option of the bucket as the line gave it, read once by its rule; `undefined` where the line gave none. */
@@ -346,7 +290,7 @@ function fieldsOf(given: Given): Fields {
     const typed = saidOf(given, rule.answer);
     if (typed === undefined) return undefined;
 
-    const from = given.flags.has(rule.answer.flag.slice(2)) ? "line" : "variable";
+    const from = sourceOf(given, rule.answer);
     const value = rule.read(typed);
     const refused = rule.refusal(value);
 

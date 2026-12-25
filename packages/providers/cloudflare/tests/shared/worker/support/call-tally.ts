@@ -112,8 +112,8 @@ function talliedBucket(tally: Tally): R2Bucket {
   });
 }
 
-/** The simulated bindings of the tests: the Worker's, with the R2 bucket wrangler.jsonc declares, which every test's install keeps its files in. */
-export type R2Bindings = Bindings & { readonly SITES: R2Bucket };
+/** The simulated bindings of the tests: the Worker's, with the R2 bucket and the D1 database wrangler.jsonc declares, which every test's install keeps its files and its records in. */
+export type R2Bindings = Bindings & { readonly SITES: R2Bucket; readonly DB: D1Database };
 
 /**
  * The bindings with every call to the database and the bucket added to a tally.

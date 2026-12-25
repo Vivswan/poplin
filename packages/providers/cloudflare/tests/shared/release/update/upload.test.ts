@@ -22,6 +22,8 @@ const BUNDLE: CheckedBundle = {
     ],
     crons: [],
   },
+  libsql: true,
+
   module: new TextEncoder().encode("export default {};\n"),
   map: undefined,
 };
@@ -62,6 +64,20 @@ test("a Worker that keeps its files in a bucket of the person's own lacks the bu
   const without = await sentBy({ by: "update" }, [{ name: "DB", type: "d1" }], WITH_BUCKET);
 
   expect([update.put, update.sent, repair.put, repair.sent, without.put]).toEqual([{ ok: true }, [inherited], { ok: true }, [inherited], { ok: false, refusal: "needs_hand" }]);
+});
+
+// Drift: a release of D1 alone passed the bindings check of a Worker whose records are in a database of the person's own, which lacks DB by design, and went in as code that could not start on the database.
+test("a Worker whose records are in a database of the person's own takes no release whose Worker reads none, from an update or a repair; one that reads such a database goes in, and a Worker on D1 takes either", async () => {
+  const bound = [{ name: "DATABASE", type: "json" }, { name: "DATABASE_TOKEN", type: "secret_text" }];
+  const d1Only: CheckedBundle = { ...BUNDLE, libsql: false };
+  const update = await sentBy({ by: "update" }, bound, d1Only);
+  const repair = await sentBy({ by: "repair", first: () => [] }, bound, d1Only);
+  const reads = await sentBy({ by: "update" }, bound);
+  const onD1 = await sentBy({ by: "update" }, [{ name: "DB", type: "d1" }], d1Only);
+
+  const refused = { ok: false, refusal: "no_own_database" };
+
+  expect([update.put, update.sent, repair.put, repair.sent, reads.put, reads.sent.length, onD1.put, onD1.sent.length]).toEqual([refused, [], refused, [], { ok: true }, 1, { ok: true }, 1]);
 });
 
 // Drift: the key makes no database, so the install's own update refuses such a release. A repair that sent it as the update does would have Cloudflare drop the binding, or refuse the upload.

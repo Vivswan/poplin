@@ -134,6 +134,74 @@ describe("LibsqlDriver", () => {
     });
   });
 
+  // Drift: a trial that committed would leave its statements' marks, the schema's version among them, on a database a probe only asks about; one whose ROLLBACK stood under a condition would leave the
+  // transaction open on the stream after a failed statement, and the server's write lock with it.
+  test("a trial goes to the pipeline as BEGIN IMMEDIATE, each statement under the step before it, and ROLLBACK under no condition, then close; it answers each statement and leaves nothing, not even the schema's version", async () => {
+    const sent: Request[] = [];
+    const server = fakeLibsql(PLACE.token);
+    const driver = new LibsqlDriver(PLACE, {
+      fetch: (request) => {
+        sent.push(request.clone());
+
+        return server.fetch(request);
+      },
+    });
+    const version = async (): Promise<unknown> => (await driver.batch([{ sql: "PRAGMA schema_version", params: [] }], { readOnly: true }))[0]?.rows[0]?.schema_version;
+    const tables = async (): Promise<unknown[]> => (await driver.batch([{ sql: "SELECT name FROM sqlite_master WHERE type = 'table'", params: [] }], { readOnly: true }))[0]?.rows.map((row) => row.name) ?? [];
+    const before = [await version(), await tables()];
+    const tried = await driver.trial([{ sql: "CREATE TABLE probe (n INTEGER)", params: [] }, { sql: "INSERT INTO probe (n) VALUES (?1) RETURNING n", params: [7] }]);
+
+    expect([tried, await version(), await tables()]).toEqual([[{ rows: [], changes: 0 }, { rows: [{ n: 7 }], changes: 1 }], ...before]);
+    expect(await sent[2]?.json()).toEqual({
+      baton: null,
+      requests: [
+        {
+          type: "batch",
+          batch: {
+            steps: [
+              { stmt: { sql: "BEGIN IMMEDIATE", args: [] } },
+              { condition: standing(0), stmt: { sql: "CREATE TABLE probe (n INTEGER)", args: [] } },
+              { condition: standing(1), stmt: { sql: "INSERT INTO probe (n) VALUES (?1) RETURNING n", args: [{ type: "integer", value: "7" }] } },
+              { stmt: { sql: "ROLLBACK", args: [] } },
+            ],
+          },
+        },
+        { type: "close" },
+      ],
+    });
+  });
+
+  // Drift: a trial read its statements' outcomes alone, so a ROLLBACK the server failed read as a clean trial, and a BEGIN it failed, with the statements skipped, was thrown as a committed batch with a statement unrun.
+  test.each([
+    ["ROLLBACK", [RAN, RAN, null], [null, null, { message: "cannot rollback - no transaction is active", code: "SQLITE_ERROR" }], /cannot rollback/],
+    ["BEGIN", [null, null, RAN], [{ message: "database is locked", code: "SQLITE_BUSY" }, null, null], /database is locked/],
+    ["no step, one skipped", [RAN, null, RAN], [null, null, null], /did not run whole/],
+  ])("a trial whose server fails %s is thrown as that step's failure, the first in order", async (_name, results, failures, thrown) => {
+    const batch = { type: "ok", response: { type: "batch", result: { step_results: results, step_errors: failures } } };
+    const answered = async (): Promise<Response> => Response.json({ baton: null, base_url: null, results: [batch, { type: "ok", response: { type: "close" } }] });
+    const driver = new LibsqlDriver(PLACE, { fetch: answered });
+
+    await expect(driver.trial([{ sql: "CREATE TABLE probe (n INTEGER)", params: [] }])).rejects.toThrow(thrown);
+  });
+
+  test("a trial whose statement fails is thrown in the server's words, with the transaction ended, and nothing of the statements before it stays; a trial of no statement sends nothing", async () => {
+    const sent: Request[] = [];
+    const server = fakeLibsql(PLACE.token);
+    const driver = new LibsqlDriver(PLACE, {
+      fetch: (request) => {
+        sent.push(request.clone());
+
+        return server.fetch(request);
+      },
+    });
+
+    await expect(driver.trial([{ sql: "CREATE TABLE probe (n INTEGER)", params: [] }, { sql: "INSERT INTO nowhere (n) VALUES (1)", params: [] }])).rejects.toThrow(/no such table: nowhere/);
+    expect(server.ran.map((one) => one.sql)).toEqual(["BEGIN IMMEDIATE", "CREATE TABLE probe (n INTEGER)", "INSERT INTO nowhere (n) VALUES (1)", "ROLLBACK"]);
+    // The next batch takes the write lock at once: the trial's stream holds no transaction.
+    expect(await driver.batch([{ sql: "SELECT name FROM sqlite_master WHERE type = 'table'", params: [] }])).toEqual([{ rows: [], changes: 0 }]);
+    expect([await driver.trial([]), sent.length]).toEqual([[], 2]);
+  });
+
   // Drift: a read-only batch begun IMMEDIATE would wait for the write lock: two page lookups at once would take turns, and a lookup beside a publish would wait for the publish to end.
   // A read transaction begins at its first SELECT, so two readers overlap when the second's SELECT falls between the first's SELECT and COMMIT.
   // The unmarked pair is the control: on the same server a second batch that may write waits, and reads the rows the first wrote.

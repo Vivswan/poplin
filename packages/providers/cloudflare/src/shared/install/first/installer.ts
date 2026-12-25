@@ -1,9 +1,11 @@
 // `poplin install cloudflare`: an install made with an account token, from a terminal, in one run.
 //
-//   the subdomain    the account's own name at workers.dev, read first: left, or made in an account that has none, under the name a person gives
+//   the database     on `--database libsql`, read first and proven to take a write, before anything at Cloudflare changes: a database of the person's own, named in the options; none is made
+//   the subdomain    the account's own name at workers.dev: left, or made in an account that has none, under the name a person gives
 //   the release      releases.json at the project's website, then the release's files, each digest checked
+//   the records      on `--database libsql`, the schema steps the run applies to the person's database, once the subdomain is settled, and the settings it holds
 //   the bucket       made, or left; on `--storage s3` none is made: the files go to a bucket of the person's own, named in the options, whose row says so
-//   the database     made, or left
+//   the database     made, or left, after the bucket, where the records go to the database poplin makes
 //   the Worker       the first upload of the release's files, with every binding stated, and where the install is started for; then its sweep trigger and its free address
 //   the rest         the repair of the install's kind, with the first login: records and routes or forwarders, the login, the variables and the keys, the rules, the Workflow
 //
@@ -21,6 +23,7 @@ import { defaultSettings, type SettingValues } from "@poplin/core/src/records/se
 import { BaseSubdomain } from "cloudflare/resources/workers/scripts/subdomain";
 import { dequal } from "dequal";
 import { homepage } from "../../../../../../cli/package.json";
+import { releaseReads } from "../../release/update/bundle-files";
 import { newestRelease, type Release } from "../../release/update/newest-release";
 import { putCrons, putFirst, readCrons } from "../../release/update/upload";
 import { type AccountAddresses, parseAccountAddresses } from "../../../without-domain/address-layout";
@@ -47,18 +50,35 @@ import {
 import { folderOf, probeOwnBucket } from "../pieces/bucket/probe";
 import { type CloudflareFailure, type CloudflareResult, callCloudflare } from "../client";
 import { holderWords, readHolder, syncDatabase } from "../pieces/database/database";
+import {
+  DATABASE_OPTIONS,
+  DATABASE_TOKEN_OPTIONS,
+  DATABASE_TOKEN_VARIABLE,
+  type DatabaseAnswer,
+  databaseText,
+  type OwnDatabase,
+  placeOf as databasePlaceOf,
+  readDatabaseAnswer,
+  heldToken,
+  readGivenToken,
+  tokenShaped,
+  type RefusedDatabase,
+  tokenQuestion,
+} from "../pieces/database/own-database";
+import { ownRecords, type Probed, writableOf } from "../pieces/database/probe";
 import { makeFreeAddress, readFreeAddress, SUBDOMAIN_ROW } from "../pieces/free-address/free-address";
 import { BY_NAME, INSTALL_OBJECTS } from "../install-objects";
 import { type DomainLayout, parseDomainLayout } from "../../../with-domain/layout";
 import { createPathPlug } from "../../../without-domain/path-plug";
 import type { Mode, Synced } from "../sync";
-import { commandRows, createDomainPlug, lacksRight, type PlacedStorage, rightFor, TOKEN, tokenFacts, tokenForm } from "../../../with-domain/zone-plug";
-import { type Buckets, type Chosen, findInstall, type FolderLook, type Partly, type Place, placeWords, type Records, type Said, type Where } from "./find";
+import { commandRows, createDomainPlug, lacksRight, type PlacedDatabase, type PlacedStorage, rightFor, TOKEN, tokenFacts, tokenForm } from "../../../with-domain/zone-plug";
+import { type Buckets, type Chosen, type Databases, findInstall, type FolderLook, type Partly, type Place, placeWords, type Records as Left, type Said, type Where } from "./find";
 import { removeInstall } from "../upkeep/remove/remove";
 import { placeBinding } from "../kind/started-place";
 import { failureWords, LACKS, lackingOf, rowOf, UNDONE } from "./rows";
 import { repair } from "../upkeep/repair/repair";
-import { readStored, type Untaken } from "../upkeep/repair/settings";
+import { d1Records, readStored, type Records, type Stepped, stepDatabase, type Untaken } from "../upkeep/repair/settings";
+import { OWN_SCHEMA } from "@poplin/core/src/database/open";
 
 /** The name of the install's Worker. */
 const SCRIPT = INSTALL_OBJECTS.worker;
@@ -79,6 +99,7 @@ const OPTIONS: readonly OptionRow[] = [
   { flag: "--account", value: "<id>", about: "Account id, if the token can access several accounts", variable: "POPLIN_ACCOUNT" },
   { flag: "--subdomain", value: "<name>", about: "New workers.dev subdomain, if the account has none", variable: "POPLIN_SUBDOMAIN", work: "install" },
   ...STORAGE_OPTIONS,
+  ...DATABASE_OPTIONS,
 ];
 
 /** What a line of the run says, where no row of a piece's own says it. */
@@ -113,10 +134,26 @@ const WORDS = {
   boundWays: "make it yourself, or bind SITES to the bucket poplin makes on the Worker's Bindings page, then rerun",
   folderUnread: "could not be read:",
   halfKey: "the key's two variables are set together",
+  databaseHeld: "holds an earlier install's records. Rerun with --adopt to take them as they are, or give the install an empty database.",
+  databaseForeign: "holds tables that are not poplin's: give the install an empty database",
+  databaseUnread: "could not be read:",
+  d1Only: "keeps its records in the database poplin makes alone",
+  newerRelease: "a database of your own needs a newer release",
+  removeAndRerun: "remove the Worker at Cloudflare, then run the install again",
+  removeThenWith: "remove the Worker at Cloudflare, then run the install with the poplin of release",
+  unidentifiedRelease: "the standing Worker states no release, so the schema its code keeps is unknown",
+  unlistedRelease: "is one the website lists no schema for",
+  manifestUnread: "has a manifest this poplin does not read",
+  manifestChanged: "has a manifest that is not the one the website published",
+  schemaWay: "run the install with the poplin of that release",
+  another: "its schema does not match this CLI, so no step ran",
+  stepFailed: "failed and was rolled back",
+  usersAfterSteps: "its users are read once its schema steps ran",
+  settingsAnother: "its stored settings are not the ones this build reads",
 } as const;
 
 /** What a run answers that could not start its work, or lost Cloudflare on the way. */
-const UNREACHABLE: Installed = { ok: false, why: "unreachable", words: "Cloudflare or the project website gave no valid response" };
+const UNREACHABLE = { ok: false, why: "unreachable", words: "Cloudflare or the project website gave no valid response" } as const satisfies Installed;
 
 /** What an install makes that no repair does, so that its token needs the permission for it; nothing where the files go to a bucket of the person's own. */
 const MADE_FIRST = ["R2 bucket"] as const;
@@ -131,8 +168,14 @@ const TOKEN_PIECES = {
 /** The option that says the files go to the bucket the install makes, as the help marks the permission that bucket alone needs. */
 const R2_MARK = "--storage r2";
 
+/** The option that says the records go to the database the install makes, as the help marks the permission that database alone needs. */
+const D1_MARK = "--database d1";
+
+/** The piece of a repair that an install whose records are in a database of the person's own has not: the token form asks for no right to one. */
+const OWN_DATABASE_WITHOUT = ["D1 database"] as const;
+
 /** The rows of the repair that this file settles itself, before the upload. */
-const OWN_ROWS: ReadonlySet<string> = new Set(["D1 database", "Bucket"]);
+const OWN_ROWS: ReadonlySet<string> = new Set(["D1 database", "Bucket", "Database"]);
 
 /** How many users of a database a row names before it counts the rest. */
 const NAMED_USERS = 5;
@@ -159,6 +202,27 @@ interface Ready {
 /** Where the files go, with the key where it is a bucket of the person's own: a run refuses such a bucket without one before any piece. */
 type Storing = { readonly kind: "r2"; readonly bound?: Bucket } | { readonly kind: "s3"; readonly bucket: NamedBucket; readonly key: StorageKey };
 
+/** Where the records go, with the token where it is a database of the person's own: a run refuses such a database without one before any piece. */
+type Recording = { readonly kind: "d1" } | { readonly kind: "libsql"; readonly database: OwnDatabase; readonly token: string };
+
+/** The records as a run settled them before the first upload, with the settings an earlier install stored in them: the database poplin makes, by the id the first upload binds, or the person's own, with its token. */
+type MadeRecords =
+  | { readonly kind: "d1"; readonly kept: SettingValues | undefined; readonly databaseId: string | undefined }
+  | { readonly kind: "libsql"; readonly kept: SettingValues | undefined; readonly database: OwnDatabase; readonly token: string };
+
+/** What the first upload binds for the records. */
+function firstOf(records: MadeRecords): FirstMade["records"] {
+  return records.kind === "d1" ? { kind: "d1", databaseId: records.databaseId } : { kind: "libsql", database: records.database };
+}
+
+/** What the finish is told of the records: a database of the person's own with the token the install writes onto the Worker. */
+function placedOf(records: MadeRecords): PlacedDatabase {
+  return records.kind === "d1" ? { kind: "d1" } : { kind: "libsql", database: records.database, held: false, token: records.token };
+}
+
+/** The pieces of a repair the token of one kind of work is not for. */
+type Without = readonly ("Bot settings" | (typeof OWN_DATABASE_WITHOUT)[number])[];
+
 /** What one run gathers. `form` is the address of the token's form, where a permission is added. */
 interface Work {
   readonly mode: Mode;
@@ -170,7 +234,7 @@ interface Work {
   readonly say: (row: Row) => void;
 }
 
-/** A write that was not sent or not taken: Cloudflare's own failure, a release this code cannot place, or a database Cloudflare gave no id for. */
+/** A write that was not sent or not taken: Cloudflare's own failure, a server of the person's own that refused, a release this code cannot place, or a database Cloudflare gave no id for. */
 type NotWritten = Untaken | { readonly ok: false; readonly failure: "needs-hand" | "no-id" };
 
 /** A database that stood before the run: as it was found, what its row says of it, and the settings an earlier install stored in it, which the run mends to; `kept` is `undefined` for one that holds none, or none this code reads. */
@@ -181,18 +245,39 @@ interface Stood {
   readonly after?: Then;
 }
 
-/** The question still open for the key of a bucket of the person's own, where the files go to one and the line gave no whole key; none otherwise, and none for a command that reads no key, a removal. */
+/** The question still open for the token of a database of the person's own, where the records go to one and the line gave no token; none otherwise. */
+function tokenOpen(where: Where): Question<Where> | undefined {
+  if (where.database.kind === "d1" || where.databaseToken !== undefined) return undefined;
+
+  return tokenQuestion((token) => ({ ok: true, where: { ...where, databaseToken: { value: token, from: "line" } } }));
+}
+
+/** A place, or the question for the token it still lacks, with the place beside it: what the key's answer goes on to, so the token is known before the look. */
+function tokened(where: Where): Read<Where> {
+  const token = tokenOpen(where);
+
+  return token === undefined ? { ok: true, where } : { ok: false, why: "open", open: [token], at: where };
+}
+
+/**
+ * The question still open for the key of a bucket of the person's own, where the files go to one and the line gave no whole key; none otherwise, and none for a command that reads no key, a removal.
+ * Its answer asks the token's question where that is open too.
+ */
 function keyOpen(where: Where, given: PartialKey | undefined): Question<Where> | undefined {
   if (given === undefined || where.storage.kind === "r2" || where.storageKey !== undefined) return undefined;
 
-  return keyQuestion(given, (key) => ({ ok: true, where: { ...where, storageKey: key } }));
+  return keyQuestion(given, (key) => tokened({ ...where, storageKey: key }));
 }
 
-/** A place, or the question for the key it still lacks, with the place beside it: a run that stops at the question names the place in the command that goes on. */
+/** A place, or the questions for the key and the token it still lacks, with the place beside them: a run that stops at a question names the place in the command that goes on. */
 function placed(where: Where, given: PartialKey | undefined): Read<Where> {
-  const open = keyOpen(where, given);
+  const key = keyOpen(where, given);
+  if (key === undefined) return tokened(where);
 
-  return open === undefined ? { ok: true, where } : { ok: false, why: "open", open: [open], at: where };
+  // The key's question stands before the token's where both are open, and its answer asks the token's: a run that may not ask learns of both at once.
+  const token = tokenOpen(where);
+
+  return { ok: false, why: "open", open: token === undefined ? [key] : [key, token], at: where };
 }
 
 /**
@@ -272,11 +357,19 @@ function accountChosen(given: Given): Chosen<string> | undefined | Extract<Read<
   return { value: named, from: flag === undefined ? "variable" : "line" };
 }
 
-/** What a line gave beside the place that its own rules take, where the files go as far as the bucket was named among them: what a refusal beside the place carries, so the line that goes on keeps it. */
-function acceptedBeside(account: ReturnType<typeof accountChosen>, subdomain: ReturnType<typeof saidSubdomain>, storage: StorageAnswer | RefusedBucket): Partly {
+/** What a line gave beside the place that its own rules take, where the files and the records go as far as each was named among them: what a refusal beside the place carries, so the line that goes on keeps it. */
+function acceptedBeside(account: ReturnType<typeof accountChosen>, subdomain: ReturnType<typeof saidSubdomain>, storage: StorageAnswer | RefusedBucket, database: DatabaseAnswer | RefusedDatabase): Partly {
   const kept = "refused" in storage ? storage.kept : storage;
+  const records = "refused" in database ? database.kept : database;
 
-  return { account: account !== undefined && "ok" in account ? undefined : account, subdomain: subdomain !== undefined && "ok" in subdomain ? undefined : subdomain, ...(kept === undefined ? {} : { storage: kept }), storageKey: undefined };
+  return {
+    account: account !== undefined && "ok" in account ? undefined : account,
+    subdomain: subdomain !== undefined && "ok" in subdomain ? undefined : subdomain,
+    ...(kept === undefined ? {} : { storage: kept }),
+    ...(records === undefined ? {} : { database: records }),
+    storageKey: undefined,
+    databaseToken: undefined,
+  };
 }
 
 /** What a line gave beside the place, with the place itself where the line named one that parses, so the line that goes on keeps it; a domain that does not parse stays out, its own refusal coming next. */
@@ -292,13 +385,28 @@ function placedBeside(typed: string | undefined, at: Partly): Partly {
 }
 
 /**
- * Read what a person said beside the place, each answer once: the account, the subdomain, where the files go, and the key's two variables; or the first answer that is refused, with every other the rules take beside it,
- * so the line that goes on keeps them.
+ * Why a key given by halves is refused: with the bucket named, the question for the other half follows; with none named, as at a repair, nothing asks, so a half is refused rather than dropped.
+ *
+ * @returns the refusal; `undefined` for a key given whole or not at all, and for a half beside a bucket of the person's own, which the question completes
+ */
+function halfKeyRefusal(key: PartialKey | undefined, storage: StorageAnswer): string | undefined {
+  if (key === undefined || (key.id === undefined) === (key.secret === undefined) || storage.kind !== "r2") return undefined;
+
+  const [set, unset] = key.id === undefined ? [KEY_VARIABLES.secret, KEY_VARIABLES.id] : [KEY_VARIABLES.id, KEY_VARIABLES.secret];
+
+  return `${set} is set and ${unset} is not: ${WORDS.halfKey}`;
+}
+
+/**
+ * Read what a person said beside the place, each answer once: the account, the subdomain, where the files go, the key's two variables, where the records go, and the token's variable; or the first answer that is refused,
+ * with every other the rules take beside it, so the line that goes on keeps them.
  */
 function saidBy(given: Given): { readonly said: Said; readonly key: PartialKey | undefined } | Extract<Read<Where, Partly>, { readonly why: "refused" }> {
-  // A removal reads no key and asks for none: the key's variables, whole or half, are an install's and a repair's.
+  // A removal reads no key and asks for none: the key's variables, whole or half, are an install's and a repair's. The token it reads, for the folders a database of the person's own records.
   const [account, subdomain, storage, key] = [accountChosen(given), saidSubdomain(given), readStorageAnswer(given), given.work === "remove" ? undefined : readGivenKey(given.env)];
-  const at = acceptedBeside(account, subdomain, storage);
+  const database = readDatabaseAnswer(given);
+  const token = givenToken(given, database);
+  const at = acceptedBeside(account, subdomain, storage, database);
   if (account !== undefined && "ok" in account) return { ...account, at };
 
   if (subdomain !== undefined && "ok" in subdomain) return { ...subdomain, at };
@@ -307,22 +415,30 @@ function saidBy(given: Given): { readonly said: Said; readonly key: PartialKey |
 
   if (key !== undefined && "refused" in key) return { ok: false, why: "refused", refused: key.refused, at };
 
-  // With the bucket named, the question for the other half follows; with none named, as at a repair, nothing asks, so a half is refused rather than dropped.
-  const half = key !== undefined && (key.id === undefined) !== (key.secret === undefined);
-  if (half && storage.kind === "r2") {
-    const [set, unset] = key.id === undefined ? [KEY_VARIABLES.secret, KEY_VARIABLES.id] : [KEY_VARIABLES.id, KEY_VARIABLES.secret];
+  if ("refused" in database) return { ok: false, why: "refused", refused: database.refused, at };
 
-    return { ok: false, why: "refused", refused: `${set} is set and ${unset} is not: ${WORDS.halfKey}`, at };
-  }
+  if (typeof token === "object") return { ok: false, why: "refused", refused: token.refused, at };
+
+  const halfKey = halfKeyRefusal(key, storage);
+  if (halfKey !== undefined) return { ok: false, why: "refused", refused: halfKey, at };
 
   const storageKey = key?.id !== undefined && key.secret !== undefined ? { id: key.id, secret: key.secret } : undefined;
+  const databaseToken = token === undefined ? undefined : ({ value: token, from: "variable" } as const);
 
-  return { said: { account, subdomain, storage, storageKey }, key };
+  return { said: { account, subdomain, storage, storageKey, database, databaseToken }, key };
 }
 
-/** What the line gave beside the place, as its rules take it, the key excluded: every refusal keeps it, the place's own refusals too, so the line that goes on keeps the selectors and the storage. */
+/**
+ * The token's variable, as far as the line says the work needs it: checked for an install whose line names a database of the person's own, which the run reads before anything; held as the environment has it
+ * for every other line, whose look learns from the Worker whether the records are read with it, a whole install's check among them, and checks it there.
+ */
+function givenToken(given: Given, database: ReturnType<typeof readDatabaseAnswer>): ReturnType<typeof readGivenToken> {
+  return given.work === "install" && "kind" in database && database.kind === "libsql" ? readGivenToken(given.env) : heldToken(given.env);
+}
+
+/** What the line gave beside the place, as its rules take it, the key and the token excluded: every refusal keeps it, the place's own refusals too, so the line that goes on keeps the selectors, the storage, and the database. */
 function besideOf(beside: ReturnType<typeof saidBy>): Partly | undefined {
-  return "ok" in beside ? beside.at : { ...beside.said, storageKey: undefined };
+  return "ok" in beside ? beside.at : { ...beside.said, storageKey: undefined, databaseToken: undefined };
 }
 
 /** The place the line names, read whole, or refused with what the line gave beside it; the question's own answer, asked again on a refusal, keeps nothing. */
@@ -349,11 +465,12 @@ function read(given: Given): Read<Where, Partly> {
   const { said, key } = beside;
   if (typed !== undefined && typed.trim() !== "") return whereTyped(typed, beside, at);
 
-  // The key's question is named beside the place's, so a run that may not ask learns of both at once; the place's answer asks it again, at the place answered.
-  const keyNamed = keyOpen({ kind: "no-domain", ...said }, key);
+  // The key's and the token's questions are named beside the place's, so a run that may not ask learns of each at once; the place's answer asks them again, at the place answered.
+  const unplaced: Where = { kind: "no-domain", ...said };
+  const named = [keyOpen(unplaced, key), tokenOpen(unplaced)].filter((question) => question !== undefined);
 
   // What the line gave beside the place goes with the question: a stop there repeats the selectors, and the run that goes on asks for the place alone.
-  return { ok: false, why: "open", open: [whichPlace(said, key), ...(keyNamed === undefined ? [] : [keyNamed])], at: said };
+  return { ok: false, why: "open", open: [whichPlace(said, key), ...named], at: said };
 }
 
 /**
@@ -365,31 +482,43 @@ function tokenHelp(work: keyof typeof TOKEN_PIECES): string[] {
   const pieces = TOKEN_PIECES[work];
   const [domain, none] = [tokenFacts("domain", pieces.also, pieces.without), tokenFacts("noDomain", pieces.also, pieces.without)];
   const optional = { domain: domain.tokenOptional.map((one) => one.right), none: none.tokenOptional.map((one) => one.right) };
-  const ownBucket = ownBucketRights(work);
+  const own = work === "install" ? { bucket: { also: [], without: pieces.without }, database: { also: pieces.also, without: [...pieces.without, ...OWN_DATABASE_WITHOUT] } } : { bucket: pieces, database: pieces };
+  const [ownBucket, ownDatabase] = [rightsWhatever(own.bucket), rightsWhatever(own.database)];
   const line = (right: string, where: { readonly domain: readonly string[]; readonly none: readonly string[] }, more: readonly string[]): string => {
     const marks = [...(where.none.includes(right) ? [] : ["--domain"]), ...(where.domain.includes(right) ? [] : ["--no-domain"]), ...more];
 
     return marks.length === 0 ? right : `${right} (${marks.join(", ")})`;
   };
-  const needed = [...new Set([...none.tokenRights, ...domain.tokenRights])].map((right) => line(right, { domain: domain.tokenRights, none: none.tokenRights }, ownBucket.has(right) ? [] : [R2_MARK]));
+  const marksOf = (right: string): string[] => [...(ownBucket.has(right) ? [] : [R2_MARK]), ...(ownDatabase.has(right) ? [] : [D1_MARK])];
+  const needed = [...new Set([...none.tokenRights, ...domain.tokenRights])].map((right) => line(right, { domain: domain.tokenRights, none: none.tokenRights }, marksOf(right)));
 
   return [...needed, ...[...new Set([...optional.none, ...optional.domain])].map((right) => line(right, optional, ["optional"]))];
 }
 
 /**
- * The permissions the token of one kind of work needs whatever the files' place: an install whose files go to a bucket of the person's own makes no bucket, so the bucket's own permission is not among them.
+ * The permissions a token needs for some pieces, of either kind of install: the ones a work needs whatever the files' place, where the pieces leave the bucket out, and whatever the records' place, where they leave the database out.
  *
- * @returns those permissions, of either kind of install; for a repair or a removal every permission of the work, which asks for the same token whatever the files' place
+ * @param pieces - the objects the token is for, told from a repair's: the ones made beside those, and the ones of those it is not for
  */
-function ownBucketRights(work: keyof typeof TOKEN_PIECES): ReadonlySet<string> {
-  const { also, without } = work === "install" ? { also: [], without: TOKEN_PIECES[work].without } : TOKEN_PIECES[work];
-
-  return new Set([...tokenFacts("domain", also, without).tokenRights, ...tokenFacts("noDomain", also, without).tokenRights]);
+function rightsWhatever(pieces: { readonly also: readonly (typeof MADE_FIRST)[number][]; readonly without: Without }): ReadonlySet<string> {
+  return new Set([...tokenFacts("domain", pieces.also, pieces.without).tokenRights, ...tokenFacts("noDomain", pieces.also, pieces.without).tokenRights]);
 }
 
-/** The objects the token of one kind of work is for, told from a repair's: an install whose files go to a bucket of the person's own makes no bucket, so its token is asked for none. */
-function piecesOf(work: keyof typeof TOKEN_PIECES, storage: StorageAnswer): { readonly also: readonly (typeof MADE_FIRST)[number][]; readonly without: readonly "Bot settings"[] } {
-  return work === "install" && storage.kind === "s3" ? { ...TOKEN_PIECES.install, also: [] } : TOKEN_PIECES[work];
+/**
+ * The objects the token of one kind of work is for, told from a repair's: an install whose files go to a bucket of the person's own makes no bucket, so its token is asked for none, and one whose records go to a
+ * database of the person's own has no database at Cloudflare, so its token is asked for none. A repair's and a removal's line names neither place, which their look reads off the Worker: their forms ask for the work's every right.
+ */
+function piecesOf(work: keyof typeof TOKEN_PIECES, beside: Pick<Where, "storage" | "database">): { readonly also: readonly (typeof MADE_FIRST)[number][]; readonly without: Without } {
+  if (work !== "install") return TOKEN_PIECES[work];
+
+  const pieces = beside.storage.kind === "s3" ? { ...TOKEN_PIECES.install, also: [] } : TOKEN_PIECES.install;
+
+  return beside.database.kind === "libsql" ? { ...pieces, without: [...pieces.without, ...OWN_DATABASE_WITHOUT] } : pieces;
+}
+
+/** The token form's address for a removal, by where the Worker's records are, which the removal reads off the Worker: no D1 right for a database of the person's own. */
+function removalFormOf(where: Where): (records: "d1" | "libsql") => string {
+  return (records) => tokenFacts(where.kind === "domain" ? "domain" : "noDomain", MADE_FIRST, records === "libsql" ? OWN_DATABASE_WITHOUT : []).tokenLink;
 }
 
 /** The words of a release this CLI cannot place. They name no command line: the step the CLI names next is the newest poplin's install at the place of the run, with the choices of its line, so a dry run names no live command. */
@@ -401,11 +530,13 @@ const UPDATE_THEN: Then = { step: "repair", poplin: "newest", update: true };
 /** What the row of a database whose users could not be read says to run after: the repair, once the install responds. */
 const REPAIR_THEN: Then = { step: "repair", poplin: "this", update: false };
 
-/** Why a call failed, with nothing Cloudflare said but its status and the numbers of its codes. */
+/** Why a call failed, with nothing Cloudflare said but its status and the numbers of its codes, and nothing a server of the person's own said but fixed words by its status. */
 function whyOf(failure: NotWritten): string {
   if (failure.failure === "refused" || failure.failure === "rate-limited" || failure.failure === "network") return failureWords(failure);
 
   if (failure.failure === "allowance") return WORDS.allowance;
+
+  if (failure.failure === "server") return failure.why;
 
   return failure.failure === "needs-hand" ? NEWER_RELEASE : "Cloudflare returned no database id";
 }
@@ -496,7 +627,7 @@ function targetOf(where: Where, free: FreeAddress, accountId: string): Target | 
 }
 
 /**
- * Settle the account's subdomain, the first piece of a run: left where the account has one, made where it has none.
+ * Settle the account's subdomain, the first piece of a run that writes at Cloudflare: left where the account has one, made where it has none.
  *
  * @returns whether the run goes on; a name Cloudflare gives no account makes nothing and tells no row, and is the question for another
  */
@@ -538,11 +669,11 @@ function stoodWorker(runs: string | undefined, newest: string): string {
   return `${SCRIPT}, runs ${runs}; ${newest} ${WORDS.out} ${WORDS.updates} ${WORDS.deploys}`;
 }
 
-/** What an install made before its first upload, and the first upload states: the Worker's name, where the files go, the database, and whether the logs are kept. */
+/** What an install made before its first upload, and the first upload states: the Worker's name, where the files go, where the records go, and whether the logs are kept. */
 interface FirstMade {
   readonly standing: boolean;
   readonly files: { readonly kind: "r2"; readonly bucket: string } | { readonly kind: "s3"; readonly storage: OwnBucket };
-  readonly databaseId: string | undefined;
+  readonly records: { readonly kind: "d1"; readonly databaseId: string | undefined } | { readonly kind: "libsql"; readonly database: OwnDatabase };
   readonly logsKept: boolean;
 }
 
@@ -571,14 +702,16 @@ async function workerPieces(work: Work, target: Target, release: Release, made: 
     { object: "Worker", detail: made.standing ? stoodWorker(work.place.runs, bundle.version) : `${SCRIPT}, runs ${bundle.version}`, ...(made.standing && isAbove(bundle.version, work.place.runs ?? bundle.version) ? { after: UPDATE_THEN } : {}) },
     made.standing ? async () => ({ ok: true, value: true }) : undefined,
     async () => {
-      if (made.databaseId === undefined) return { ok: false, failure: "no-id" };
+      if (made.records.kind === "d1" && made.records.databaseId === undefined) return { ok: false, failure: "no-id" };
 
       const place = placeBinding(target.kind === "domain" ? { kind: "domain", domain: target.layout.domain } : { kind: "no-domain" });
-      // The bucket of the person's own is stated by the first upload too: a look between the upload and the finish then finds an install started, not a Worker that lost its bucket.
+      // The bucket and the database of the person's own are stated by the first upload too: a look between the upload and the finish then finds an install started, not a Worker that lost its bucket or its database.
       const storage = made.files.kind === "s3" ? [{ name: INSTALL_OBJECTS.storageBinding, type: "json", json: made.files.storage }] : [];
+      const database = made.records.kind === "libsql" ? [{ name: INSTALL_OBJECTS.ownDatabaseBinding, type: "json", json: made.records.database }] : [];
       const bucket = made.files.kind === "r2" ? made.files.bucket : undefined;
+      const databaseId = made.records.kind === "d1" ? made.records.databaseId : undefined;
 
-      return putFirst(connection, worker, bundle, { bindings: [...release.first({ script: SCRIPT, bucket, databaseId: made.databaseId }), place, ...storage], logsKept: made.logsKept });
+      return putFirst(connection, worker, bundle, { bindings: [...release.first({ script: SCRIPT, bucket, databaseId }), place, ...storage, ...database], logsKept: made.logsKept });
     },
   );
   if (!uploaded) return false;
@@ -614,9 +747,9 @@ async function workerPieces(work: Work, target: Target, release: Release, made: 
  * @param kept - the settings such a database holds; `undefined` for a database the Worker stores its first settings in
  * @returns whether Cloudflare answered; its rows are added to the run, but the database's, which stands by now
  */
-async function finish(work: Work, target: Target, login: Login, kept: SettingValues | undefined, reach: Reach, storage: PlacedStorage): Promise<boolean> {
+async function finish(work: Work, target: Target, login: Login, kept: SettingValues | undefined, reach: Reach, own: { readonly storage: PlacedStorage; readonly database: PlacedDatabase }): Promise<boolean> {
   const settings = kept ?? defaultSettings({ installer: login });
-  const parts = { script: SCRIPT, first: { login: settings.users[0] ?? login, accountId: work.place.accountId }, storage, fetch: reach.fetch, now: reach.now, sleep: reach.sleep, ride: work.place.connection.ride, stopped: reach.stopped };
+  const parts = { script: SCRIPT, first: { login: settings.users[0] ?? login, accountId: work.place.accountId }, ...own, fetch: reach.fetch, now: reach.now, sleep: reach.sleep, ride: work.place.connection.ride, stopped: reach.stopped };
   const plug = target.kind === "domain" ? createDomainPlug({ ...parts, layout: target.layout }) : createPathPlug({ ...parts, layout: target.layout });
   const reading = await (work.mode === "plan" ? plug.check(work.place.connection.key, async () => settings) : plug.repair(work.place.connection.key, async () => settings));
   if (!reading.ok && reading.refusal === "unreachable") return false;
@@ -703,7 +836,7 @@ async function stoodDatabase(work: Work, adopted: boolean): Promise<Stood | unde
     return false;
   }
 
-  const stored = holder.value === "poplin" ? await readStored(connection, { accountId, databaseId: found.id }) : undefined;
+  const stored = holder.value === "poplin" ? await readStored(d1Records(connection, { accountId, databaseId: found.id })) : undefined;
   if (stored?.state === "unread") return failed(work, "D1 database", name, stored.failure);
 
   const said = [...(adopted ? [holderWords(holder.value)] : []), ...(stored?.state === "another" ? [unreadUsers()] : [])];
@@ -812,6 +945,13 @@ function storingOf(where: Where): Storing | undefined {
   return where.storageKey === undefined ? undefined : { kind: "s3", bucket: where.storage.bucket, key: where.storageKey };
 }
 
+/** Where the records go, with the token of a database of the person's own; `undefined` for such a database whose token is not known yet. */
+function recordingOf(where: Where): Recording | undefined {
+  if (where.database.kind === "d1") return where.database;
+
+  return where.databaseToken === undefined ? undefined : { kind: "libsql", database: where.database.database, token: where.databaseToken.value };
+}
+
 /** How a look reads the account's buckets: an install on the bucket poplin makes needs them; a removal wants them, for what a gone Worker may have left; a repair, and an install on a bucket of the person's own, read none. */
 function bucketsRead(work: "install" | "repair" | "remove", where: Where): Buckets {
   if (work === "remove") return "wanted";
@@ -819,77 +959,368 @@ function bucketsRead(work: "install" | "repair" | "remove", where: Where): Bucke
   return work === "install" && where.storage.kind === "r2" ? "needed" : "none";
 }
 
+/** How a look reads the account's databases: every run needs them, but an install on a database of the person's own, which has none at Cloudflare. */
+function databasesRead(work: "install" | "repair" | "remove", where: Where): Databases {
+  return work === "install" && where.database.kind === "libsql" ? "none" : "needed";
+}
+
+/**
+ * The question for the token of a database of the person's own, at the look of a repair or a removal: a repair reads the records with it, and a removal the folders of a bucket of the person's own; an install asks for it itself.
+ *
+ * @returns the question, where the Worker's records are in such a database, the work reads them, and the line gave no token; else `undefined`
+ */
+function tokenAsked(work: "install" | "repair" | "remove"): NonNullable<Parameters<typeof findInstall>[3]["tokenQuestion"]> {
+  return (where, stood, at) => {
+    if (stood.recorded?.kind !== "libsql") return undefined;
+
+    // An install asks for the token itself, at a started Worker and a new one; at a whole one the command's check of the install reads the records, as a repair does. A removal reads the folders of a bucket of
+    // the person's own from the records, at a whole Worker and a started one; a repair reads them at a whole one.
+    const reads = work === "remove" ? stood.stored?.kind === "s3" : at === "whole";
+    if (!reads) return undefined;
+
+    // The variable's token is checked here, where the records are first read with it: a text of no token's shape is asked for anew, and the run that asks nothing is told what the variable holds.
+    const held = where.databaseToken;
+    if (held !== undefined && (held.from === "line" || tokenShaped(held.value))) return undefined;
+
+    return tokenQuestion((token) => ({ ok: true, where: { ...where, databaseToken: { value: token, from: "line" } } }), held === undefined ? "set" : "reset");
+  };
+}
+
+/** The look into a database of the person's own, before an install: absent for a run that goes to D1, that has no token yet, or that is no install. */
+function heldDatabaseOf(where: Where, reach: Reach, work: "install" | "repair" | "remove"): ((resumed: boolean) => Promise<FolderLook>) | undefined {
+  const recording = recordingOf(where);
+  if (work !== "install" || recording === undefined || recording.kind !== "libsql") return undefined;
+
+  return async (resumed) => {
+    const tables = await writableOf(databasePlaceOf(recording.database, recording.token), reach);
+    const name = databaseText(recording.database);
+    // A resumed install's own records hold the database, which stops nothing; a fresh one takes an earlier install's records only once a person said to.
+    if (tables.kind === "empty" || (tables.kind === "held" && resumed)) return { kind: "empty" };
+
+    if (tables.kind === "held") return { kind: "held", words: `${name} ${WORDS.databaseHeld}` };
+
+    return { kind: "unread", words: `${name}${refusedWordsOf(tables)}` };
+  };
+}
+
+/**
+ * What the look found: nothing; a started install, with the release its standing Worker states, where it states one; or a leftover a person said to take, with whether the look showed records in the person's database,
+ * since a yes to a leftover bucket alone covers none written since.
+ */
+type Taking = { readonly state: "none" } | { readonly state: "started"; readonly runs: string | undefined } | { readonly state: "adopted"; readonly recordsSeen: boolean };
+
+/** What the look found, as the run takes it. */
+function takingOf(found: Startable<Place, Where>): Taking {
+  if (found.state === "none") return { state: "none" };
+
+  return found.state === "started" ? { state: "started", runs: found.place.runs } : { state: "adopted", recordsSeen: found.place.recordsSeen };
+}
+
+/**
+ * The row that fails the run on the database before anything is made: tables that are not poplin's, no answer, no write taken with the token, or records the look did not see; `undefined` for a database the run takes.
+ *
+ * Records written since the look are an earlier install's all the same: taken on a person's word alone, as the look takes them with `adopted` where it showed them, or as a `started` run's own.
+ */
+function databaseRefusal(tables: Probed, name: string, taking: Taking): Row | undefined {
+  if (tables.kind === "empty") return undefined;
+
+  if (tables.kind === "held") return taking.state === "started" || (taking.state === "adopted" && taking.recordsSeen) ? undefined : { object: "Database", state: "fail", detail: `${name} ${WORDS.databaseHeld}` };
+
+  return { object: "Database", state: "fail", detail: `${name}: ${tables.kind === "foreign" ? WORDS.databaseForeign : tables.why}` };
+}
+
+/** What the look says after the database's name of one it refuses: tables that are not poplin's, no answer with why, or no write taken with the token with why. */
+function refusedWordsOf(tables: Exclude<Probed, { readonly kind: "empty" | "held" }>): string {
+  if (tables.kind === "foreign") return ` ${WORDS.databaseForeign}`;
+
+  return tables.kind === "unread" ? ` ${WORDS.databaseUnread} ${tables.why}` : `: ${tables.why}`;
+}
+
+/** The row of the schema steps of a database of the person's own, after the install read how it stands or ran them; none for a database at this code's schema. */
+function stepsRow(stepped: Stepped, name: string): Row | undefined {
+  if (stepped.state === "current") return undefined;
+
+  if (stepped.state === "behind") return { object: "Database steps", state: stepped.from === 0 ? "make" : "change", detail: `${name}: schema ${stepped.from} to ${OWN_SCHEMA}` };
+
+  if (stepped.state === "another") return { object: "Database steps", state: "block", detail: `${name}: ${WORDS.another}` };
+
+  if (stepped.state === "failed") return { object: "Database steps", state: "fail", detail: `${name}: step ${stepped.step} ${WORDS.stepFailed}` };
+
+  return { object: "Database steps", state: "fail", detail: `${name}: ${whyOf(stepped.failure)}` };
+}
+
+/** A database of the person's own the preflight proved, and whether an earlier install's records are in it; its place and its name are the recording's. */
+interface Proven {
+  readonly recording: Extract<Recording, { readonly kind: "libsql" }>;
+  readonly held: boolean;
+}
+
+/**
+ * Read a database of the person's own and prove the token writes it, before anything at Cloudflare is written: a database that does not answer, holds tables that are not poplin's, takes no write, or holds records
+ * the run may not take fails the run on its row, and nothing is made beside it. No row is told for one the run takes: its rows come with its steps, once the subdomain is settled.
+ *
+ * @param taking - what the look found, `none`, `started` for the run's own records, or `adopted` for a leftover a person said to take, whether the look showed records in this database, and the standing Worker's release
+ * @param release - the release this run uploads, whose website lists every release's schema
+ * @returns the database, proven; `undefined` where its row stopped the run; `unreachable` where the website's page for the standing Worker's release did not answer
+ */
+async function ownDatabasePreflight(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, reach: Reach, taking: Taking, release: Release): Promise<Proven | undefined | "unreachable"> {
+  // The CLI brings the database to its own schema, which the Worker's code must read and reach: the release this run uploads, or the one a standing Worker keeps running, says both or the run stops.
+  const keeps = taking.state === "started" ? await standingKeeps(reach, release, taking.runs) : uploadKeeps(release);
+  if (keeps === "unreachable") return keeps;
+
+  if (!releaseAgreed(work, recording, keeps)) return undefined;
+
+  const name = databaseText(recording.database);
+  const place = databasePlaceOf(recording.database, recording.token);
+  const tables = await writableOf(place, reach);
+  const refused = databaseRefusal(tables, name, taking);
+  if (refused !== undefined) {
+    note(work, refused);
+
+    return undefined;
+  }
+
+  return { recording, held: tables.kind === "held" };
+}
+
+/**
+ * The rows of a database of the person's own, once the subdomain is settled: the database, the settings an earlier install stored in it where it holds poplin's records, and its schema steps, which the run applies
+ * and a dry run reads.
+ *
+ * @returns what the Worker is told of the database, and the settings it holds for the finish; `undefined` where its row stopped the run
+ */
+async function ownDatabaseRecords(work: Work, proven: Proven, reach: Reach): Promise<MadeRecords | undefined> {
+  const { database, token } = proven.recording;
+  const name = databaseText(database);
+  // The steps run before the records are read: an earlier install's settings at an older schema read as another build's until the run brings the database to this code's, which a dry run cannot.
+  const records = ownRecords(databasePlaceOf(database, token), reach);
+  const stepped = await stepDatabase(records, { mode: work.mode, now: reach.now() });
+  const steps = stepsRow(stepped, name);
+  // A database at a schema this code does not read, a step that failed, or a server that stopped answering: the steps' row says so, and the records are not read behind it.
+  if (stepped.state !== "current" && stepped.state !== "behind") {
+    note(work, { object: "Database", state: "leave", detail: name });
+    if (steps !== undefined) note(work, steps);
+
+    return undefined;
+  }
+
+  const held = await recordsHeld(records, proven.held, { mode: work.mode, pending: stepped.state === "behind" }, name);
+  // The steps' row stands beside a settings row that stops the run: the steps a run applied are a change of the database, which the row says.
+  if ("object" in held) {
+    note(work, held);
+    if (steps !== undefined) note(work, steps);
+
+    return undefined;
+  }
+
+  note(work, { object: "Database", state: "leave", detail: held.kind === "deferred" ? `${name} (${WORDS.usersAfterSteps})` : name });
+  if (steps !== undefined && !note(work, steps)) return undefined;
+
+  return { kind: "libsql", kept: held.kind === "read" ? held.settings : undefined, database, token };
+}
+
+/** The settings a database of the person's own holds for the install: read; absent, in a database no install stored any in; or deferred, to be read by the run once its steps ran, which a dry run cannot. */
+type HeldRecords = { readonly kind: "read"; readonly settings: SettingValues } | { readonly kind: "absent" } | { readonly kind: "deferred" };
+
+/**
+ * What a database of the person's own holds for the install, once its steps' standing is read: the settings an earlier install stored, where it holds poplin's records; or the row that says why they are not read.
+ *
+ * Settings another build wrote, at this code's schema, are ones the Worker refuses to start on, so they block the run; a dry run with steps still to run cannot read them yet, and defers them instead.
+ *
+ * @param held - whether the database holds poplin's records, by its tables
+ * @param standing - whether the run reads alone, and whether steps are still to run
+ * @returns the settings as read, absent, or deferred; or the row of a database that did not answer, or holds settings this build does not read
+ */
+async function recordsHeld(records: Records, held: boolean, standing: { readonly mode: Mode; readonly pending: boolean }, name: string): Promise<HeldRecords | Row> {
+  if (!held) return { kind: "absent" };
+
+  const stored = await readStored(records);
+  if (stored.state === "unread") return { object: "Database", state: "fail", detail: `${name}: ${whyOf(stored.failure)}` };
+
+  if (stored.state === "stored") return { kind: "read", settings: stored.settings };
+
+  if (stored.state === "none") return { kind: "absent" };
+
+  return standing.mode === "plan" && standing.pending ? { kind: "deferred" } : { object: "Database", state: "block", detail: `${name}: ${WORDS.settingsAnother}` };
+}
+
 /** The look into the folder of a bucket of the person's own, before an install: absent for a run that goes to R2, that has no key yet, or that is no install. */
-function heldFolderOf(where: Where, reach: Reach, work: "install" | "repair" | "remove"): ((resumed: boolean, records: Records) => Promise<FolderLook>) | undefined {
+function heldFolderOf(where: Where, reach: Reach, work: "install" | "repair" | "remove"): ((resumed: boolean, left: Left) => Promise<FolderLook>) | undefined {
   const storing = storingOf(where);
   if (work !== "install" || storing === undefined || storing.kind !== "s3") return undefined;
 
-  return async (resumed, records) => {
+  return async (resumed, left) => {
     const folder = await folderOf(storing.bucket, storing.key, reach);
     if (folder.kind === "empty") return folder;
 
     // Beside records left behind, the folder is where those records say the install's files are: an install that takes the records takes the folder with them, not another.
-    if (folder.kind === "held") return { kind: "held", words: `${bucketText(storing.bucket)} ${records.database ? WORDS.folderHeldRecords : WORDS.folderHeld}` };
+    if (folder.kind === "held") return { kind: "held", words: `${bucketText(storing.bucket)} ${left.database ? WORDS.folderHeldRecords : WORDS.folderHeld}` };
 
     if (folder.kind === "unread") return { kind: "unread", words: `${bucketText(storing.bucket)} ${WORDS.folderUnread} ${folder.why}` };
 
     // A fresh install picks another folder; a resumed one cannot, its own objects being in this one, nor can one that takes records left behind, which name this folder: for those the object goes, named.
-    return { kind: "unread", words: `${bucketText(storing.bucket)} ${resumed || records.database ? foreignObjectWords(folder.key) : FOREIGN_FOLDER_WORDS}` };
+    return { kind: "unread", words: `${bucketText(storing.bucket)} ${resumed || left.database ? foreignObjectWords(folder.key) : FOREIGN_FOLDER_WORDS}` };
   };
+}
+
+/**
+ * What the code the Worker runs, or will run, keeps: the release by name, the schema it keeps a database at, whether its Worker reads a database of the person's own, and the way past one that does not; or
+ * why none of that is known, which is the row that stops the run.
+ */
+type Keeps =
+  | { readonly read: true; readonly named: string; readonly schema: number; readonly libsql: boolean; readonly way: string }
+  | { readonly read: false; readonly why: string };
+
+/** What the release this run uploads keeps, by the manifest the run checked already. */
+function uploadKeeps(release: Release): Keeps {
+  return { read: true, named: `the newest release ${release.bundle.version}`, schema: release.schema, libsql: release.bundle.libsql, way: WORDS.newerRelease };
+}
+
+/**
+ * The way past a standing release the run cannot go on with: remove the Worker and install again, which uploads the newest release. Where the newest reads no such database either, that install would stop
+ * at once, so the way is a newer release; where it keeps a database at another schema than this CLI's, that install would stop on the schema, so the way is the install with the newest release's own poplin.
+ */
+function wayPast(release: Release): string {
+  if (!release.bundle.libsql) return WORDS.newerRelease;
+
+  return release.schema === OWN_SCHEMA ? WORDS.removeAndRerun : `${WORDS.removeThenWith} ${release.bundle.version}`;
+}
+
+/**
+ * What a standing Worker's release keeps: its schema by the website's pin for it, and whether its Worker reads a database of the person's own by its manifest, the one the run checked already where the
+ * standing release is the newest, else the one fetched from its own page and checked against the pin's digest. The Worker's own DATABASE binding proves nothing: the install writes it before the Worker starts.
+ *
+ * @param runs - the release the Worker's own binding states, as the look read it; `undefined` for a Worker that states none
+ * @returns what the release keeps, or why it is not known; `unreachable` where the page did not answer
+ */
+async function standingKeeps(reach: Reach, release: Release, runs: string | undefined): Promise<Keeps | "unreachable"> {
+  const way = wayPast(release);
+  if (runs === undefined) return { read: false, why: `${WORDS.unidentifiedRelease}: ${way}` };
+
+  const named = `the standing Worker's release ${runs}`;
+  const pin = Object.hasOwn(release.pins, runs) ? release.pins[runs] : undefined;
+  if (pin === undefined) return { read: false, why: `${named} ${WORDS.unlistedRelease}: ${way}` };
+
+  const known = { read: true, named, schema: pin.schema, way } as const;
+  if (runs === release.bundle.version) return { ...known, libsql: release.bundle.libsql };
+
+  const manifest = await releaseReads({ fetch: reach.fetch }, runs, pin);
+  if (manifest.ok) return { ...known, libsql: manifest.libsql };
+
+  if (manifest.why === "unreachable") return manifest.why;
+
+  return { read: false, why: manifest.why === "needs_hand" ? `${named} ${WORDS.manifestUnread}: ${WORDS.schemaWay}` : `${named} ${WORDS.manifestChanged}: ${way}` };
+}
+
+/**
+ * Whether the code the Worker runs, or will run, reads a database of the person's own, and keeps a database at this CLI's schema, which the run brings that database to. A release of D1 alone, one at
+ * another schema, or one whose code keeps nobody knows what, is the row that stops the run: the Worker could not start on the database after it.
+ */
+function releaseAgreed(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, keeps: Keeps): boolean {
+  const name = databaseText(recording.database);
+  const blocked = (why: string): boolean => note(work, { object: "Database steps", state: "block", detail: `${name}: ${why}` });
+  if (!keeps.read) return blocked(keeps.why);
+
+  if (!keeps.libsql) return blocked(`${keeps.named} ${WORDS.d1Only}: ${keeps.way}`);
+
+  return keeps.schema === OWN_SCHEMA || blocked(`this CLI keeps a database at schema ${OWN_SCHEMA}, and ${keeps.named} keeps a database at schema ${keeps.schema}: ${WORDS.schemaWay}`);
+}
+
+/**
+ * The database poplin makes, read where one stood before the run, on an adopted leftover or a started install whose records go to it; `undefined` where the account has none to read, or the records go elsewhere.
+ * A database that is somebody else's stops the run before anything is made beside it, as `false`. One this run makes holds nothing to read.
+ */
+async function leftOf(work: Work, recording: Recording, state: Taking["state"]): Promise<Stood | undefined | false> {
+  return recording.kind === "d1" && state !== "none" ? stoodDatabase(work, state === "adopted") : undefined;
+}
+
+/** Where the files go, as the first upload and the finish are told: the person's bucket, or the one poplin makes. */
+function filesOf(storage: PlacedStorage): FirstMade["files"] {
+  return storage.kind === "s3" ? { kind: "s3", storage: storage.bucket } : { kind: "r2", bucket: INSTALL_OBJECTS.bucket };
 }
 
 /**
  * Make what the install's own repair cannot: the account's subdomain, the bucket, the database, and the Worker with its trigger and its address. Each stops the ones after it.
  *
  * @param where - the place of the run, which the question for another subdomain is asked at
- * @returns `false` once a piece stopped the run; the question for a subdomain where the one named is taken; else the settings a database that stood before the run holds, which the install is finished to, and where the files go
+ * @returns `false` once a piece stopped the run; the question for a subdomain where the one named is taken; the website unreachable; else the settings a database that stood before the run holds, which the
+ *   install is finished to, and where the files go
  */
 async function madeFirst(
   work: Work,
   ready: Ready,
   where: Where,
   login: Login,
-  stood: { readonly standing: boolean; readonly adopted: boolean; readonly storing: Storing; readonly reach: Reach },
-): Promise<false | Unanswered<Where> | { readonly kept: SettingValues | undefined; readonly storage: PlacedStorage }> {
-  const { connection, accountId } = work.place;
-  const { standing } = stood;
+  stood: { readonly taking: Taking; readonly storing: Storing; readonly recording: Recording; readonly reach: Reach },
+): Promise<false | Unanswered<Where> | typeof UNREACHABLE | { readonly kept: SettingValues | undefined; readonly storage: PlacedStorage; readonly database: PlacedDatabase }> {
+  const { recording } = stood;
   const { free, target, release } = ready;
-  // A database that is somebody else's stops the run before anything is made beside it. One this run makes holds nothing to read.
-  const left = stood.adopted || standing ? await stoodDatabase(work, stood.adopted) : undefined;
+  const standing = stood.taking.state === "started";
+  const adopted = stood.taking.state === "adopted";
+  const left = await leftOf(work, recording, stood.taking.state);
   if (left === false) return false;
+
+  // A database of the person's own is read and proven to take a write before anything at Cloudflare is written, so one that stops the run leaves the account as it was; its steps run once the subdomain is settled,
+  // so the question for another name meets no records of this run's own.
+  const proven = recording.kind === "libsql" ? await ownDatabasePreflight(work, recording, stood.reach, stood.taking, release) : "made";
+  if (proven === undefined) return false;
+
+  if (proven === "unreachable") return UNREACHABLE;
 
   const named = await freeAddressPiece(work, free, where);
   if (named !== true) return named;
 
-  const storage = await storagePiece(work, stood.storing, stood.adopted, stood.reach);
+  const own = proven === "made" ? proven : await ownDatabaseRecords(work, proven, stood.reach);
+  if (own === undefined) return false;
+
+  const storage = await storagePiece(work, stood.storing, adopted, stood.reach);
   if (storage === undefined) return false;
 
-  // A database that was found and read is left as it is: it is not looked for again.
-  const database = left?.found ?? (await syncDatabase(connection, accountId, work.mode));
-  if (!synced(work, "D1 database", left?.detail ?? INSTALL_OBJECTS.database, database, left?.after)) return false;
+  // The database poplin makes comes after the bucket, as it always has; the person's own is settled before it.
+  const records = own === "made" ? await madeDatabase(work, left) : own;
+  if (records === undefined) return false;
 
-  const users = keptUsersRow(login, left?.kept);
+  const users = keptUsersRow(login, records.kept);
   if (users !== undefined) note(work, users);
 
   // A database that stood before the run holds the setting of the logs the Worker goes on with; a new install starts with them kept.
-  const logsKept = left?.kept?.provider_logs ?? true;
-  const files = storage.kind === "s3" ? { kind: "s3" as const, storage: storage.bucket } : { kind: "r2" as const, bucket: INSTALL_OBJECTS.bucket };
-  const made: FirstMade = { standing, files, databaseId: database.ok ? database.id : undefined, logsKept };
+  const logsKept = records.kept?.provider_logs ?? true;
+  const made: FirstMade = { standing, files: filesOf(storage), records: firstOf(records), logsKept };
 
-  return (await workerPieces(work, target, release, made)) && { kept: left?.kept, storage };
+  return (await workerPieces(work, target, release, made)) && { kept: records.kept, storage, database: placedOf(records) };
 }
 
 /**
- * Make the install, or with a dry run say what a run would make. A run whose files go to a bucket of the person's own asks for its key before anything, where the line gave none.
+ * The row of the database poplin makes: made, or left as it stood before the run.
  *
- * @param given - the place the line named, which the look held a started install to; the files of one go where its Worker says, the bucket's jurisdiction included, which the line's words do not carry
+ * @param left - the database that stood before the run, read; `undefined` where the account has none, or the run was not to look
+ * @returns the settings it holds, what the first upload binds, and what the Worker is told; `undefined` where its row stopped the run
+ */
+async function madeDatabase(work: Work, left: Stood | undefined): Promise<MadeRecords | undefined> {
+  const { connection, accountId } = work.place;
+  // A database that was found and read is left as it is: it is not looked for again.
+  const database = left?.found ?? (await syncDatabase(connection, accountId, work.mode));
+  if (!synced(work, "D1 database", left?.detail ?? INSTALL_OBJECTS.database, database, left?.after)) return undefined;
+
+  return { kind: "d1", kept: left?.kept, databaseId: database.ok ? database.id : undefined };
+}
+
+/**
+ * Make the install, or with a dry run say what a run would make. A run whose files go to a bucket of the person's own asks for its key before anything, where the line gave none, and one whose records go to a database
+ * of the person's own for its token.
+ *
+ * @param given - the place the line named, which the look held a started install to; the files and the records of one go where its Worker says, the bucket's jurisdiction included, which the line's words do not carry
  */
 async function install(found: Startable<Place, Where>, given: Where, login: Login, run: Run, reach: Reach, say: (row: Row) => void): Promise<Installed | Unanswered<Where>> {
-  const where: Where = found.state === "started" ? { ...given, storage: found.where.storage } : given;
+  const where: Where = found.state === "started" ? { ...given, storage: found.where.storage, database: found.where.database } : given;
   const storing = storingOf(where);
   if (storing === undefined) return { ok: false, why: "answer", question: wholeKeyQuestion((key) => ({ ok: true, where: { ...where, storageKey: key } })), refused: undefined };
 
-  const { tokenLink: form } = tokenFacts(where.kind === "domain" ? "domain" : "noDomain", piecesOf("install", where.storage).also);
+  const recording = recordingOf(where);
+  if (recording === undefined) return { ok: false, why: "answer", question: tokenQuestion((token) => ({ ok: true, where: { ...where, databaseToken: { value: token, from: "line" } } })), refused: undefined };
+
+  const pieces = piecesOf("install", where);
+  const { tokenLink: form } = tokenFacts(where.kind === "domain" ? "domain" : "noDomain", pieces.also, pieces.without);
   const work: Work = { mode: run === "apply" ? "apply" : "plan", place: found.place, form, rows: [], steps: [], blocked: [...found.notes], say };
   const ready = await prepared(work, where, reach);
   if ("ok" in ready) return ready;
@@ -899,12 +1330,12 @@ async function install(found: Startable<Place, Where>, given: Where, login: Logi
   const standing = found.state === "started";
   // A Worker that stood before the run goes on running the release its code states: the run uploads none.
   const known = { release: standing ? found.place.runs : release.bundle.version, address };
-  const made = await madeFirst(work, ready, where, login, { standing, adopted: found.state === "adopted", storing, reach });
+  const made = await madeFirst(work, ready, where, login, { taking: takingOf(found), storing, recording, reach });
   if (made === false) return done(work, known);
 
   if ("why" in made) return made;
 
-  return (await finish(work, target, login, made.kept, reach, made.storage)) ? done(work, { ...known, unused: unusedLogin(login, made.kept) }) : UNREACHABLE;
+  return (await finish(work, target, login, made.kept, reach, { storage: made.storage, database: made.database })) ? done(work, { ...known, unused: unusedLogin(login, made.kept) }) : UNREACHABLE;
 }
 
 /** Cloudflare, as the command works through it. */
@@ -915,16 +1346,25 @@ export const installer: Installer<Where, Place, Partly> = {
   options: OPTIONS,
   usage: "(--domain <name> | --no-domain)",
   tokenHelp: { install: tokenHelp("install"), repair: tokenHelp("repair"), remove: tokenHelp("remove") },
-  secretVariables: [KEY_VARIABLES.secret],
-  variableOnly: KEY_OPTIONS,
+  secretVariables: [KEY_VARIABLES.secret, DATABASE_TOKEN_VARIABLE],
+  variableOnly: [...KEY_OPTIONS, ...DATABASE_TOKEN_OPTIONS],
   token: (text) => (TOKEN.test(text) ? (text as Token) : undefined),
   read,
   placeWords,
-  form: (where, work, rights) => tokenForm(where.kind === "domain" ? { kind: "domain", domain: where.layout.domain } : { kind: "noDomain" }, piecesOf(work, where.storage), rights),
-  // A repair's look reads no buckets, nor does an install's whose files go to a bucket of the person's own: neither token is asked for the permission.
+  form: (where, work, rights) => tokenForm(where.kind === "domain" ? { kind: "domain", domain: where.layout.domain } : { kind: "noDomain" }, piecesOf(work, where), rights),
+  // A repair's look reads no buckets, nor does an install's whose files go to a bucket of the person's own, nor databases one whose records go to a database of theirs: no such token is asked for the permission.
   find: (token, where, reach, work) =>
-    findInstall(token, where, reach, { lacks: lacksRight, nameOf: rightFor, buckets: bucketsRead(work, where), heldFolder: heldFolderOf(where, reach, work), work }),
+    findInstall(token, where, reach, {
+      lacks: lacksRight,
+      nameOf: rightFor,
+      buckets: bucketsRead(work, where),
+      databases: databasesRead(work, where),
+      heldFolder: heldFolderOf(where, reach, work),
+      heldDatabase: heldDatabaseOf(where, reach, work),
+      tokenQuestion: tokenAsked(work),
+      work,
+    }),
   install,
-  remove: (found, where, removal, _reach, say) => removeInstall(found, where, removal, tokenFacts(where.kind === "domain" ? "domain" : "noDomain", MADE_FIRST).tokenLink, say),
+  remove: (found, where, removal, reach, say) => removeInstall(found, where, removal, removalFormOf(where), reach, say),
   repair,
 };

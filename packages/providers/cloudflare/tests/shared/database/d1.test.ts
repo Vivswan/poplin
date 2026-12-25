@@ -28,12 +28,12 @@ import { BY_ADA, begunFiles, begunSite, begunVersion, draft, numberedFiles, pend
 import { AUDIT_WINDOW } from "@poplin/core/src/database/database";
 import { describeSqlDriver, LONG_LOG, sqlDatabaseOver } from "@poplin/core/tests/database/support/sql-driver-contract";
 
-import type { Bindings } from "../../../src/shared/worker/bindings";
+import type { R2Bindings } from "../worker/support/call-tally";
 import { D1Driver } from "../../../src/shared/database/d1";
 import { runSweep } from "../../../src/shared/worker/sweep";
 
 /** The bindings of wrangler.jsonc, simulated. */
-const BINDINGS: Bindings = env;
+const BINDINGS: R2Bindings = env;
 
 /** The moment every fixture is made at. */
 const NOW = 1_700_000_000_000;

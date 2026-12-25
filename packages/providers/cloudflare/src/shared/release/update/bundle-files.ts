@@ -35,6 +35,8 @@ const DEPLOY_PART = v.pipe(
   v.string(),
   v.parseJson(),
   v.object({
+    // Stated, as `true`, by a release whose Worker reads a libSQL database of the person's own beside the one poplin makes; one of D1 alone states nothing.
+    libsql: v.optional(v.literal(true)),
     deploy: v.object({
       main_module: v.literal(MODULE_FILE),
       compatibility_date: v.pipe(v.string(), v.isoDate()),
@@ -57,6 +59,9 @@ export interface CheckedBundle {
   /** What an upload states beside them. */
   readonly deploy: DeployPart;
 
+  /** Whether the Worker of those files reads a libSQL database of the person's own beside the one poplin makes. */
+  readonly libsql: boolean;
+
   /** The built module. */
   readonly module: Uint8Array<ArrayBuffer>;
 
@@ -74,6 +79,12 @@ type Why = "unreachable" | "digest_differs" | "other_version" | "needs_hand";
 
 /** The checked files, or why there are none. */
 type Checked = { readonly ok: true; readonly bundle: CheckedBundle } | { readonly ok: false; readonly why: Why };
+
+/** A release's manifest, read: its portable part, and what an upload states beside the files. */
+interface Manifest {
+  readonly bundle: Parameters<typeof bundleFileProblem>[0];
+  readonly stated: v.InferOutput<typeof DEPLOY_PART>;
+}
 
 /** Read a body up to a cap. `undefined` is a body above it; the stream is cancelled either way. */
 async function bytesUpTo(body: ReadableStream<Uint8Array>, most: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
@@ -124,13 +135,8 @@ async function checkedFile(reach: Reach, bundle: Parameters<typeof bundleFilePro
   return bytes;
 }
 
-/**
- * Fetch the built files of one release and check each against what the project's website published.
- *
- * @param pin - what the website publishes of that version
- * @returns the files, or why they are not taken; nothing but the release's page is asked, and nothing is changed
- */
-export async function checkedBundle(reach: Reach, version: string, pin: ReleasePins[string]): Promise<Checked> {
+/** Fetch the manifest of one release and check it against what the project's website published: its digest, then its version and its schema. */
+async function checkedManifest(reach: Reach, version: string, pin: ReleasePins[string]): Promise<({ readonly ok: true } & Manifest) | { readonly ok: false; readonly why: Why }> {
   const manifest = await fetchAsset(reach, version, MANIFEST_FILE, MOST_MANIFEST_BYTES);
   if (manifest === "unreachable") return { ok: false, why: "unreachable" };
 
@@ -138,17 +144,42 @@ export async function checkedBundle(reach: Reach, version: string, pin: ReleaseP
 
   const text = new TextDecoder().decode(manifest);
   const read = readBundle(text);
-  const deploy = v.safeParse(DEPLOY_PART, text);
-  if (!read.ok || !deploy.success || !Object.hasOwn(read.bundle.files, MODULE_FILE)) return { ok: false, why: "needs_hand" };
+  const stated = v.safeParse(DEPLOY_PART, text);
+  if (!read.ok || !stated.success || !Object.hasOwn(read.bundle.files, MODULE_FILE)) return { ok: false, why: "needs_hand" };
 
   if (read.bundle.version !== version || read.bundle.schema !== pin.schema) return { ok: false, why: "other_version" };
 
-  const module = await checkedFile(reach, read.bundle, MODULE_FILE);
+  return { ok: true, bundle: read.bundle, stated: stated.output };
+}
+
+/**
+ * Read what the Worker of one release reads, by its manifest alone: fetched from the release's page and checked against what the website published, as the files are, with no file fetched.
+ *
+ * @param pin - what the website publishes of that version
+ * @returns whether that Worker reads a libSQL database of the person's own, or why the manifest is not taken; nothing but the release's page is asked, and nothing is changed
+ */
+export async function releaseReads(reach: Reach, version: string, pin: ReleasePins[string]): Promise<{ readonly ok: true; readonly libsql: boolean } | { readonly ok: false; readonly why: Why }> {
+  const manifest = await checkedManifest(reach, version, pin);
+
+  return manifest.ok ? { ok: true, libsql: manifest.stated.libsql === true } : manifest;
+}
+
+/**
+ * Fetch the built files of one release and check each against what the project's website published.
+ *
+ * @param pin - what the website publishes of that version
+ * @returns the files, or why they are not taken; nothing but the release's page is asked, and nothing is changed
+ */
+export async function checkedBundle(reach: Reach, version: string, pin: ReleasePins[string]): Promise<Checked> {
+  const manifest = await checkedManifest(reach, version, pin);
+  if (!manifest.ok) return manifest;
+
+  const module = await checkedFile(reach, manifest.bundle, MODULE_FILE);
   if (typeof module === "string") return { ok: false, why: module };
 
-  const mapped = Object.hasOwn(read.bundle.files, MAP_FILE) && (read.bundle.files[MAP_FILE]?.bytes ?? 0) <= MOST_MAP_BYTES;
-  const map = mapped ? await checkedFile(reach, read.bundle, MAP_FILE) : undefined;
+  const mapped = Object.hasOwn(manifest.bundle.files, MAP_FILE) && (manifest.bundle.files[MAP_FILE]?.bytes ?? 0) <= MOST_MAP_BYTES;
+  const map = mapped ? await checkedFile(reach, manifest.bundle, MAP_FILE) : undefined;
   if (typeof map === "string") return { ok: false, why: map };
 
-  return { ok: true, bundle: { version, deploy: deploy.output.deploy, module, map } };
+  return { ok: true, bundle: { version, deploy: manifest.stated.deploy, libsql: manifest.stated.libsql === true, module, map } };
 }

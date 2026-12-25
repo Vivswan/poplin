@@ -102,7 +102,7 @@ describe.each(["domain", "account address"] as const)("the commands of an instal
     const printed = step.lines.filter((line) => !line.startsWith("::add-mask::"));
     const next = `npx poplin install cloudflare ${kind === "domain" ? "--domain [hidden]" : "--no-domain"}`;
     // The account holds nothing, so the install named next is at the repair's own place, with the account the line chose and where the files go, so that no variable of the environment stands in.
-    const fix = `Fix: ${next} --account [hidden] --storage r2`;
+    const fix = `Fix: ${next} --account [hidden] --storage r2 --database d1`;
 
     expect({ told: printed.filter((line) => line.includes("npx poplin")), named: names.filter((name) => printed.join("\n").includes(name)), value: printed.some((line) => line.includes('"next"')) }).toEqual({
       told: [fix, fix, `::error::The repair stopped: ${next}, at https://poplin.[hidden]`],

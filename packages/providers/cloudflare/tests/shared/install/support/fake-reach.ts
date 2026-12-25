@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { OWN_SCHEMA } from "@poplin/core/src/database/open";
 import type { Reach } from "@poplin/core/src/install/installer";
+import { type FakeLibsql, fakeLibsql } from "@poplin/core/tests/database/libsql/support/fake-libsql";
 import { type FakeS3, fakeS3 } from "@poplin/core/tests/storage/support/fake-s3";
 import type { Where } from "../../../../src/shared/install/first/find";
 import { releaseDigest } from "@poplin/core/src/records/release";
@@ -12,6 +13,7 @@ import { bundleManifest, MAP_FILE, MODULE_FILE } from "../../../../src/shared/re
 import { bundleAsset, MANIFEST_FILE } from "../../../../src/shared/release/publish/release-source";
 import { type Account, answer, answerQuery } from "./fake-install";
 import { type Asked, bodyOf } from "./replies";
+import * as v from "valibot";
 
 /** Where the SDK sends a call when it is told no other place. */
 const API = "https://api.cloudflare.com/client/v4";
@@ -36,14 +38,29 @@ interface Meets {
   /** The schema the release states, on the website and in its manifest; this code's own when left out. */
   readonly schema?: number;
 
-  /** Older versions the website names beside the release, each with the schema it states. */
-  readonly older?: Readonly<Record<string, number>>;
+  /** Older versions the website names beside the release, each with the schema it states and what its page holds. */
+  readonly older?: Readonly<Record<string, Older>>;
+
+  /** Whether the release's manifest states no libSQL: a Worker of D1 alone. */
+  readonly d1Only?: true;
 
   /** A bucket of the person's own at the origins it answers at, the endpoint for the path addressing and the bucket's own host for the host addressing, answering every request sent to it; absent for a run whose files go to R2. */
   readonly bucket?: { readonly origins: readonly string[]; readonly fetch: (request: Request) => Promise<Response> };
 
+  /** A database of the person's own at the origin it answers at, answering every request sent to it; absent for a run whose records go to D1. */
+  readonly database?: { readonly origin: string; readonly fetch: (request: Request) => Promise<Response> };
+
   /** Bindings the release's manifest keeps beside the install's own, which this code has no first value for: a release no upload of this code places. */
   readonly kept?: readonly string[];
+}
+
+/** An older release the website names: the schema it states, and what its page holds; a page absent answers nothing. */
+interface Older {
+  /** The schema it states, on the website and in its manifest. */
+  readonly schema: number;
+
+  /** A manifest at the digest the website names, stating libSQL or none; `changed` is one the digest does not name, and `unread` one without the part an upload states, which no install reads. */
+  readonly page?: "libsql" | "d1" | "changed" | "unread";
 }
 
 /** A stand-in world: the reach to hand a run, every call it sent to Cloudflare, every other address it asked, each wait it asked for, in milliseconds, none of which takes time, and the line of each wait that had one. */
@@ -55,14 +72,31 @@ interface World {
   readonly told: string[];
 }
 
-/** The files of the release, by the last part of the address each is fetched at. */
-async function published(meets: Pick<Meets, "schema" | "older" | "kept">): Promise<Readonly<Record<string, string | Uint8Array<ArrayBuffer>>>> {
+/** The digest of a manifest's text, as the website names it. */
+async function digestOf(manifest: string): Promise<string> {
+  return releaseDigest(new TextEncoder().encode(manifest));
+}
+
+/** An older release's pin, and its page's one file where it has one: the manifest, since no run takes an older release's built files. */
+async function olderPublished(version: string, older: Older): Promise<{ readonly pin: { readonly bundle: string; readonly schema: number }; readonly files: Readonly<Record<string, string>> }> {
+  if (older.page === undefined) return { pin: { bundle: "0".repeat(64), schema: older.schema }, files: {} };
+
+  const written = keeping(await bundleManifest({ version, schema: older.schema, config: CONFIG, files: BUILT }), [], older.page === "d1");
+  const manifest = older.page === "unread" ? JSON.stringify((({ deploy, ...portable }) => portable)(JSON.parse(written) as { readonly deploy: unknown })) : written;
+  const bundle = older.page === "changed" ? "0".repeat(64) : await digestOf(manifest);
+
+  return { pin: { bundle, schema: older.schema }, files: { [bundleAsset(version, MANIFEST_FILE)]: manifest } };
+}
+
+/** The files of the release and of the older releases' pages, by the last part of the address each is fetched at. */
+async function published(meets: Pick<Meets, "schema" | "older" | "kept" | "d1Only">): Promise<Readonly<Record<string, string | Uint8Array<ArrayBuffer>>>> {
   const schema = meets.schema ?? OWN_SCHEMA;
-  const manifest = keeping(await bundleManifest({ version: RELEASE, schema, config: CONFIG, files: BUILT }), meets.kept ?? []);
-  const older = Object.entries(meets.older ?? {}).map(([version, stated]) => [version, { bundle: "0".repeat(64), schema: stated }]);
-  const pins = { ...Object.fromEntries(older), [RELEASE]: { bundle: await releaseDigest(new TextEncoder().encode(manifest)), schema } };
+  const manifest = keeping(await bundleManifest({ version: RELEASE, schema, config: CONFIG, files: BUILT }), meets.kept ?? [], meets.d1Only === true);
+  const older = await Promise.all(Object.entries(meets.older ?? {}).map(async ([version, stated]) => [version, await olderPublished(version, stated)] as const));
+  const pins = { ...Object.fromEntries(older.map(([version, { pin }]) => [version, pin])), [RELEASE]: { bundle: await digestOf(manifest), schema } };
 
   return {
+    ...Object.assign({}, ...older.map(([, { files }]) => files)),
     "releases.json": JSON.stringify(pins),
     [bundleAsset(RELEASE, MANIFEST_FILE)]: manifest,
     [bundleAsset(RELEASE, MODULE_FILE)]: BUILT[MODULE_FILE],
@@ -70,13 +104,21 @@ async function published(meets: Pick<Meets, "schema" | "older" | "kept">): Promi
   };
 }
 
-/** The manifest with bindings kept beside its own, as a release of a newer poplin states them. */
-function keeping(manifest: string, kept: readonly string[]): string {
-  if (kept.length === 0) return manifest;
+/** The manifest with bindings kept beside its own, as a release of a newer poplin states them, and without the libsql key, as a release of D1 alone states nothing. */
+function keeping(manifest: string, kept: readonly string[], d1Only: boolean): string {
+  if (kept.length === 0 && !d1Only) return manifest;
 
-  const stated = JSON.parse(manifest) as { readonly deploy: { readonly bindings: readonly unknown[] } };
+  const { libsql, ...stated } = JSON.parse(manifest) as { readonly libsql: true; readonly deploy: { readonly bindings: readonly unknown[] } };
+  const bindings = [...stated.deploy.bindings, ...kept.map((name) => ({ name, kind: "kept" }))];
 
-  return JSON.stringify({ ...stated, deploy: { ...stated.deploy, bindings: [...stated.deploy.bindings, ...kept.map((name) => ({ name, kind: "kept" }))] } });
+  return JSON.stringify({ ...(d1Only ? {} : { libsql }), ...stated, deploy: { ...stated.deploy, bindings } });
+}
+
+/** What answers a request to the person's own bucket or database, where the address is under one of their origins; `undefined` for any other address. */
+function ownAt(meets: Meets, address: string): ((request: Request) => Promise<Response>) | undefined {
+  if (meets.bucket?.origins.some((origin) => address.startsWith(`${origin}/`)) === true) return meets.bucket.fetch;
+
+  return meets.database !== undefined && address.startsWith(`${meets.database.origin}/`) ? meets.database.fetch : undefined;
 }
 
 /**
@@ -116,7 +158,8 @@ export async function worldOf(account: Account, meets: Meets = {}): Promise<Worl
       return account.store !== undefined && QUERY_ROUTE.test(url.pathname) ? answerQuery(account, entry) : answer(account, entry);
     }
 
-    if (meets.bucket?.origins.some((origin) => address.startsWith(`${origin}/`)) === true) return meets.bucket.fetch(new Request(input, init));
+    const own = ownAt(meets, address);
+    if (own !== undefined) return own(new Request(input, init));
 
     fetched.push(address);
 
@@ -144,6 +187,51 @@ export function ownBucketOf(bucket: { readonly bucket: string; readonly endpoint
   return { fake, meets: { bucket: { origins: [bucket.endpoint, `${endpoint.protocol}//${bucket.bucket}.${endpoint.host}`], fetch: (request) => fake.fetch(request) } } };
 }
 
+/**
+ * A database of the person's own in memory, asking for the token given, and the world's hook that sends the server's requests to it: the look, the probe, and the records reach it as a libSQL server.
+ *
+ * @param token - the token the server asks for; one that differs from the install's makes a server that refuses the install
+ */
+export function ownDatabaseOf(database: { readonly url: string }, token: string): { readonly fake: FakeLibsql; readonly meets: Pick<Meets, "database"> } {
+  const fake = fakeLibsql(token);
+
+  return { fake, meets: { database: { origin: database.url, fetch: (request) => fake.fetch(request) } } };
+}
+
+/** How a statement that writes begins, which a token that reads alone may not run. */
+const WRITE_STATEMENT = /^\s*(?:CREATE|DROP|ALTER|INSERT|UPDATE|DELETE|REPLACE)\b/i;
+
+/** A pipeline as the driver sends one, as far as the statements in it: a body of another shape fails the test that sent it. */
+const WIRE_PIPELINE = v.object({
+  requests: v.array(v.variant("type", [v.object({ type: v.literal("batch"), batch: v.object({ steps: v.array(v.object({ stmt: v.object({ sql: v.string() }) })) }) }), v.object({ type: v.literal("close") })])),
+});
+
+/** The statements a pipeline carries. */
+function statementsOf(body: unknown): string[] {
+  return v.parse(WIRE_PIPELINE, body).requests.flatMap((request) => (request.type === "batch" ? request.batch.steps.map((step) => step.stmt.sql) : []));
+}
+
+/**
+ * The same database behind a token that reads alone, as sqld and Turso issue one: a pipeline with a statement that writes is answered with a status and none of the batch's results, as libsql-server answers a
+ * write its token may not run, before the batch runs (src/hrana/http/request.rs hands the error up from the stream; src/error.rs maps Forbidden to 403, and NotAuthorized to 401, which a test gives as the control).
+ * Turso's hosted service runs that server; its exact answer is not verified.
+ */
+export function readOnlyOf(meets: Pick<Meets, "database">, status: 401 | 403 = 403): Pick<Meets, "database"> {
+  const { database } = meets;
+  if (database === undefined) return {};
+
+  return {
+    database: {
+      origin: database.origin,
+      fetch: async (request) => {
+        const writes = statementsOf(await request.clone().json()).some((sql) => WRITE_STATEMENT.test(sql));
+
+        return writes ? new Response("Forbidden: write permission denied", { status }) : database.fetch(request);
+      },
+    },
+  };
+}
+
 /** The key a request of either addressing names: the whole path under the bucket's own host, else the path after the bucket's name. */
 function keyOf(bucket: string, request: Request): string {
   const url = new URL(request.url);
@@ -163,4 +251,11 @@ export function bucketOf(where: Pick<Where, "storage" | "storageKey">): Pick<Mee
   if (where.storage.kind !== "s3" || where.storageKey === undefined) return {};
 
   return ownBucketOf(where.storage.bucket, where.storageKey).meets;
+}
+
+/** What a world meets for a place: a database of the person's own in memory, asking for the place's token, where the install goes to one; nothing where it goes to D1. */
+export function databaseOf(where: Pick<Where, "database" | "databaseToken">): Pick<Meets, "database"> {
+  if (where.database.kind !== "libsql" || where.databaseToken === undefined) return {};
+
+  return ownDatabaseOf(where.database.database, where.databaseToken.value).meets;
 }

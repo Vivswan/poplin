@@ -88,7 +88,7 @@ const FIGURES_OF: Readonly<Record<string, readonly (keyof typeof FIGURES)[]>> = 
 
 /** What every reading is made with. */
 function asking(connection: Parameters<Parameters<typeof withFake>[1]>[0]): Parameters<typeof readFigures>[0] {
-  return { key: { connection }, accountId: ACCOUNT, workflow: WORKFLOW, bucket: true };
+  return { key: { connection }, accountId: ACCOUNT, workflow: WORKFLOW, bucket: true, database: true };
 }
 
 /** The dataset a question asks for: the one its query names, or the list of the running jobs. */
@@ -136,6 +136,21 @@ describe("Cloudflare's own figures of an account", () => {
         expect([figures, asked.map(datasetOf).sort()]).toEqual([
           { ok: true, value: without(["r2StorageAdaptiveGroups", "r2OperationsAdaptiveGroups"]) },
           [RUNNING, "d1AnalyticsAdaptiveGroups", "d1StorageAdaptiveGroups", "workersInvocationsAdaptive", "workflowsAdaptiveGroups"].sort(),
+        ]);
+      },
+    );
+  });
+
+  // Drift: an install whose records are in a database of the person's own has no database at Cloudflare. A question about one would show another database's figures, or none, and spend two of the invocation's calls on it.
+  test("an install whose records are in a database of the person's own asks neither question of D1, and shows no figure of it", async () => {
+    await withFake(
+      (asked) => answer(asked),
+      async (connection, asked) => {
+        const figures = await readFigures({ ...asking(connection), database: false }, NOW);
+
+        expect([figures, asked.map(datasetOf).sort()]).toEqual([
+          { ok: true, value: without(["d1AnalyticsAdaptiveGroups", "d1StorageAdaptiveGroups"]) },
+          [RUNNING, "r2StorageAdaptiveGroups", "r2OperationsAdaptiveGroups", "workersInvocationsAdaptive", "workflowsAdaptiveGroups"].sort(),
         ]);
       },
     );
@@ -214,7 +229,7 @@ describe("Cloudflare's own figures of an account", () => {
     await withFake(
       (asked) => answer(asked),
       async (_connection, asked) => {
-        expect([await readFigures({ key: undefined, accountId: ACCOUNT, workflow: WORKFLOW, bucket: true }, NOW), asked.length]).toEqual([{ ok: false, refusal: "no_key" }, 0]);
+        expect([await readFigures({ key: undefined, accountId: ACCOUNT, workflow: WORKFLOW, bucket: true, database: true }, NOW), asked.length]).toEqual([{ ok: false, refusal: "no_key" }, 0]);
       },
     );
   });

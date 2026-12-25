@@ -23,7 +23,6 @@ import { admit } from "@poplin/app/src/login/admit";
 import { toHttps } from "@poplin/app/src/transport/to-https";
 import { meterNoted, noteProblem } from "@poplin/core/src/actions/install/problems";
 import type { Install } from "@poplin/core/src/actions/records";
-import type { Database } from "@poplin/core/src/database/database";
 import { AllowanceSpent } from "@poplin/core/src/database/driver";
 import { clientAddress } from "../limits/client-address";
 import { jobsEntrypoint } from "../jobs/workflow";
@@ -34,7 +33,7 @@ import { faultOf, logFault } from "./fault";
 import { createHolding, type Held, SETTINGS_LIFETIME_MS, type SiteHeld } from "./held";
 import { answerSite } from "./site";
 import { answerSpent } from "./spent";
-import { type Failure, type Instance, type Outside, type Started, startInstance, whyRefused } from "./start";
+import { type Failure, type Instance, type Outside, type Started, startInstance, type VisitorOf, whyRefused } from "./start";
 import { runSweep } from "./sweep";
 import { plain } from "./util";
 
@@ -220,12 +219,15 @@ async function answerFailure(request: Request, env: Bindings, error: unknown, fa
 }
 
 /**
- * What of the bindings an instance's storage is built from, as one text that is compared in memory and never printed, logged, or answered: the variable and the key, each with whether it is set, since
- * a JSON null is a value too, so that a key whose secret alone was replaced signs the next request; and whether a bucket is bound beside them, so that one bound after the start meets the refusal of two
- * places at the next request.
+ * What of the bindings an instance's storage and records are built from, as one text that is compared in memory and never printed, logged, or answered: the two variables and the two secrets, each with whether it is set,
+ * since a JSON null is a value too, so that a key whose secret alone was replaced signs the next request and a token a repair replaced is the one the next request reads with; and whether a bucket and a database
+ * poplin makes are bound beside them, so that one bound after the start meets the refusal of two places at the next request, and the only one taken away is missed as on a cold isolate.
  */
 function storagePrint(env: Bindings): string {
-  return JSON.stringify([env.STORAGE !== undefined, env.STORAGE ?? null, env.STORAGE_KEY !== undefined, env.STORAGE_KEY ?? null, env.SITES !== undefined]);
+  const storage = [env.STORAGE !== undefined, env.STORAGE ?? null, env.STORAGE_KEY !== undefined, env.STORAGE_KEY ?? null, env.SITES !== undefined];
+  const records = [env.DATABASE !== undefined, env.DATABASE ?? null, env.DATABASE_TOKEN !== undefined, env.DATABASE_TOKEN ?? null, env.DB !== undefined];
+
+  return JSON.stringify([...storage, ...records]);
 }
 
 /** What the instance is given, with the runtime's own clock and `fetch` wherever a part is left out. */
@@ -235,8 +237,91 @@ function outsideOf(given: Partial<Outside>): Outside {
     fetch: given.fetch ?? ((url, init) => fetch(url, init)),
     cloudflare: given.cloudflare,
     bucket: given.bucket,
+    database: given.database,
     latest: given.latest ?? { fetch: (address, init) => fetch(address, init) },
   };
+}
+
+/** One run of the isolate: the bindings' print it started on, the instance it started, what that instance holds, and the database its problems are noted in; other bindings make another run. */
+interface Running {
+  readonly print: string;
+  readonly holding: ReturnType<typeof createHolding>;
+  readonly wentBack: WentBack;
+  started: Promise<Started> | undefined;
+  noting: Pick<Install, "database" | "now"> | undefined;
+}
+
+/** Cloudflare asked once for a run to put the version before back: every later start of the run that fails the same way is answered from that one try; a run on other bindings asks again. */
+function onceBack(): WentBack {
+  let gone: ReturnType<WentBack> | undefined;
+
+  return (failure) => {
+    gone ??= failure.back().catch(() => undefined);
+
+    return gone;
+  };
+}
+
+/**
+ * The runs of one isolate, one a print of the bindings.
+ *
+ * A deployment that changes the bindings alone may reuse the isolate: an instance started on other storage bindings signs with a key the install has replaced, so it is dropped, and one starts from the bindings given.
+ * What a run holds, and the database its problems were noted in, go with it: a start on other bindings notes nothing in the database before them, and a start still on its way fills no holding of the run after it.
+ */
+function createRuns(outside: Outside, starting: typeof startInstance): { readonly runningOf: (env: Bindings) => Running; readonly startOf: (run: Running, env: Bindings) => Promise<Started> } {
+  let running: Running | undefined;
+
+  function runningOf(env: Bindings): Running {
+    const print = storagePrint(env);
+    if (running?.print === print) return running;
+
+    // A read that fails means the install may have lost its settings or its key, so the instance starts again from its bindings.
+    const run: Running = {
+      print,
+      holding: createHolding(outside.now, () => {
+        run.started = undefined;
+      }),
+      wentBack: onceBack(),
+      started: undefined,
+      noting: undefined,
+    };
+    running = run;
+
+    return run;
+  }
+
+  // The API counts a computer that logs in by the same key a site counts its visitors by, under the secret a site request trusts: the one the run whose instance asks holds.
+  const visitorOf =
+    (run: Running): VisitorOf =>
+    async (request, database) => {
+      const { visitorSecret } = await run.holding.held(database, SETTINGS_LIFETIME_MS);
+
+      return visitorKey(clientAddress(request.headers), visitorSecret, outside.now());
+    };
+
+  async function attempt(run: Running, env: Bindings): Promise<Started> {
+    try {
+      const made = await starting(env, outside, visitorOf(run));
+      if (made.ok) return made;
+
+      const went = made.failure.kind === "failed" ? await run.wentBack(made.failure) : undefined;
+      if (went === undefined) run.started = undefined;
+
+      return made;
+    } catch (error) {
+      run.started = undefined;
+
+      throw error;
+    }
+  }
+
+  function startOf(run: Running, env: Bindings): Promise<Started> {
+    run.started ??= attempt(run, env);
+
+    return run.started;
+  }
+
+  return { runningOf, startOf };
 }
 
 /**
@@ -248,69 +333,21 @@ function outsideOf(given: Partial<Outside>): Outside {
  */
 export function createWorker(given: Partial<Outside> = {}, starting: typeof startInstance = startInstance): Handlers {
   const outside = outsideOf(given);
-  let started: Promise<Started> | undefined;
-  // A read that fails means the install may have lost its settings or its key, so the instance starts again from its bindings.
-  const { held, ofSite } = createHolding(outside.now, () => {
-    started = undefined;
-  });
-  let noting: Pick<Install, "database" | "now"> | undefined;
-  let goneBack: ReturnType<WentBack> | undefined;
+  const { runningOf, startOf } = createRuns(outside, starting);
 
-  // Asked of Cloudflare once for the instance: every later start that fails the same way is answered from that one try.
-  const wentBack: WentBack = (failure) => {
-    goneBack ??= failure.back().catch(() => undefined);
-
-    return goneBack;
-  };
-
-  async function attempt(env: Bindings): Promise<Started> {
-    try {
-      const made = await starting(env, outside, visitorOf);
-      if (made.ok) return made;
-
-      const went = made.failure.kind === "failed" ? await wentBack(made.failure) : undefined;
-      if (went === undefined) started = undefined;
-
-      return made;
-    } catch (error) {
-      started = undefined;
-
-      throw error;
-    }
-  }
-
-  let startedFor: string | undefined;
-  function start(env: Bindings): Promise<Started> {
-    // A deployment that changes the bindings alone may reuse this isolate: an instance started on other storage bindings signs with a key the install has replaced, so it is dropped, and one starts from the bindings given.
-    const print = storagePrint(env);
-    if (startedFor !== print) started = undefined;
-
-    startedFor = print;
-    started ??= attempt(env);
-
-    return started;
-  }
-
-  // The API counts a computer that logs in by the same key a site counts its visitors by, under the secret a site request trusts.
-  async function visitorOf(request: Request, database: Database): Promise<string> {
-    const { visitorSecret } = await held(database, SETTINGS_LIFETIME_MS);
-
-    return visitorKey(clientAddress(request.headers), visitorSecret, outside.now());
-  }
-
-  async function answer(request: Request, env: Bindings, open: ExecutionContext | undefined): Promise<Response> {
-    const made = await start(env);
+  async function answer(request: Request, env: Bindings, run: Running, open: ExecutionContext | undefined): Promise<Response> {
+    const made = await startOf(run, env);
     if (!made.ok) {
       const { failure } = made;
 
-      return failure.kind === "unset" ? plain(request, 503, NOT_FINISHED) : failureAnswer(request, failure, wentBack);
+      return failure.kind === "unset" ? plain(request, 503, NOT_FINISHED) : failureAnswer(request, failure, run.wentBack);
     }
 
     const { instance } = made;
-    noting = instance.install;
+    run.noting = instance.install;
     const { hostname } = new URL(request.url);
     const { database } = instance.install;
-    const ways: Ways = { held: (lifetime) => held(database, lifetime), siteHeld: ofSite(database), latest: outside.latest };
+    const ways: Ways = { held: (lifetime) => run.holding.held(database, lifetime), siteHeld: run.holding.ofSite(database), latest: outside.latest };
     const part = instance.hosts.partOf(hostname);
     if (part === "site") return answerSite(request, instance, ways.siteHeld);
 
@@ -319,19 +356,21 @@ export function createWorker(given: Partial<Outside> = {}, starting: typeof star
 
   return {
     async fetch(request, env, open: ExecutionContext | undefined) {
+      const run = runningOf(env);
       try {
         // Before the instance starts: a request over plain http reads nothing of the install.
-        return toHttps(request) ?? (await answer(request, env, open));
+        return toHttps(request) ?? (await answer(request, env, run, open));
       } catch (error) {
-        return answerFailure(request, env, error, { now: outside.now(), noting });
+        return answerFailure(request, env, error, { now: outside.now(), noting: run.noting });
       }
     },
 
     async scheduled(_controller, env) {
-      await scheduledRun(() => start(env), outside.latest, wentBack);
+      const run = runningOf(env);
+      await scheduledRun(() => startOf(run, env), outside.latest, run.wentBack);
     },
 
-    starting: start,
+    starting: (env) => startOf(runningOf(env), env),
   };
 }
 

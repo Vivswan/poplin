@@ -8,12 +8,12 @@ import { describe, expect, test } from "vitest";
 
 import { checkSiteLimits, countRequest, takeVisitorMinute } from "@poplin/app/src/limits/limits";
 import { type VisitorKey, visitorKey } from "@poplin/app/src/limits/visitor-key";
-import type { Bindings } from "../../../src/shared/worker/bindings";
+import type { R2Bindings } from "../worker/support/call-tally";
 import { clientAddress } from "../../../src/shared/limits/client-address";
 import { CloudflareCounters } from "../../../src/shared/limits/counters";
 import { D1Driver } from "../../../src/shared/database/d1";
 
-const BINDINGS: Bindings = env;
+const BINDINGS: R2Bindings = env;
 const REPORT = "aaaaaaaaaaaa" as SiteId;
 const DOCS = "bbbbbbbbbbbb" as SiteId;
 const TODAY = "2026-11-13";

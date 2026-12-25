@@ -62,6 +62,9 @@ interface Parts {
 
   /** Whether the install keeps its files in a bucket at Cloudflare, whose figures are read; `false` for a bucket of the person's own, which has none there. */
   readonly bucket: boolean;
+
+  /** Whether the install keeps its records in a database at Cloudflare, whose figures are read; `false` for a database of the person's own, which has none there. */
+  readonly database: boolean;
 }
 
 /** The reading an instance last began: when, and its answer once it is there. */

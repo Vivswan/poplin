@@ -39,6 +39,8 @@ const [NEW, OLD] = ["version-of-0.3.0", "version-of-0.2.0"];
 const NEXT: CheckedBundle = {
   version: "0.4.0",
   deploy: { main_module: "worker.js", compatibility_date: "2026-11-01", compatibility_flags: [], bindings: [{ name: "WORKER_NAME", kind: "kept" }], crons: ["*/15 * * * *"] },
+  libsql: true,
+
   module: new TextEncoder().encode("export default {};\n"),
   map: undefined,
 };

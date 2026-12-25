@@ -11,7 +11,7 @@
 // Every upload states the release its code is of, in the binding `RELEASE` and in the tag of the version it makes.
 // Every update states one variable of its own, `LAST_UPDATE`: the version the install ran, the version it takes, the schema its database is at, and when; it comes in with the code or not at all, so the new code reads which version it can go back to.
 // A release never states the key's own binding, nor either of those: one that does is refused, as one that names a binding the Worker lacks.
-// One binding a Worker lacks by design: `SITES`, on an install that keeps its files in a bucket of the person's own, which `STORAGE` names. Such a Worker inherits what it has, `STORAGE` and its key among them, and gains no bucket.
+// Two bindings a Worker lacks by design, `SITES` on an install with a bucket of the person's own, named by `STORAGE`, and `DB` on one with a database of theirs, named by `DATABASE`: each is inherited with its secret, and no bucket or database is gained.
 // A read of the bindings that lacks the Worker's own name is a read in part, and an upload after it would drop every binding it did not list: nothing is sent, and the update can be asked for again.
 // The upload is whole or not at all. Code that throws as it loads is refused by Cloudflare, and the Worker goes on running what it ran.
 //
@@ -57,8 +57,11 @@ const SERVER_FAILURE = 500;
 /** The bindings no release states: the key's, the variable an update states itself, and the release every upload states. */
 const OWN_BINDINGS: ReadonlySet<string> = new Set([INSTALL_OBJECTS.keyBinding, LAST_UPDATE_BINDING, INSTALL_OBJECTS.releaseBinding]);
 
-/** The kept binding a Worker that holds this other one lacks by design: the bucket, on an install whose files are in a bucket of the person's own. */
-const UNBOUND_BESIDE = { binding: INSTALL_OBJECTS.bucketBinding, beside: INSTALL_OBJECTS.storageBinding } as const;
+/** The kept bindings a Worker that holds another one lacks by design: the bucket, on an install whose files are in a bucket of the person's own, and the database, on one whose records are in a database of theirs. */
+const UNBOUND_BESIDE = [
+  { binding: INSTALL_OBJECTS.bucketBinding, beside: INSTALL_OBJECTS.storageBinding },
+  { binding: INSTALL_OBJECTS.databaseBinding, beside: INSTALL_OBJECTS.ownDatabaseBinding },
+] as const;
 
 /** What the version an upload makes says made it, after the release's version. */
 const MADE_BY = { update: "by its own update", install: "by its install", repair: "by a repair" } as const;
@@ -75,12 +78,16 @@ type KeyRefused = Extract<Keyed<never>, { readonly ok: false }>;
 /** What Cloudflare said of the code it was sent. */
 type Sent = { readonly taken: true } | { readonly taken: false; readonly status: number; readonly load: boolean };
 
-/** How an upload ended: in place, with `unset` naming a schedule not taken; or nothing changed. `unread` is bindings Cloudflare answered in part or not at all, `needs_hand` a release no upload can place, and `load` code that throws as it loads. */
+/**
+ * How an upload ended: in place, with `unset` naming a schedule not taken; or nothing changed. `unread` is bindings Cloudflare answered in part or not at all, `needs_hand` a release no upload can place,
+ * `no_own_database` a release of D1 alone for a Worker whose records are in a database of the person's own, and `load` code that throws as it loads.
+ */
 type Put =
   | { readonly ok: true; readonly unset?: "schedule" }
   | KeyRefused
   | { readonly ok: false; readonly refusal: "unread" }
   | { readonly ok: false; readonly refusal: "needs_hand" }
+  | { readonly ok: false; readonly refusal: "no_own_database" }
   | { readonly ok: false; readonly refusal: "version_refused"; readonly status: number; readonly load: boolean };
 
 /** An opened way to the Worker: the key was taken for it. */
@@ -158,10 +165,10 @@ function firstOf(sender: Sender, lacking: readonly string[]): readonly SentBindi
 function updateMetadata(sending: Pick<Sending, "bundle" | "update" | "logsKept" | "sender">, current: { readonly bindings: readonly string[]; readonly observability: unknown }): string | undefined {
   const { bundle, update, logsKept, sender } = sending;
   const released = statedOf(bundle);
-  const unbound = current.bindings.includes(UNBOUND_BESIDE.beside) ? UNBOUND_BESIDE.binding : undefined;
+  const unbound: readonly string[] = UNBOUND_BESIDE.flatMap(({ binding, beside }) => (current.bindings.includes(beside) ? [binding] : []));
   const first = firstOf(
     sender,
-    bundle.deploy.bindings.flatMap((binding) => (binding.kind === "kept" && binding.name !== unbound && !current.bindings.includes(binding.name) ? [binding.name] : [])),
+    bundle.deploy.bindings.flatMap((binding) => (binding.kind === "kept" && !unbound.includes(binding.name) && !current.bindings.includes(binding.name) ? [binding.name] : [])),
   );
   if (first === undefined || released === undefined) return undefined;
 
@@ -203,6 +210,9 @@ async function put(key: KeptKey | undefined, worker: OwnWorker, sending: Sending
 
   const bindings = (settings.value.bindings ?? []).map((binding) => binding.name);
   if (!bindings.includes(INSTALL_OBJECTS.workerBinding)) return { ok: false, refusal: "unread" };
+
+  // The Worker's own binding says its records are in a database of the person's own: a release whose Worker reads none could not start on it, whoever sends the release.
+  if (bindings.includes(INSTALL_OBJECTS.ownDatabaseBinding) && !bundle.libsql) return { ok: false, refusal: "no_own_database" };
 
   const metadata = updateMetadata(sending, { bindings, observability: settings.value.observability });
   if (metadata === undefined) return { ok: false, refusal: "needs_hand" };
