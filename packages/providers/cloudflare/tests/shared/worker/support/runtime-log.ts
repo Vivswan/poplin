@@ -29,7 +29,7 @@ const KNOWN: readonly Known[] = [
   // and once more for each, since the test's handle on an instance holds a call open inside its engine, which the abort breaks too.
   { line: /^uncaught exception; exception = workerd\/api\/actor-state\.c\+\+:\d+: failed: broken\.outputGateBroken; jsg\.Error: Aborting engine: User called terminate/, most: 6 },
 
-  // A stop walks the chain to the first id that holds no instance, which the simulation logs as an engine never started, twice, and as not found, once: in that same test.
+  // A stop finds the chain's end by reading one id past it, which the simulation logs as an engine never started, twice, and as not found, once: in that same test.
   { line: /^uncaught exception; source = Uncaught \(in promise\); stack = Error: Engine was never started\n/, most: 2 },
   { line: /^uncaught exception; source = Uncaught \(in promise\); stack = Error: instance\.not_found\n/, most: 1 },
 
