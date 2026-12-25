@@ -36,7 +36,7 @@ Paste this line into an agent, such as Claude Code or Codex. A chat in a browser
 Look at github.com/Vivswan/poplin, read its skill, and help me set up poplin.
 ```
 
-The agent sets poplin up with you: it asks for a domain or none and for your email, tells you what to choose in your browser, and gives you two lines to run in a terminal of your own: a dry run, then the install. You paste back what each prints, and the agent never sees your account token.
+The agent sets poplin up with you: it asks for a domain or none, where the sites' files live, and for your email, tells you what to choose in your browser, and gives you two lines to run in a terminal of your own: a dry run, then the install. You paste back what each prints, and the agent never sees your account token.
 
 It acts as you, with the login the setup saves on your machine.
 
@@ -72,6 +72,7 @@ One command makes your install. A domain is your choice: take it if you have one
 | ----------------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
 | under your domain | `npx poplin install cloudflare --domain example.com` | a hostname of its own: `report--k3f9x2ab71qz-p-poplin.example.com`   |
 | without a domain  | `npx poplin install cloudflare --no-domain`          | a path: `poplin-private.your-name.workers.dev/report--k3f9x2ab71qz/` |
+| with a bucket of your own | either line, and `--storage s3 --bucket my-bucket --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1` | the same; the files sit in your bucket at AWS S3, Backblaze B2, Wasabi, or an S3 server of yours: [With your own bucket](docs/start/with-your-own-bucket.md) |
 
 ```text
 $ npx poplin install cloudflare
@@ -118,12 +119,12 @@ npx poplin set report--k3f9x2ab71qz --public --public-name docs   # everyone, at
 
 ## Where it runs
 
-In your own Cloudflare account, on the Free plan. Cloudflare asks for a payment method to switch two parts on, the bucket and the login: [What can cost money](docs/upkeep/cost/what-can-cost-money.md) says when it is charged. You need the account. A domain on it is your choice.
+In your own Cloudflare account, on the Free plan. Cloudflare asks for a payment method to switch two parts on, the bucket and the login: [What can cost money](docs/upkeep/cost/what-can-cost-money.md) says when it is charged. You need the account; a domain on it is your choice, and so is a bucket of your own in place of Cloudflare's.
 
 | The install is  | It                                              |
 | --------------- | ----------------------------------------------- |
 | one Worker      | serves every site, the dashboard, and the login |
-| one bucket      | holds the files                                 |
+| one bucket      | holds the files: R2, or [a bucket of your own](docs/start/with-your-own-bucket.md) |
 | one database    | holds the list of sites and the settings        |
 
 ## Read more

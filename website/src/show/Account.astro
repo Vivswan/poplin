@@ -10,14 +10,14 @@ const guards = [
   { name: "Login", note: "private only", optional: false },
 ];
 const stores = [
-  { name: "Bucket", note: "files" },
+  { name: "Bucket", note: "R2, or outside" },
   { name: "Database", note: "records" },
 ];
 const told = [
   "A visitor's request passes three optional guards: a firewall that lets through only this install's hostnames, a block on crawlers, and a rate limit per address.",
   "For private sites only, it then passes a login.",
-  "Then one Worker serves the site from a bucket of files and a database of records.",
-  `All of it is inside your own ${PROVIDERS[0]} account.`,
+  "Then one Worker serves the site from a bucket of files, R2 or a bucket of your own, and a database of records.",
+  `All of it is inside your own ${PROVIDERS[0]} account, but for a bucket you bring.`,
 ].join(" ");
 ---
 

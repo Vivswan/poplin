@@ -7,7 +7,7 @@ description: Use when the user asks to publish, share, host, or put online an HT
 
 > Poplin publishes a folder, or one HTML file, as a static site on an install in the user's own Cloudflare account. Each site gets its own address, and a new site is private.
 
-**Not set up yet, or asked to set poplin up?** Follow [`references/setup.md`](references/setup.md). It makes a first install with the user when they have none, with one command, `npx poplin install cloudflare`. It uses the login stored on this machine, and adds the tools after the user's yes.
+**Not set up yet, or asked to set poplin up?** Follow [`references/setup.md`](references/setup.md). It makes a first install with the user when they have none, with one command, `npx poplin install cloudflare`: under a domain or without one, with R2 or a bucket the user already owns. It uses the login stored on this machine, and adds the tools after the user's yes.
 
 **The user cannot log in, or wants the install removed?** The same page has the two commands: `npx poplin doctor --repair` and `npx poplin uninstall cloudflare`. Both take the user's account token, which never passes through the chat.
 

@@ -6,7 +6,7 @@ order: 10
 # What can cost money
 
 ```text
-billed by use on an install        R2, the storage that holds the sites' files
+billed by use on an install        R2, the storage that holds the sites' files; or your provider, with a bucket of your own
 everything else an install uses    a free plan with a limit, until the account's owner buys another plan
 ```
 
@@ -25,6 +25,10 @@ On the free Workers plan, a month at the settings a new install starts with stay
 - what reaches the storage without the Worker
 
 Cloudflare's changelog of 2026-11-13 describes spend limits for Workers and Durable Objects. It does not name R2, and it says recorded spend can exceed a limit.
+
+**With a bucket of your own,** R2 is not used, and the bill is your provider's: for what the bucket stores, and at some providers for the bytes of each page the Worker fetches, or per request. [What it costs](../../start/with-your-own-bucket.md#what-it-costs) has each provider's page.
+
+The same three settings bound what the install asks of that bucket, so they protect against a bill in place of a free amount; what the provider keeps of its own, such as old versions, they do not cap: [What you need](../../start/with-your-own-bucket.md#what-you-need). Poplin cannot see that bill, and the budget alert below counts Cloudflare's charges alone.
 
 **The warning** is a budget alert in your Cloudflare account. It pauses nothing.
 

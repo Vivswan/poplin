@@ -47,21 +47,21 @@ A refused command prints one sentence and often a hint. With `--json` it prints 
 
 Three commands work at Cloudflare with an account token: `poplin install`, `poplin doctor --repair`, and `poplin uninstall`. With `--json` each prints one object. A run that stopped before its work names why in `problem`, where the other commands write `code`.
 
-A run's object, and a stopped run's, names what to run next in `next`: [Install](../start/install.md#every-answer-as-an-option) has its words.
+A run's object, and a stopped run's, names what to run next in `next`: [Install](../start/install.md#every-answer-as-an-option) has its words. An install, repair, or removal `next.command` with a resolved place repeats each selector the line gave: `--account`, and `--subdomain` on `install`. A package that carries several providers names the provider in every repair it prints; the published one carries one, and its repairs read as before.
 
 | Problem             | Means                                                              | What to do                                                      |
 | ------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------- |
-| `missing_answer`    | a run that asks nothing lacks an answer; `missing` lists each: where, user, token, account, subdomain, provider, confirm | give its option or variable: [Every answer as an option](../start/install.md#every-answer-as-an-option) |
+| `missing_answer`    | a run that asks nothing lacks an answer; `missing` lists each: where, user, token, account, subdomain, provider, and on a bucket of your own storage_key and storage_key_secret; a missing confirmation is the removal's `not_confirmed` | give its option or variable: [Every answer as an option](../start/install.md#every-answer-as-an-option) |
 | `usage`             | the line is written wrong; `words` says how                        | the command's own help: `npx poplin install --help`             |
 | `already_installed` | the account holds an install; `found` has its version, its address, and in `mend` whether it needs mending | nothing was changed: run what `next` names, the login for `mend` nothing, and for the rest the repair as `next.command` writes it |
-| `leftover`          | a bucket or a database named like poplin's, and no install         | run again with `--adopt` to use it; or delete it at `address`    |
+| `leftover`          | a bucket or a database named like poplin's, and no install; or the folder of your own bucket holds objects, with no `address` where the folder alone is left | run again with `--adopt` to use it, and with kept data give the storage options the install had, so the database and its files go together. A bucket or a database alone: delete it at `address`. A folder alone: pick an empty one with `--prefix` |
 | `name_held`         | a Worker named poplin that is not poplin's own, or an install's Worker that lost a binding; `words` says which | do what `words` says at `address`, then run what `next` names |
 | `blocked`           | a person must act first; `blocked` lists what, with the address to open | the table below                                            |
 | `token_refused`     | Cloudflare refused the token, or it shows no such account          | make the token again, for the account the install goes to       |
 | `no_domain`         | the token shows no active domain of that name                      | correct `--domain`, or the token's Zone Resources               |
 | `answer_refused`    | Cloudflare did not take an answer the line gave, in a run that asks nothing: a `workers.dev` subdomain that is taken. Nothing was changed; `words` says which | give another with the option `words` names: `--subdomain` |
 | `no_provider`       | this build of poplin carries no provider to install at             | run the published package: `npx poplin install`                 |
-| `unreachable`       | Cloudflare or poplin's website gave no answer                      | run it again in a minute                                        |
+| `unreachable`       | Cloudflare or poplin's website gave no answer; or the folder of your own bucket could not be read, or holds a name poplin cannot read: `words` says which | run it again in a minute; for the folder, what `words` says |
 | `stopped`, `crashed` | the command was stopped, or failed with no word for it            | run it again                                                    |
 
 `poplin doctor --repair` and `poplin uninstall` stop with some of those, and with these:
@@ -69,11 +69,11 @@ A run's object, and a stopped run's, names what to run next in `next`: [Install]
 | Problem           | From               | Means                                                                    | What to do                                                        |
 | ----------------- | ------------------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------- |
 | `no_install`      | both               | the account holds no install; or a removal with `--keep-data` found kept data alone | make the token in the account the install is in; for kept data, run the removal without `--keep-data` |
-| `other_place`     | both, and `install` | the install is of another place than the line named; for `install` and the removal, also one that was started and not finished | give `--domain` and its domain, or `--no-domain`, as `words` says: `next.command` holds no place |
+| `other_place`     | both, and `install` | the install is of another place than the line named; for `install` and the removal, also one that was started and not finished, and for `install` one whose files go elsewhere than the line says | give what `words` says after `Pass`. For `install`, the whole line of the install that was begun: its place and its storage options. For the repair and the removal, `--domain` and its domain, or `--no-domain`. `next.command` holds that line, and a `Fix:` line prints it |
 | `changed`         | both               | the account changed between the look and the work; nothing was done      | run it again                                                      |
-| `unfinished`      | the repair         | an install was started and never set, so there is nothing to mend        | finish it with `next.command`: the install at the place of the line. Where it was started for another place than the line named, `next.command` has that place's option |
+| `unfinished`      | the repair         | an install was started and never set, so there is nothing to mend        | finish it with `next.command`: the install at the place of the line. Where it was started for another place than the line named, `next.command` carries that install's place and storage options, and `--account` where your line gave it |
 | `another_version` | the repair         | the install's records are of another version than this command, or the install runs a newer release than the newest this command reads           | `next.command`: `npx poplin@latest doctor --repair`, with the option of the install's place, and `--update` where the line had it. For an install that is behind, with records older than this command reads: `npx poplin doctor --repair --update`, and `words` also names the poplin of the install's version, which mends without updating |
-| `not_confirmed`   | the removal        | the text typed, or given with `--confirm`, is not the install's own; nothing was removed    | give the text a run with `--dry-run` prints    |
+| `not_confirmed`   | the removal        | the text typed, or given with `--confirm`, is missing or is not the word the plan needs: the dashboard host, `poplin@` and the account id, `poplin-sites`, or `poplin`; nothing was removed | give the word a run with `--dry-run` prints; where it prints none, give no `--confirm` |
 
 A repair or a removal that worked through its rows prints them, with `ready` false where a row is left undone. A removal lists in `unlooked` each kind its token could not look for. After a run that lists one, `next` names the removal again: with the permission added to the token, the same line looks for that kind.
 
@@ -81,12 +81,12 @@ Each entry of `blocked` names what blocks in `what`:
 
 | What            | Means                                                           | What to do                                                       |
 | --------------- | --------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `storage_off`   | R2 is not switched on, or the token may not use it              | switch R2 on; check the token has Workers R2 Storage: Edit       |
+| `storage_off`   | R2 is not switched on, or the token may not use it; never with `--storage s3`, which uses no R2 | switch R2 on; check the token has Workers R2 Storage: Edit       |
 | `login_off`     | Zero Trust is not switched on: nobody could log in              | pick the Free plan at `address`, before the run                  |
 | `right_lacking` | the token lacks the permission in `right`                       | [add it to the token](an-install-step-fails.md#add-a-permission-to-the-token) |
 | `no_address`    | without a domain: the account's own `workers.dev` subdomain has more than 36 characters | [When the install stops](an-install-step-fails.md#before-any-change) has the two ways on |
 | `no_release`    | poplin's website names no version to install: its list of releases is empty for the moment | run it again in a few minutes |
-| `newer_release` | the newest version needs a newer command                        | `npx poplin@latest install cloudflare`                           |
+| `newer_release` | the newest version needs a newer command                        | `next.command`: `npx poplin@latest install cloudflare` with the place, the selectors, and the storage options |
 | `bad_release`   | the release's files are not the ones poplin's website names; nothing was uploaded | run it again; if it comes back, [report it](https://github.com/Vivswan/poplin/issues) |
 
 **Naming a site**

@@ -46,7 +46,7 @@ A restore is `poplin import backup.zip --settings --users` into an install that 
 
 ## Move an install
 
-Poplin has no command that moves an install: not to a domain, not off one, and not to another account. The one way is the same for each: back up, install anew where you want it, and bring the data back.
+Poplin has no command that moves an install: not to a domain, not off one, not to another account, and not between R2 and [a bucket of your own](../start/with-your-own-bucket.md). The one way is the same for each: back up, install anew where you want it, and bring the data back.
 
 ```text
 the old install  ->  backup.zip  ->  a new install, where you want it
@@ -58,12 +58,12 @@ the old install  ->  backup.zip  ->  a new install, where you want it
 | 1    | save every site, its kept versions, and the settings                  | `npx poplin export --all-versions --out backup.zip`     |
 | 2    | check the zip: it lists its sites, and sends nothing                  | `npx poplin import backup.zip --dry-run`                |
 | 3    | in the same account: remove the old install, whole                    | [Remove](remove.md) from its step 2, without `--keep-data` |
-| 4    | install anew, where you want it                                       | `npx poplin install cloudflare`, as [Install](../start/install.md) has it |
+| 4    | install anew, where you want it                                       | `npx poplin install cloudflare`, as [Install](../start/install.md) has it; for a bucket of your own, with [its options](../start/with-your-own-bucket.md#the-command) |
 | 5    | log this machine in to the new install, with Can change: Admin       | `npx poplin login --server https://poplin.example.com`  |
 | 6    | bring the sites and the settings back                                 | `npx poplin import backup.zip --settings`               |
 | 7    | to another account: remove the old install                            | [Remove](remove.md) from its step 3                     |
 
-One account holds one install. So a move inside an account, to a domain or off one, removes the old install in step 3, before the new one is made. A move to another account leaves the old install up until step 7: remove it once step 6 put every site back.
+One account holds one install. So a move inside an account, to a domain, off one, or between stores, removes the old install in step 3, before the new one is made. A move to another account leaves the old install up until step 7: remove it once step 6 put every site back.
 
 **Leave Remove's step 1 out.** It is the export of step 1 here, and a second run is refused with `file_exists`, since `backup.zip` is there already. In step 7, leave its step 2 out on this machine too: step 5 logged it in to the new install, and a logout would end that login.
 
@@ -85,7 +85,7 @@ A site that is refused for one of these two has a line that says `failed` in ste
 | a public name                 | comes back with its site, at the new install's address                                          |
 | each machine's login         | made anew: the zip holds no token. Run `npx poplin login`, with `--server` and the new URL, on each one     |
 | the users                     | the first login of the new install. `--settings --users` puts the old list in its place, where that list holds a login of the new install. Else it is refused with `no_working_user`. `alert_users` comes with the list, and else starts at `first` |
-| the install's keys            | made anew by the new install: the zip holds none                                                |
+| the install's keys            | made anew by the new install: the zip holds none. The storage key of a bucket of your own is yours to give again |
 | the activity log              | starts anew                                                                                     |
 | the kept versions             | come back from a zip made with `--all-versions`, and from no other. A site too large to import with every version is tried again with its live version alone |
 
@@ -103,7 +103,7 @@ Cloudflare keeps a history of the install's database, named `poplin`, and calls 
 | Time Travel         | Holds                                                                                                                                                             |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | brings back         | the records: sites and their versions, the settings, the users, the tokens, the activity log, the counts of visits, the key the visitor limits are made from  |
-| does not bring back | a file. The files are in the bucket, which has no such history                                                                                                    |
+| does not bring back | a file. The files are in the bucket: R2 keeps no such history, and a bucket of your own keeps what its own versioning keeps, which poplin never reads            |
 | reaches             | any minute of the last 7 days on the free plan                                                                                                                    |
 | is run with         | Cloudflare's own tool: `wrangler d1 time-travel restore poplin --timestamp=<moment>`                                                                              |
 

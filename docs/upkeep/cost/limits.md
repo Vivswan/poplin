@@ -25,15 +25,17 @@ The limits and alerts below are the protection, and none of them is a cap on wha
 | AI crawlers: while `block_bots` is `auto`, on a domain with no other hostnames; while it is `on`, on any domain | Repair: Bot settings | Cloudflare blocks them on the whole domain |
 | plain http | Repair: Redirect rule. The Worker does the same | the request is sent to https |
 | the dashboard and private sites | Repair: Access application and Access policy | Cloudflare's login, for the `users` alone  |
-| the bucket's public address | the bucket [the install](../../start/install.md#4-read-what-it-made) makes has none | files are read through the Worker alone |
-| uploads in parts that nobody finished | Cloudflare's own rule on the bucket, after seven days | Cloudflare removes them. No bucket rule deletes a stored file: a site's live files and its dropped ones sit under the same folder of random letters, so only the Worker removes dropped files |
+| the bucket's public address | the bucket [the install](../../start/install.md#4-read-what-it-made) makes has none. [A bucket of your own](../../start/with-your-own-bucket.md) is as you made it: poplin changes no setting of it | files are read through the Worker alone. Keep a bucket of your own private, or its files are open at the provider's address too |
+| uploads in parts that nobody finished | Cloudflare's own rule on the R2 bucket, after seven days. poplin starts none: it writes every file in one request, on R2 and on a bucket of your own, so it never needs the rule, and a bucket of your own needs none | Cloudflare removes them. No rule poplin sets deletes a stored file: a site's live files and its dropped ones sit under the same folder of random letters, so only the Worker removes dropped files, the files of an upload nobody finished among them. A rule of yours that expires live objects under the install's folder, `poplin/` unless you chose another, would delete them: set none such. A rule on old versions alone is wanted |
 | the account's usage charges of a billing period: 1 US dollar | the install's key, within a day of the install; or Repair: Budget alert, with the optional permission Notifications: Edit. Under a domain or without one | Cloudflare emails the users `alert_users` chooses, the first user by default. Nothing is stopped |
 
 Repair is the button on the Domain screen, and the command `npx poplin doctor --repair`. The budget alert exists where the install's key or a Repair made it.
 
 **What no setting bounds.** Every request the Worker answers spends the Workers plan's requests of the day: a 404, a redirect to the login, a call of the API, and a request a limit refused with 429 too. `requests_per_day` counts the requests at the address of a live site alone.
 
-**A publish spends requests too.** Each file sent through the install is one request, beside the publish's start, its finish, and one more for every 100 files of a publish of over 100: a site of 5,000 files is 5,052 of the day's 100,000. With the upload key a file goes to the storage and is no request to the install.
+**A publish spends requests too.** Each file sent through the install is one request, beside the publish's start, its finish, and one more for every 100 files of a publish of over 100: a site of 5,000 files is 5,052 of the day's 100,000, and `poplin publish` adds one request before them, for the install's layout.
+
+With the upload key, past the first minutes of a new one, or a bucket of your own that takes an upload's files straight, a file goes to the storage and is no request to the install.
 
 | Workers plan | One address that keeps asking | What stops it before the Worker runs |
 | --- | --- | --- |
@@ -72,6 +74,10 @@ On the free Workers plan, a month at the settings a new install starts with stay
 
 A finish, a look at an upload, a delete, a copy, and a backup's list of files each list the storage. At the limit they answer `allowance_spent` until 00:00 UTC; a delete still removes the site, and its files go later.
 
+On a bucket of your own the same counts stand against your provider's price per request, where it has one, in place of a free amount: `max_storage_writes_per_day` then protects against a bill for what poplin asks, and caps nothing the provider keeps of its own: [What you need](../../start/with-your-own-bucket.md#what-you-need).
+
+The storage warnings of Settings that name a free amount, All sites together, One site, Files per day, Storage writes per day, and the storage reads under Requests per day, are not shown there. [What it costs](../../start/with-your-own-bucket.md#what-it-costs) has each provider.
+
 ## Cloudflare's limit and poplin's own
 
 Cloudflare's free plan limits what one request, one run of the background work, and one day may ask of the database and the storage. Under most of those limits poplin draws a line of its own.
@@ -86,5 +92,6 @@ Cloudflare's free plan limits what one request, one run of the background work, 
 | rows the database writes, in one day | 100,000 | none |
 
 - **The 1,000** are one count: the calls one request or run makes to Cloudflare's own services, the database's queries and the storage's calls together.
+- **A bucket of your own is another service:** [the free plan allows 50 calls to one per invocation](https://developers.cloudflare.com/workers/platform/limits/#subrequests), beside the 1,000 to its own. The install keeps each request and each run inside it, at 40 calls to the bucket at most; a removal lists three pages of the folder a run. So a copy or a removal takes more runs.
 - **A run** is one scheduled run of the sweep, or one step of a job.
 - **The checks of every change to poplin** measure each action against these, and an action over a line of poplin's own fails them, unless it is marked there as known to be over. [What one action costs](what-one-action-costs.md) lists what an action spends.

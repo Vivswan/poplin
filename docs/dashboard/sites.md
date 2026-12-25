@@ -72,7 +72,7 @@ No folder is read while Files is folded. While it is open, the panel reads the t
 
 A panel reads its site each time it opens, and Files waits for the answer. Where the site could not be read, Files says why and reads no folder.
 
-A new link starts the site's files over. [What one action costs](../upkeep/cost/what-one-action-costs.md) has the numbers of a read.
+A new link starts the site's files over. [What one action costs](../upkeep/cost/what-one-action-costs.md) has the numbers of a read. A listing counts the objects under a site's folder whose keys poplin's rules refuse as `foreign`, and skips them.
 
 Where a site was deleted for good and imported again, a folder of its live version that was read before does not read on: Show more says `This list is out of date. Load the page again.`
 
@@ -96,7 +96,9 @@ Duplicate, in the panel, makes a private copy of the site, with a new link. The 
 | a site of more files          | `Duplicating. Ready in a few seconds.`, with Cancel, then `Duplicated.`           |
 | Cancel                        | `Cancelled. No copy was made.`, or `Duplicated.` if the copy was whole by then    |
 
-The copy goes on while you use other screens. A site of more than 112 files is copied by a background job of the install: closing the tab leaves it running, and the copy is in the list when it is done. Cancel ends the job. A copy that fails makes no site, and Usage shows `A copy of a site was not made` under Problems.
+The copy goes on while you use other screens. A site of more than 112 files on R2, and of more than 14 on a bucket of your own, is copied by a background job of the install: closing the tab leaves it running, and the copy is in the list when it is done.
+
+Cancel ends the job. A copy that fails makes no site, and Usage shows `A copy of a site was not made` under Problems.
 
 A copy whose job stops without a word is removed about a day after it began, and Problems shows `A copy of a site was not made` then. Until that day is over the line `Duplicating` stays; Cancel ends it sooner.
 

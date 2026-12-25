@@ -33,6 +33,17 @@ The choice is made once: poplin has no command and no screen that changes it on 
 
 **To have the other kind afterwards**, [move the install](../upkeep/back-up.md#move-an-install): back up, install anew, and import. Every site then gets a new address, and each link you shared stops.
 
+## Choose: R2, or a bucket of your own
+
+| Your sites' files live in                                                    | Add to the command                                            | Then                                                                                                                                     |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| an R2 bucket the install makes                                               | nothing: `--storage r2` is the default                        | Cloudflare bills nothing for the bytes of a page, and counts reads against the account's monthly allowance. Step 1 switches R2 on |
+| a bucket you own, at AWS S3, Backblaze B2, Wasabi, or an S3 server of yours  | `--storage s3`, with `--bucket`, `--endpoint`, and `--region` | R2 is not used. [With your own bucket](with-your-own-bucket.md) has what you need, each provider's values, and what it costs             |
+
+**Which to choose:** R2, unless you already keep data in a bucket, or a rule names where your files must live. A bucket of your own holds a key to itself on the Worker, and at some providers, AWS S3 among them, may bill the bytes of every page a visitor opens: [What it costs](with-your-own-bucket.md#what-it-costs) says which.
+
+This choice is made once too: to have the other store, [move the install](../upkeep/back-up.md#move-an-install) the same way.
+
 ## What you need
 
 | Thing                           | Why                                                                                                         |
@@ -48,7 +59,7 @@ The choice is made once: poplin has no command and no screen that changes it on 
 
 ## 1. Switch on what no command can
 
-Open `https://dash.cloudflare.com` in your browser and log in. No command switches these on.
+Open `https://dash.cloudflare.com` in your browser and log in. Poplin's install cannot switch these on.
 
 | Open                                        | Do                                 | It is                                |
 | ------------------------------------------- | ---------------------------------- | ------------------------------------ |
@@ -56,6 +67,8 @@ Open `https://dash.cloudflare.com` in your browser and log in. No command switch
 | Storage & databases, then R2, then Overview | finish the checkout it shows       | the storage for your sites' files    |
 
 The team name can be any word: it only names your login page. Zero Trust and R2 each ask for the payment method. Each is done when Cloudflare shows its overview instead of the sign-up.
+
+**With a bucket of your own**, the R2 row is not needed: an install with `--storage s3` uses R2 nowhere, and its token needs no Workers R2 Storage: Edit.
 
 **The account's subdomain at `workers.dev` is no step of yours.** A new account has none, and the command makes it: [step 2](#2-run-the-command) asks for its name.
 
@@ -145,15 +158,15 @@ An option answers a question before it is asked: with `--domain example.com` on 
 
 ## 3. Make the account token
 
-Open Cloudflare's token form: in the browser the command started, or by the address it printed. It is this one for an install under a domain; [Without a domain](without-a-domain.md#the-account-token) has the other.
+Open Cloudflare's token form: in the browser the command started, or by the address it printed. With [a bucket of your own](with-your-own-bucket.md), the form the command printed is the one: nine rows, without Workers R2 Storage: Edit. With R2, under a domain, it is this one; [Without a domain](without-a-domain.md#the-account-token) has the other.
 
 [Open the token form with the permissions chosen](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_api_tokens%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=poplin%20install)
 
-The form opens with ten rows filled: the ten permissions the install needs. The steps the command printed are these. A zone is your domain.
+The form opens with ten rows filled: the ten permissions an install with R2 needs. The steps the command printed are these. A zone is your domain.
 
 | On the form       | Do                                                                               |
 | ----------------- | -------------------------------------------------------------------------------- |
-| the ten rows      | leave them                                                                       |
+| the rows: ten, or nine with a bucket of your own | leave them                                                         |
 | Account Resources | choose Include, then your account                                                |
 | Zone Resources    | choose Include, then Specific zone, then your domain                             |
 | every other field | leave it as it is                                                                |
@@ -178,9 +191,9 @@ The terminal shows a row of small marks for what you paste, never the letters. P
 
 They can be added on any day: three for [rules against junk traffic](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers), and one for [an email about charges](../dashboard/domain.md#optional-an-email-when-charges-reach-1-dollar) at once.
 
-**To take them at once**, add `--all-permissions` to the install's line. The command's link does not choose them, so the command lists each as one more step, `Add more`. Its list then holds fourteen permissions, the four marked `(optional)`.
+**To take them at once**, add `--all-permissions` to the install's line. The command's link does not choose them, so the command lists each as one more step, `Add more`. Its list then holds fourteen permissions, thirteen with a bucket of your own, the four marked `(optional)`.
 
-**If the form opens empty**, [When the install stops](../fix/an-install-step-fails.md#the-token-form-opens-empty) has the ten rows to add by hand.
+**If the form opens empty**, [When the install stops](../fix/an-install-step-fails.md#the-token-form-opens-empty) has the rows to add by hand: ten, or nine with a bucket of your own.
 
 ## 4. Read what it made
 
@@ -229,6 +242,8 @@ Log this machine in now?
 | Login method       | how a user logs in: with the Cloudflare account, by a code Cloudflare mails, and by a passkey |
 | Access application | Cloudflare's login in front of the dashboard and private sites  |
 | Key                | a key the install keeps, so that it can update and repair itself |
+
+**With a bucket of your own**, no row `R2 bucket` and no row `Upload key` come. Three rows stand in their place: `Bucket`, with `my-bucket at s3.us-east-1.amazonaws.com, under poplin/`; `Storage key`, with `STORAGE_KEY`; and `Direct uploads`, with `on: an upload's files go to the bucket straight`, or `off: an upload's files pass through the Worker` and the reason: [With your own bucket](with-your-own-bucket.md#straight-to-the-bucket-or-through-the-install) has both ways.
 
 Under a domain, the command adds records, routes, and rules of its own. A website or a mailbox on the domain stays as it is.
 
@@ -441,7 +456,9 @@ The rows are the ones the run then prints, in the same order: `would create` bec
 
 ## Every answer as an option
 
-Each answer in the table has an option and a variable, so a run can ask nothing. An agent and a script run it this way.
+Each answer in the table has an option and a variable, but the storage key, which has its two variables alone, so a run can ask nothing. An agent and a script run it this way.
+
+An option may stand anywhere on the line, before the provider's name too. `--help` or `--version` as a word of its own, where a value is expected, is the help or the version; written into an option with an equals sign, it is a missing value.
 
 The question about the browser has neither: a run that is given the token does not ask it.
 
@@ -453,8 +470,10 @@ The question about the browser has neither: a run that is given the token does n
 | the account token, for a script alone | `--token-stdin` reads it from standard input | `POPLIN_INSTALL_TOKEN` |
 | the account, when the token shows more than one | `--account` and the account's id | `POPLIN_ACCOUNT`    |
 | the name of the account's subdomain, on an account that has none | `--subdomain your-name` | `POPLIN_SUBDOMAIN` |
+| the sites' files in a bucket of your own | `--storage s3`, with `--bucket`, `--endpoint`, and `--region`; `--addressing` and `--prefix` where the defaults do not fit | `POPLIN_STORAGE`, `POPLIN_BUCKET`, `POPLIN_ENDPOINT`, `POPLIN_REGION`, `POPLIN_ADDRESSING`, `POPLIN_PREFIX`: [With your own bucket](with-your-own-bucket.md#the-command) |
+| the key to that bucket, for a script alone | none                               | `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` |
 
-No option carries the token itself.
+No option carries the token itself, and none the storage key: a person gives the key at two questions, `Storage key id:` and `Storage key secret (hidden):`.
 
 | Who runs the command | The token is given                                                                        |
 | -------------------- | ----------------------------------------------------------------------------------------- |
@@ -463,7 +482,7 @@ No option carries the token itself.
 
 **Do not type an `export` line with the token into a terminal.** The shell keeps every line you type in its history, and the token with it. The variable is for a program that nobody types into.
 
-A script's line names every answer but the token, and adds `--yes`:
+A script's line names every answer but the token and the storage key, which it sets in their variables, and adds `--yes`:
 
 ```sh
 npx poplin install cloudflare --no-domain --user you@example.com --yes
@@ -481,7 +500,7 @@ An account that has a subdomain keeps it: leave the option out there.
 | ------------- | ---------------------------------------------------------------------------------------- |
 | `--yes`       | asks nothing. A missing answer stops the run before any change, and is named             |
 | `--json`      | prints one JSON value, and nothing else on standard output                               |
-| `--adopt`     | uses a bucket or a database named like poplin's that no install holds, with what it holds. Where the database holds users, they log in, and [`--user` is not used](../upkeep/remove.md#keep-the-data) |
+| `--adopt`     | uses a bucket or a database named like poplin's that no install holds, with what it holds. Where the database holds users, they log in, and [`--user` is not used](../upkeep/remove.md#keep-the-data). With a bucket of your own, also a folder that already holds objects, once a walk of it finds every name readable. The install then writes beside those objects and removes only what it wrote: [A folder that holds files](with-your-own-bucket.md#a-folder-that-holds-files) |
 | `--log-in`    | logs this machine in when the install is made; `--no-log-in` does not, and does not ask |
 | `--no-wait`   | does not wait for the new install to answer                                              |
 
@@ -497,15 +516,24 @@ With `--json`, the value of a run, and of a run that stopped, names what to run 
 | `--dry-run`, and a removal's `--keep-data`             | `next` names the same command again, after a stop or a run not ready  |
 | `--add-user` and an email                              | an install kept its users and did not use `--user`; or a repair given it has something to mend yet |
 | a repair's `--update`                                  | the repair's own line had it; or a repair stopped at an install that is behind, with records only an update brings to this poplin |
-| no token, no login, no account, no subdomain, no proof, no `--adopt` | always: these are yours to add                          |
+| no token, no login, no proof, no `--adopt` | always: these are yours to add                          |
+| `--account`, and `--subdomain` on an install | where your line gave them: the command repeats each selector the line gave, never one the environment chose |
 
 So a repair it names runs as written where nothing can be asked, with the token in `POPLIN_INSTALL_TOKEN`.
 
 On Windows, an email with a character that cmd.exe or PowerShell gives a meaning, such as `&` or `'`, is left out of the `command`. `next.add` is then `--add-user <email>`, and an install that prints the line says under it to add the email yourself.
 
-Some stops name the command with no place. A stop that comes while the line is read does: the line is written wrong, or lacks an answer. So may a command that was stopped, or that failed with no word for it. `other_place` does too: the install is at another place than your line named, and its sentence names the option.
+A stop keeps the place, the selectors, and the storage options the line or the environment gave and the command read so far, and names no place only where none valid was read yet: a line written wrong before its place, or a command that stopped or failed with no word for it.
 
-A repair that found an install started for another place names the install with that place's option.
+Every next install, repair, or removal command with a resolved place carries the place, from the line or the environment, and the selectors the line gave, `--account`, and `--subdomain` on an install, never one the environment chose: a retry never lands in the environment's account.
+
+An install's command writes every storage option out, `--storage r2`, or the six of a bucket of your own with the defaults in place, `--addressing path --prefix poplin/`, where the bucket's description was complete; a refused description keeps the fields it accepted, with no defaults filled in.
+
+A login line carries `--server` alone. A stop before a valid place was read carries no place, with the selectors and storage read so far kept; the shorthand `rerun this command` prints none: run your line as it was. A stop before the provider is read names it as `<provider>` where the package carries several; the published package carries one, and names it.
+
+`other_place` is the exception: an install was begun for another place than your line named, or with its files elsewhere, and its sentence gives the whole line to pass, which `next.command` carries too, and a `Fix:` line prints that command, `--dry-run` kept. `Pass --domain example.com --storage r2.` with R2; `Pass` and the six storage options with a bucket of your own.
+
+A repair that found an install started for another place names the install with the whole line of that place: its option, and its storage options.
 
 | `next.step` | Run next                                                                    |
 | ----------- | --------------------------------------------------------------------------- |
@@ -520,7 +548,7 @@ A repair that found an install started for another place names the install with 
 | 0         | installed; or a dry run that is ready                                              |
 | 1         | nothing was made, or not all of it; or a dry run that is not ready                 |
 | 2         | the line is written wrong, or an answer is missing in a run that asks nothing      |
-| 5         | Cloudflare or poplin's website gave no answer                                      |
+| 5         | Cloudflare or poplin's website gave no answer; or, with a bucket of your own, its folder could not be read, or holds a name poplin cannot read: [A folder that holds files](with-your-own-bucket.md#a-folder-that-holds-files) |
 
 `npx poplin install --help` lists the options, and `npx poplin install cloudflare --help` the permissions. The run shows the way to the token form before its question for the token.
 

@@ -80,8 +80,9 @@ A public site is without `noindex` only when both are on. The bots rule is one o
 | a user at a private site | Cloudflare Access's own session, 30 days | the same login; Access puts a signed token on every request it lets through, and the Worker checks the token and the email against the list of allowed users each time  |
 | the CLI, or an agent through `poplin mcp` | a token the Worker issues | a user runs `poplin login` once and allows that machine in a browser; an agent on that machine acts with the same token, as that user; the token is listed on the dashboard and can be revoked there |
 | a machine with no browser | the same kind of token | `poplin login` prints a URL and a short code to open on another device, where a user allows that machine      |
-| the Worker, to the bucket and the database | its bindings inside Cloudflare | no database key exists outside Cloudflare; the one bucket key is the upload key below |
-| the CLI, to the bucket, for the files of a publish | one ticket a file: a signed address that lives 10 minutes | the Worker signs it with the upload key, which never leaves the Worker; [The upload key](#the-upload-key) says what a ticket and the key can reach |
+| the Worker, to the bucket and the database | its bindings inside Cloudflare | no database key exists outside Cloudflare; with R2 the one bucket key is the upload key below, and with a bucket of your own the storage key you gave, two rows down |
+| the CLI, to the bucket, for the files of a publish | one ticket a file: a signed address that lives 10 minutes | the Worker signs it with the upload key, which never leaves the Worker; [The upload key](#the-upload-key) says what a ticket and the key can reach. On a bucket of your own, with the storage key, where the bucket writes a name once |
+| the Worker, to a bucket of your own | the storage key you made at your provider, as a Worker secret | you give it to `poplin install` at two questions, or in two variables; the Worker reads and writes the bucket with it, and never writes it anywhere else; [The storage key](#the-storage-key) says what it reaches |
 | the person who makes the install | a Cloudflare API token, read by `poplin install` on that person's own machine | the person makes it at Cloudflare; the command sends it to Cloudflare alone, uses it for that one run, in which it also makes the kept key, and never stores, logs, or prints it |
 | a person who repairs the install | a Cloudflare API token, pasted into Repair on the Domain screen, or read by `poplin doctor --repair` on that person's own machine | the Worker uses a pasted one for that one request, in which a Repair also makes the kept key, and never stores, logs, or shows it; the command sends its own to Cloudflare alone |
 | the Worker, to Cloudflare's API | one kept key, an API token named "poplin kept key" that the account owns | `poplin install` makes it in its run, and puts it on the Worker as an encrypted secret. A Repair makes a new one where the install holds none, or one Cloudflare no longer takes; [The kept key](#the-kept-key) says what it may do |
@@ -121,9 +122,9 @@ A ticket is a signed address for one file. The bucket itself checks it:
 | --- | --- |
 | one write, to the one place the publish declared | another place, a read, a removal, a second write |
 | the declared length, type, and SHA-256 | other bytes, another length, another type |
-| 10 minutes, or to within a second of the publish's own end where that is sooner | a ticket that ran out |
+| 10 minutes, or to within a second of the publish's own end where that is sooner | a ticket that ran out; one asked for in the second the upload ends in is refused as `not_found` about the upload, as one of an upload that ran out, and a begun upload comes without tickets then |
 
-`poplin install` makes the key beside the kept key, as an API token named "poplin upload key" that the account owns. A Repair makes a new one where the install holds none.
+`poplin install` makes the key beside the kept key, as an API token named "poplin upload key" that the account owns. A Repair makes a new one where the install holds none. An uninstall removes it as it does [the kept key](#the-kept-key): with a token that made them, or by hand at Cloudflare.
 
 | Question | Answer |
 | --- | --- |
@@ -131,12 +132,33 @@ A ticket is a signed address for one file. The bucket itself checks it:
 | What it reaches | the objects of the install's one bucket: it can read, write, list, and delete them. Cloudflare has no narrower permission that writes |
 | What it may not do | reach another bucket, the database, a Worker, the domain, or the account's settings; make another key |
 | What a publisher sees | the account's id and the bucket's name, in the address of each ticket |
-| How to end it | delete the token "poplin upload key" at Cloudflare, under Manage Account, Account API Tokens. Publishing goes on, through the Worker |
+| How to end it | delete the token "poplin upload key" at Cloudflare, under the account's Settings, then Account settings, Access management, Account API tokens. Publishing goes on, through the Worker |
 | How to get a new one | press Repair on the Domain screen with an account token |
 
 Whoever holds the key itself, which only the Worker's code can read, could read and change every file of every site from outside the Worker, private sites included.
 
 Without the key, or for the first minutes of a new one, every file goes through the Worker, checked the same way. A file the bucket refuses twice goes through the Worker too, and the install notes [a problem](../fix/problems.md#what-is-noted).
+
+## The storage key
+
+```text
+an install run with --storage s3  ->  you give the key at two questions  ->  a secret on the Worker, STORAGE_KEY
+                                            Repair replaces it, from two variables of that one run
+```
+
+On an install with [a bucket of your own](../start/with-your-own-bucket.md), the key you made at your provider stands where the upload key stands on R2. There is no upload key then, and no row of it on Domain: a row `Storage key` and a row `Bucket` stand in its place.
+
+| Question | Answer |
+| --- | --- |
+| What it is | an id and a secret, which the Worker keeps as a secret, with no place for a session token. A temporary credential, as AWS STS issues, signs wrong, and the bucket refuses it at the install's probe |
+| Where it lives | on the Worker, as an encrypted secret, `STORAGE_KEY`: its id and its secret together. Not on the machine that ran the install, and not in the database, a backup, or an export. The bucket's name, endpoint, region, addressing, and folder, and whether uploads go straight to it, are a plain variable of the Worker, `STORAGE`, beside it |
+| What it reaches | whatever you gave it at your provider. Poplin needs read, write, delete, list, and head on the one bucket, and asks for nothing else: [The key](../start/with-your-own-bucket.md#the-key) has each provider's words for that alone |
+| What it may not do | poplin makes no key, and uses this one on no other bucket. What the key itself may do is the policy you gave it |
+| What a publisher sees | the bucket's endpoint and name, and the key's id and region, in the address of each ticket, where files go straight to the bucket. Never the secret |
+| How to end it | delete or disable the key at your provider. A visitor's page and a publish then fail, until the install has a new one |
+| How to get a new one | make a new key at your provider, then run `npx poplin doctor --repair` with `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` set for that one run: it writes one object with the new key, checks it with a head request, removes it, and only then replaces `STORAGE_KEY`; a dry run checks that the new key lists the bucket, writes nothing, and says `STORAGE_KEY: written once the bucket takes a write, a read, and a delete with the key`. Where its probe meets an object poplin cannot read, the repair names it: move or delete it, then run the same line again; the folder itself never changes. A repair without the two variables leaves the key alone, and `poplin install` on an installed account never changes it |
+
+Whoever holds the key could read and change every file under the folder from outside the Worker, private sites included; with a key that reaches the whole bucket, everything else in it too. The bucket's own access setting is yours as well: a bucket that is public at your provider shows the files of private sites at the provider's address, whatever the login in front of the Worker says.
 
 ## The kept key
 
@@ -152,7 +174,8 @@ you give one account token  ->  poplin install makes "poplin kept key" at Cloudf
 | What it may do | read the account's usage figures, the team's name, and the account's login methods; change Access applications and their policies, notifications, and the domain's WAF rules; replace the code and the settings of a Worker; read the domain, its settings, DNS records, Worker routes, redirect rules, and bot settings |
 | What it does by itself | once a day, and within half an hour of an update, it puts the login back: the two Access applications, their policies, and the Worker's `ACCESS` variable, where one is missing or differs. It names the three login methods on the application, and makes none: an account with no method that mails a code is noted as the problem `login_not_repaired`. Activity says what it wrote. Within half an hour of an update it also writes the domain's [guard rules](#optional-edge-rules) anew, so a rule a version adds stands without a Repair. It also makes the [budget alert](../dashboard/domain.md#optional-an-email-when-charges-reach-1-dollar), and under a domain the [certificate alert](../dashboard/domain.md#an-email-about-certificates), where the account has none |
 | What it may not do | make or change a login method; change a DNS record, a Worker route, a redirect rule, or a bot setting; make or delete a bucket or a database; make another key |
-| How to end it | delete the token "poplin kept key" at Cloudflare, under Manage Account, Account API Tokens. Sites, logins, and publishing go on |
+| How to end it | delete the token "poplin kept key" at Cloudflare, under the account's Settings, then Account settings, Access management, Account API tokens. Sites, logins, and publishing go on |
+| Who can remove it | the token that made it, one that may list every account token, or a hand at that page: a token whose listing lacks a key the Worker records, one it did not make or one already deleted, cannot remove it. An uninstall run with such a token keeps the Worker and says the key is `not listed to this token`: rerun with the token that made the key, or delete the token at Cloudflare and remove its binding on the Worker's Bindings page, then rerun |
 | How to get a new one | once the token is deleted, press Repair on the Domain screen with an account token: it makes a new key and deletes every other token of that name |
 
 Cloudflare limits the key to the account and the domain, not to poplin's own objects: it reaches every Access application of the account and every WAF rule of the domain.
@@ -205,7 +228,7 @@ An install [without a domain](../start/without-a-domain.md) answers at three hos
 | a public name | a path on the hostname of the open sites: `poplin-sites.your-name.workers.dev/docs/` |
 | DNS and certificates | hold hostnames alone. A site's name and id are in the path, which neither holds |
 | the `workers.dev` address | is the dashboard's own |
-| the account token | six permissions to install and five to repair, all of the account |
+| the account token | six permissions to install, five with a bucket of your own, and five to repair, all of the account |
 | the kept key | the account's permissions alone: it reads and writes nothing of a domain |
 | rules at Cloudflare's edge | none. Every request reaches the Worker, and its limits per visitor and per site count it |
 | `block_bots` | does nothing. `search_engines_allowed` and `outside_pages` work through the Worker |
@@ -245,7 +268,7 @@ Poplin's icon is answered only for a site the address may open. Every address ab
 | a token that ended | a revoked token never logs in again, and its row is removed once it ended more than 90 days ago, a few rows at a time; [Revoked tokens](../dashboard/access.md#tokens) lists the 50 that ended last in that time |
 | every login at once | Sign everyone out, under Access, asks Cloudflare with the kept key to end every login of the dashboard and of private sites: each browser meets the login again at its next request, a few seconds on. A machine's token is untouched, and is revoked on its own |
 | the stored key | kept in the database; the limits per visitor are made from it |
-| the bucket and the database | R2 public access stays off; the database is reached only through the Worker's binding |
+| the bucket and the database | R2 public access stays off, and a bucket of your own is as you made it: poplin changes no setting of it, so keep it private. The database is reached only through the Worker's binding |
 | site headers | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and correct content types on every answer of a site but three: the 308 from plain http, the 429 of a limit, and the page of a paused site carry neither header. The files of a site whose Allow embedding is off carry one more, which [Between sites](between-sites.md) describes |
 | visits | a site shows about how often its pages were opened, from a sampled count per site and UTC day kept a year; it counts opens, not people: no address, cookie, or browser name of a visitor is stored |
 | the dashboard | a strict Content-Security-Policy; it may never be framed |
@@ -265,7 +288,7 @@ Poplin's icon is answered only for a site the address may open. Every address ab
 
 ## Optional edge rules
 
-The account token of an install under a domain needs ten permissions to install, and nine to repair. Four more are optional: with three, the install or a Repair makes rules at Cloudflare's edge, and with one it makes the budget alert and the certificate alert at once. [Domain](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) says how to add them.
+The account token of an install under a domain needs ten permissions to install, nine with a bucket of your own, and nine to repair. Four more are optional: with three, the install or a Repair makes rules at Cloudflare's edge, and with one it makes the budget alert and the certificate alert at once. [Domain](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) says how to add them.
 
 | Permission | With it, Repair makes | Without it |
 | --- | --- | --- |

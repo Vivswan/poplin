@@ -20,8 +20,13 @@ One command makes an install of your own. Choose one of two first:
 
 An open site is an unlisted or a public one. [What differs](without-a-domain.md#what-differs-from-an-install-under-a-domain) has every row. The kind is chosen once: poplin has no command and no screen that changes it on an install that is made. To have the other kind, [move the install](../upkeep/back-up.md#move-an-install): back up, install anew, and import. Every site then gets a new address.
 
-| Page                                    | What it covers                                                  |
-| --------------------------------------- | --------------------------------------------------------------- |
-| [With an agent](with-an-agent.md)       | paste the prompt; the agent runs the command with you           |
-| [Install](install.md)                   | what you need, the command, the account token, what it prints   |
-| [Without a domain](without-a-domain.md) | what differs at the address Cloudflare gives                    |
+**A second choice is where the sites' files live:** an R2 bucket the install makes, or [a bucket of your own](with-your-own-bucket.md) at AWS S3, Backblaze B2, Wasabi, or an S3 server of yours.
+
+R2 bills nothing for the bytes of a page and counts its reads against the account's monthly allowance. A bucket of your own holds a key to itself on the Worker, and at some providers bills the bytes.
+
+| Page                                            | What it covers                                                  |
+| ----------------------------------------------- | --------------------------------------------------------------- |
+| [With an agent](with-an-agent.md)               | paste the prompt; the agent runs the command with you           |
+| [Install](install.md)                           | what you need, the command, the account token, what it prints   |
+| [Without a domain](without-a-domain.md)         | what differs at the address Cloudflare gives                    |
+| [With your own bucket](with-your-own-bucket.md) | what differs when the files live in a bucket you already own    |
