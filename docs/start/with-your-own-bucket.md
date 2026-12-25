@@ -49,7 +49,7 @@ you get:    https://poplin.example.com    your dashboard, as before
 | old versions removed by a rule on the bucket, or versioning off where the provider allows it | poplin writes each file once and deletes it once. A bucket that keeps versions keeps and bills every file poplin deleted. At Backblaze B2 versioning is always on, and a lifecycle rule is the way. A rule on old versions is fine; one on live objects is not |
 | an empty folder of the bucket                       | `poplin/`, or the one you give `--prefix`, with nothing else in it: an unused name, not a folder made in a console, which puts an object there. A folder that holds objects is taken only on your word, at a question or with `--adopt`. [A folder that holds files](#a-folder-that-holds-files) has what that means |
 | a key to that bucket                                | with read, write, delete, list, and head on it, and on no other bucket: [The key](#the-key) has each provider's words. The probe at install checks the bucket you named; what else the key reaches is your provider's policy. An id and a secret, with no place for a session token |
-| the bucket's name, endpoint, and region             | three facts the command asks for: [Your provider](#your-provider) has them. Its addressing is a fourth, where `path` does not fit                   |
+| the bucket's name, endpoint, and region             | three facts the command needs on its line, or in its variables: it asks for none, and without them `--storage s3` stops with `--storage s3 needs` and the missing ones. [Your provider](#your-provider) has them. Its addressing is a fourth, where `path` does not fit |
 
 ## The command
 

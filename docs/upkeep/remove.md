@@ -107,9 +107,9 @@ would remove  Access policy         poplin open paths policy, poplin logins
 would remove  Budget alert          poplin: usage charges reached 1 dollar
 would remove  Key                   poplin kept key
 would remove  Upload key            poplin upload key
+would remove  R2 bucket             poplin-sites (files: 2, 15 B)
 would remove  Workflow              poplin-jobs
 would remove  Worker                poplin
-would remove  R2 bucket             poplin-sites (files: 2, 15 B)
 would remove  D1 database           poplin (sites: 3)
 unchanged     Login method          Cloudflare, One-time PIN, and Passkeys are login methods of the account, which its other applications may use, and are left in place
 unchanged     Account subdomain     left in place where the account has one: it is the account's own, and its other Workers may answer under it
@@ -180,6 +180,8 @@ would remove  Worker route          *-poplin.example.com/*, *-page.example.com/*
 would remove  DNS record            *.example.com, poplin.example.com
 ...
 would remove  R2 bucket             poplin-sites (files: 2, 15 B)
+would remove  Workflow              poplin-jobs
+would remove  Worker                poplin
 would remove  D1 database           poplin (sites: 3)
 unchanged     Bot settings          AI crawler blocking and Bot Fight Mode are zone settings and keep their values
 ...
