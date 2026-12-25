@@ -17,13 +17,10 @@ const TESTS = { worker: "tests/shared/{worker,storage,database,limits,jobs}/**/*
 /** How long one test may take, in milliseconds: a scenario of the full load fills an install of thousands of sites at each of its sizes. */
 const TEST_TIMEOUT_MS = { tests: 30_000, fullLoad: 1_800_000 } as const;
 
-// The files at once are held to CI's count: past it, the tests that time the store and the load slice miss their budgets on a machine with more cores.
-// The count is run mode's in watch mode too: every script here runs `vitest run`.
-
 /** The CPUs of CI's runner: GitHub's standard Linux runner for a public repository. */
 const CI_CPUS = 4;
 
-/** How many test files run at once: vitest's own run-mode count, held to CI's. */
+/** How many test files run at once: vitest's run-mode count held to CI's, past which the store-timing and load-slice tests miss their budgets on a machine with more cores; watch mode gets the same, since every script runs `vitest run`. */
 const FILES_AT_ONCE = Math.max(1, Math.min(availableParallelism(), CI_CPUS) - 1);
 
 export default defineConfig({
