@@ -50,7 +50,7 @@ Five rows read otherwise in a check made with the key:
 | `D1 database`                        | `unchanged`, with `the install is running on it`. The key holds no permission for a database, so Cloudflare is not asked |
 | an optional piece that is not set up | `skipped`, with the permission that switches it on                                                              |
 | `Key`                                | `unchanged` while Cloudflare takes the key, and `differs` once Cloudflare refused it or a piece lacked a permission    |
-| `Upload key`                         | `unchanged` where the install holds one, and `missing` where it holds none. The key reads no token of the account, so Cloudflare is not asked |
+| `Upload key`, with R2; `Storage key` and `Bucket` with a bucket of your own | `Upload key`: `unchanged` where the install holds one, and `missing` where it holds none. `Storage key` and `Bucket`: `unchanged` once the check reaches them, from the Worker's own bindings; an earlier failure leaves both `skipped`. The key reads no token of the account, so Cloudflare is not asked |
 
 An install that holds no key says `Not checked yet` before any run, and its Check opens the same dialog as Repair. It holds a key after a Repair on this screen.
 
@@ -99,7 +99,18 @@ The row `Key` is the key poplin keeps at Cloudflare. Repair makes one where the 
 
 The row `Upload key` is the key that sends a publish's files straight to the bucket. Repair makes it the same way: [The upload key](../about/security.md#the-upload-key). An install without it still publishes, through the Worker.
 
-The row `Workflow` is what runs the install's background jobs: the copy of a site of more than 112 files. Repair makes it where the account has none. Until then a copy of such a site is not made.
+On an install with [a bucket of your own](../start/with-your-own-bucket.md) there is no upload key: a row `Storage key`, [the key you gave the install](../about/security.md#the-storage-key), and a row `Bucket` stand in its place.
+
+| Row           | Says                                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `Bucket`      | `unchanged`, with `my-bucket at s3.us-east-1.amazonaws.com, under poplin/`: your bucket, host, and folder, from the Worker's `STORAGE` variable |
+| `Storage key` | `unchanged`, with `STORAGE_KEY`: the Worker holds its secret                                                                          |
+| `Storage key` | `blocked`, with `STORAGE_KEY: set POPLIN_STORAGE_KEY_ID and POPLIN_STORAGE_KEY_SECRET, and run the repair again`: the Worker holds no key |
+| `Storage key` | `failed`, with `STORAGE_KEY: not written, as the Worker variables' row says`: the repair could not write it                          |
+
+The `blocked` and `failed` rows are `poplin doctor --repair`'s: a Worker without its key does not start, so the screen itself shows the two rows `unchanged`.
+
+The row `Workflow` is what runs the install's background jobs: the copy of a site of more than 112 files on R2, and of more than 14 on a bucket of your own: [What one action costs](../upkeep/cost/what-one-action-costs.md) has both. Repair makes it where the account has none. Until then the page that began such a copy finishes it in the requests that follow, while it stays open: [Sites](sites.md) says how.
 
 ## Without a domain
 
@@ -114,7 +125,7 @@ On an install [without a domain](../start/without-a-domain.md) the screen is the
 | Access application and Access policy, a second time | the paths a program reaches without the login: Detail names them "poplin open paths" |
 | Worker variable    | what the Worker reads at its start                                     |
 | Key                | [the key poplin keeps](../about/security.md#the-kept-key)              |
-| Upload key         | [the key that sends files straight to the bucket](../about/security.md#the-upload-key) |
+| Upload key         | [the key that sends files straight to the bucket](../about/security.md#the-upload-key); with a bucket of your own, `Storage key` and `Bucket` in its place |
 | Worker logs        | whether Cloudflare keeps the Worker's lines, as [the setting](activity.md#switch-the-logs-off) says: `enabled` or `disabled` |
 | D1 database        | the database of the install                                            |
 | Budget alert       | [the email when charges reach 1 dollar](#optional-an-email-when-charges-reach-1-dollar): `skipped` until the key or a Repair made it |
@@ -170,7 +181,7 @@ The Worker still checks the token on every other call that reaches it. A call wh
 
 A rule the domain lacks is made, and one its plan has no room for is left out. No permission is added for it, and no Repair is pressed. The install writes the same three rules by itself within half an hour of an update, so a rule a version adds stands without a Repair.
 
-An install holds its key from the run that made it: Account API Tokens: Edit is one of the ten permissions, and the key holds the permission to write WAF rules whatever else the token held.
+An install holds its key from the run that made it: Account API Tokens: Edit is one of the permissions the install's token form lists, and the key holds the permission to write WAF rules whatever else the token held.
 
 An install [without a domain](../start/without-a-domain.md) has none of the five rules: no Repair and no saved setting makes one.
 

@@ -87,7 +87,7 @@ An **account token** is a long password that lets a program change your Cloudfla
 
 2. **Make the account token.** Open the form, in the browser the command started or by the address it printed, and do the steps it printed. The table of your kind shows them too: [under a domain](../start/install.md#3-make-the-account-token), or [without a domain](../start/without-a-domain.md#the-account-token).
 
-   The form of a repair has one row fewer than that table's: a repair needs no Workers R2 Storage: Edit. The form names the token "poplin install". An older token of that name can stay.
+   The form of a repair has one row fewer than that table's on an install with R2: a repair needs no Workers R2 Storage: Edit. With a bucket of your own the counts are the same. The form names the token "poplin install", and an older token of that name can stay.
 
 3. **Paste the token at the question, and press Enter.** Its letters do not show. Nothing keeps it: not the command, and not your terminal's history.
 
@@ -139,13 +139,19 @@ Every piece of the install has a row. Five matter here:
 | ----------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------ |
 | `The repair is complete`                              | what was missing is made, the new user too    | log in                                                       |
 | `The install needs no repair`                         | nothing was broken, and no user was added     | if no code arrives, run the line with `--add-user`           |
-| `The run is incomplete:`, a count of rows, and `Next: rerun this command`, after `add the permission, then` where the token lacks one | a row says `blocked` or `failed` | [When it stops](#when-it-stops), then the same line again    |
+| `The run is incomplete:`, a count of rows, and `Next: rerun this command`, after `add the permission, then` where the token lacks one | a row says `blocked` or `failed` | [When it stops](#when-it-stops), then the same line again, with the `--account` it had: the shorthand prints no selector |
 
 The login is mended to the users the install has stored. No site and no setting of yours is changed.
 
 A repair takes no newer release, whatever `auto_update` says: where one is out, the row `Worker` says so. To take it in the same run, add `--update`: [Update](../upkeep/update.md#a-release-the-install-cannot-take).
 
 **To look first**, add `--dry-run`: it lists the same rows as `would create` and `unchanged`, and changes nothing. Its last line starts `A run would` and counts what a run would create or update, or says `The install needs no repair`. It starts `A run would be incomplete` where a run would be stopped.
+
+On an install with a bucket of your own, a dry run with `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` set lists the bucket with the new key, which must list it, writes nothing, and prints `STORAGE_KEY: written once the bucket takes a write, a read, and a delete with the key`.
+
+The run itself writes one object with the new key, checks it with a head request, and removes it, before it replaces the old one: [The storage key](../about/security.md#the-storage-key).
+
+Where the run's probe meets an object poplin cannot read, it names it: move or delete that object, then run the same line again. A repair takes no `--prefix`: the folder is the install's.
 
 ## The row of the new user
 
@@ -172,11 +178,11 @@ The dashboard's Activity lists the new user as `Added a user:` and the email, by
 
 | The run                | Needs                                                                                              |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
-| under a domain         | 9 permissions, on the account and the domain: an install's 10 without Workers R2 Storage: Edit     |
-| without a domain       | 5 permissions, on the account: an install's 6 without Workers R2 Storage: Edit                     |
+| under a domain         | 9 permissions, on the account and the domain: an install's 10 without Workers R2 Storage: Edit, or the 9 of an install with a bucket of your own |
+| without a domain       | 5 permissions, on the account: an install's 6 without Workers R2 Storage: Edit, or the 5 of an install with a bucket of your own |
 | `--add-user`, on both  | the same token. Of its permissions, Access: Apps and Policies: Edit is the one that lets a person in |
 
-The form opens with every one of them chosen. A token you kept from the install has one permission more, and works too. The optional permissions are not needed.
+The form opens with every one of them chosen. A token you kept from the install has one permission more, and works too; one kept from an install with a bucket of your own has the same, since that install uses no R2. The optional permissions are not needed.
 
 `npx poplin doctor --repair --help` lists the permissions of a repair's token. The run shows the way to the form before its question for the token.
 
@@ -189,8 +195,8 @@ The form opens with every one of them chosen. A token you kept from the install 
 | `This account has no install. Nothing changed.`                     | the token is of an account with no install              | make the token in the account the install is in                 |
 | `This install has no domain. Pass --no-domain.`                     | you named a domain, and the install has none            | run it again, and press Enter at the first question             |
 | `This install is under example.com. Pass --domain example.com.`     | you named no domain, or another one          | run it again, and type that domain at the first question        |
-| `This account has an incomplete install. Nothing changed.`          | the install was never set, so there is no login to mend | finish it with the line it prints: `npx poplin install cloudflare`, with the `--domain` or `--no-domain` of your line |
-| `This account has an incomplete install`, and a place               | the same, and it was started for another place than you named | finish it with the line it prints: `npx poplin install cloudflare`, with `--no-domain` or `--domain` and that domain |
+| `This account has an incomplete install. Nothing changed.`          | the install was never set, so there is no login to mend | finish it with the whole line it prints: `npx poplin install cloudflare` with its place, its storage options, and `--account` where your line gave it |
+| `This account has an incomplete install`, a place, and `Pass` with a line | the same, and it was begun for another place than you named | finish it with the line after `Fix:`: `npx poplin install cloudflare` with everything after `Pass`, the place and `--storage r2`, or the six storage options of a bucket of your own, and `--account` where your line gave it |
 | `Cloudflare refused the account token for this install`             | the token does not reach the install's account, or its domain | on the token's form, choose that account, and that domain |
 | a row `blocked`, saying `Access is off for the account`             | Zero Trust, the part of Cloudflare that holds the login page, is not switched on | pick the Free plan at the address under the rows, then run again |
 | a row `blocked`, saying `The account token lacks` and a name        | the token lacks the permission of that name             | [add it to the token](an-install-step-fails.md#add-a-permission-to-the-token), then run again |
@@ -199,6 +205,8 @@ The form opens with every one of them chosen. A token you kept from the install 
 | `The install runs`, a version, `newer than the latest release this CLI knows`, and an older one | the install is of a newer poplin than the command you ran; nothing is put back | run the line it ends with: `npx poplin@latest doctor --repair`, with the `--domain` or `--no-domain` of the install |
 | `This CLI cannot deploy the latest release.` | you gave `--update`, and the install is behind a release that needs a newer poplin than the command you ran | run the line it ends with: `npx poplin@latest doctor --repair --update`, with the `--domain` or `--no-domain` of the install |
 | `The install changed while it was read.`                            | something changed at Cloudflare during the run          | run it again                                                    |
+| `Fix: set POPLIN_STORAGE_KEY_ID and POPLIN_STORAGE_KEY_SECRET together, for a new key` | on an install with a bucket of your own, the key's id or secret was given as an option. For the secret the line adds `: a secret on the line lands in the shell's history` | set both variables for that one run: [The storage key](../about/security.md#the-storage-key) |
+| a variable's name, `is set and`, the other's, `is not` | one of `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` is set without the other | set both for that one run, or neither |
 
 A run that stopped changed only what its rows say. Run the same line again, and it goes on from what stands.
 

@@ -48,17 +48,18 @@ The add-on and the plugin start one server between them, and it runs until both 
 the agent   asks, checks, says what to choose, and gives you each line to run
 you         choose in your browser, run two lines in a terminal of your own, and paste back what they print
 the token   goes from Cloudflare's page into the command's question, and never into the chat
+the key     of a bucket of your own goes from your provider's page the same way
 ```
 
 | Step | What happens                                                        | Who does it                                                                  |
 | ---- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | 1    | the agent says what it will do, and asks once                       | you say yes                                                                  |
 | 2    | a check: Node.js, a stored login, an install                         | the agent; you install Node.js when it is missing                            |
-| 3a   | two questions: a domain or none, and your email                     | you answer                                                                   |
-| 3b   | what no command can switch on                                       | you, in your browser; the agent says what to open                            |
-| 3c   | the account token                                                   | you, in your browser; the agent gives you the link, and says what to choose  |
+| 3a   | three questions: a domain or none, your email, and R2 or a bucket of your own | you answer                                                         |
+| 3b   | what poplin's install cannot switch on                             | you, in your browser; the agent says what to open                            |
+| 3c   | the account token, and the key of a bucket of your own              | you, in your browser; the agent gives you the link, and says what to choose  |
 | 3d   | a dry run: what the install would make, and what blocks it          | you run the agent's line, and paste back what it prints: [the table below](#you-run-steps-3d-and-3e) |
-| 3e   | the install: `npx poplin install cloudflare`, with your two answers | you, the same way; then you press Enter at `Log this machine in now?`        |
+| 3e   | the install: `npx poplin install cloudflare`, with your answers     | you, the same way; then you press Enter at `Log this machine in now?`        |
 | 4    | the login of this machine                                          | you, at the end of step 3e. With an install that was there: the agent runs `npx poplin login`, and you approve it in your browser |
 | 5    | poplin's tools are added to the agent's configuration               | the agent; it may ask you to restart it, so that the tools show              |
 | 6    | a last check                                                        | the agent names your install                                                 |
@@ -67,16 +68,17 @@ Step 3 makes the install, in parts a to e. With an install that is there already
 
 ## You run steps 3d and 3e
 
-**The agent never sees the account token.** On your own machine you run the two lines yourself, in a terminal the agent does not run in:
+**The agent never sees the account token, nor the key of a bucket of your own.** On your own machine you run the two lines yourself, in a terminal the agent does not run in:
 
 | You                                               | What happens                                         |
 | ------------------------------------------------- | ---------------------------------------------------- |
 | open a second terminal, as the lines below say    | a new window, beside the agent's                     |
-| paste the agent's line there, and press Enter     | the command asks `Open the form in your browser?`    |
-| press Enter for the form, or `n` with a token     | the command asks `Account token (hidden):`           |
+| paste the agent's line there, and press Enter     | the command starts. With a bucket of your own, it asks for the key first |
+| with a bucket of your own, type its key at `Storage key id:` and `Storage key secret (hidden):` | the second is not shown: [With your own bucket](with-your-own-bucket.md#the-command) has the two questions |
+| press Enter at `Open the form in your browser?` for the form, or `n` with a token | the command asks `Account token (hidden):`           |
 | paste the token at that question, and press Enter | a row of small marks shows, never the letters        |
 | on a new account, type a name at `workers.dev subdomain`, in both runs | the account has no subdomain yet: the dry run lists it, and the install makes it. [Step 2 of Install](install.md#2-run-the-command) has the question |
-| copy all that the command printed into the chat   | it holds no token, so it is safe to paste. The login's code in it is used up once the command says `logged in` |
+| copy all that the command printed into the chat   | it holds no token and no secret: of a storage key, only its id, which is no secret. So it is safe to paste. The login's code in it is used up once the command says `logged in` |
 
 ```text
 Mac:      press Command and Space, type Terminal, press Enter; then press Command and N for a new window
@@ -84,7 +86,7 @@ Windows:  press the Windows key, type Command Prompt, press Enter
 Linux:    open a new window of the program named Terminal
 ```
 
-**The token is asked for twice:** by the dry run of step 3d, and by the install of step 3e. Cloudflare shows it once, and what you copy for the agent takes its place on the clipboard.
+**The token is asked for twice:** by the dry run of step 3d, and by the install of step 3e. Cloudflare shows it once, and what you copy for the agent takes its place on the clipboard. A key your provider shows once, as Backblaze B2 does, is the same: keep its page open through both runs.
 
 | The token                     | Do                                                                                                     |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------ |

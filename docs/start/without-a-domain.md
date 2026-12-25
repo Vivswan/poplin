@@ -31,7 +31,7 @@ you get:   https://poplin.your-name.workers.dev                               yo
 | a public name                 | `docs-page.example.com`                  | `poplin-sites.your-name.workers.dev/docs/`                    |
 | junk traffic                  | stopped by Cloudflare's rules first      | no rule runs first: the Worker's own limits per visitor and per site count every request |
 | the `block_bots` setting      | blocks AI crawlers on the domain         | does nothing: it needs a domain                               |
-| the account token             | ten permissions, account and domain      | six permissions, account alone                                |
+| the account token             | ten permissions, account and domain; nine with a bucket of your own | six permissions, account alone; five with a bucket of your own |
 | what you need                 | a domain that is Active on the account   | nothing more: the command makes the account's `workers.dev` subdomain where it has none |
 
 ## The steps
@@ -40,9 +40,9 @@ The five steps of [Install](install.md), each with what differs here:
 
 | Step of Install                  | Here                                                                  |
 | -------------------------------- | --------------------------------------------------------------------- |
-| 1. Switch on what no command can | both rows of its table                                                |
+| 1. Switch on what no command can | both rows of its table; with [a bucket of your own](with-your-own-bucket.md), the Zero Trust row alone |
 | 2. Run the command               | press Enter at the first question, or add `--no-domain`. On a new account, [the name you give its subdomain](#the-command) is in every address |
-| 3. Make the account token        | [the other link, and six permissions](#the-account-token)            |
+| 3. Make the account token        | [the other link, and six permissions, five with a bucket of your own](#the-account-token) |
 | 4. Read what it made             | [forwarders in place of records and routes](#what-it-prints)         |
 | 5. Log this machine in          | the same question and the same page, at [your own address](#log-in)  |
 
@@ -96,17 +96,19 @@ On the form
 Account token (hidden):
 ```
 
-The form opens with six rows filled: the six permissions the install needs, and none of a domain. Open it in the browser the command started, or by the address it printed. It is this one:
+The form opens with six rows filled: the six permissions an install with R2 needs, and none of a domain. Open it in the browser the command started, or by the address it printed.
+
+With [a bucket of your own](with-your-own-bucket.md), the form the command printed is the one: five rows, without Workers R2 Storage: Edit. With R2, it is this one:
 
 [Open the token form with the permissions chosen](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_api_tokens%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&name=poplin%20install)
 
 | On the form       | Do                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------ |
-| the six rows      | leave them                                                                           |
+| the rows: six, or five with a bucket of your own | leave them                                                            |
 | Account Resources | choose Include, then your account                                                    |
 | every other field | leave it as it is                                                                    |
 | the bottom        | press Continue to summary                                                            |
-| the summary       | hold it beside the command's list: the same six permissions, under your account      |
+| the summary       | hold it beside the command's list: the same permissions, under your account          |
 | the bottom        | press Create Token                                                                   |
 | the next page     | the token is shown once: copy it, and leave the page open                            |
 

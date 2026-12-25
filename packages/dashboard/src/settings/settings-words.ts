@@ -18,6 +18,9 @@ const BLOCKS = [
 /** The block that starts with the version, and says what went wrong with an update. */
 export const UPDATES = "updates";
 
+/** The block that starts with the row of the bucket, where every site's files are kept. */
+export const STORAGE = "storage";
+
 /** The block of who the provider's alerts go to. */
 export const ALERTS = "alerts";
 
