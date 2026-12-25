@@ -1,5 +1,4 @@
 // One scheduled run of the sweep: the day's question about a newer version, the update an install with `auto_update` on starts by itself, then as many steps of core's walk as fit one invocation, from where the run before stopped.
-//
 //                        database calls                                                        other calls           in all
 //   the run's start       1: the last asking, the settings, the walk's place, and the kept run of the domain with what waits under it, read together   0   1
 //   the day's first run   2: that, and the answer written                                        1: the website asked   3
@@ -14,8 +13,9 @@
 //   a walk, nothing due   5: a listing each of the expired sites, the sat-out ones, the old uploads, and the leftovers, and the logins that ran out removed   0   5
 //   one run, at most     40: the start, the answer, an update, the steps, the count and the place written                290
 //   one invocation       50: poplin's own line, the run's 40 and the 10 an instance starting in it makes before the run  300
-//
 // Cloudflare's Free plan answers one invocation 1,000 calls to its own services, D1's queries (a batch being one) and the bucket's calls together: the run's 300 stay well under.
+// A database or a bucket of the person's own is reached by fetch, which the plan answers 50 requests an invocation, Cloudflare's API and the website among them: there a step is sized by what the outside's 40 has left,
+// the database's calls, the bucket's, and the web's together where they draw on it, so a run with a repair behind it steps while one removal fits, and takes no step once the repair spent the pool.
 // A run with nothing due makes 6 queries, with a key or without, however many sites the install holds.
 // A run writes no row but for what was due, the walk's place where the walk did not begin and end in it, and the one row of the day's first answer.
 // The call that ends a walk also removes the audit entries and the ended tokens of over 90 days ago: at most 125 rows a run, and none where nothing is that old.
@@ -34,7 +34,8 @@ import { SWEEP_SPARE_WRITES, sweepExpired } from "@poplin/core/src/actions/insta
 import { SWEEPER } from "@poplin/core/src/auth/scopes";
 import type { RememberedCheck } from "@poplin/core/src/records/domain-check";
 import { alertAddresses, type SettingValues } from "@poplin/core/src/records/settings";
-import { type CallBudget, REMOVAL_CALLS_PER_PAGE } from "@poplin/core/src/storage/storage";
+import { type CallPool, POOL_CALLS, type QueryBudget, type StoreBudget } from "@poplin/core/src/records/call-budget";
+import { REMOVAL_CALLS_PER_PAGE } from "@poplin/core/src/storage/storage";
 import { followUsers, type UsersFollow } from "@poplin/app/src/console/access/users-follow";
 import { followLogs, type LogsFollow } from "@poplin/app/src/console/settings/logs-follow";
 import { carryRulesAnew, followRules, type RulesFollow } from "@poplin/app/src/console/settings/rules-follow";
@@ -52,9 +53,6 @@ const STEP_DATABASE_CALLS = 12;
 
 /** The call to the database a step over the uploads may make beyond those: a copy nobody finished, noted as a problem. */
 const NOTE_CALLS = 1;
-
-/** The most database calls of one run: an instance that starts first keeps 10 of the run's own 50. The store's budget for a run bounds the bucket's and the web's calls, with the database's among them where the store draws on the host's pool. */
-const RUN_DATABASE_CALLS = 40;
 
 /** The most sites, uploads, and folders one run changes: three steps' worth. A site removed for good writes about 11 rows, so the 96 runs of a day that each find a full trash write a sixth of the day's 100,000. */
 const RUN_ITEMS = 15;
@@ -76,6 +74,9 @@ const LOGS_CALLS = 2 * LOGS_PUSH_CALLS;
 
 /** The most requests an update sends: seven to the website and the release's page, the redirect of each file among them, and four to Cloudflare's API. */
 const SELF_UPDATE_REQUESTS = 11;
+
+/** The queries an update's upload makes past the run's counted database: the setting of the logs, read by the updater the instance was built with. */
+const SELF_UPDATE_QUERIES = 1;
 
 /** How long after a try a read of Cloudflare is trusted to show what the try wrote: a list or a ruleset read sooner may still answer what was there before. Two runs are a quarter of an hour apart, so a run's own try is this old at the next. */
 const SETTLED_AFTER_MS = 60_000;
@@ -107,22 +108,28 @@ interface Running {
   readonly dailyLogs: LogsFollow;
 }
 
-/** The calls a run has made so far. A call to the database is one query to D1, and one to the web is the request for the newest version. */
+/** The two budgets a run is sized by, each with the pool it draws on. */
+interface Budgets {
+  readonly database: QueryBudget;
+  readonly store: StoreBudget;
+}
+
+/** The calls a run has made so far. A call to the database is one batch, D1's query or a libSQL server's request; one to the web is a request to Cloudflare's API or to the website. */
 interface Tally {
   database: number;
   bucket: number;
   web: number;
 }
 
-/** Wrap a database or a bucket so every call of a method of it is counted under its name, as one call or as the many requests it stands for. */
-function counted<Target extends object>(target: Target, tally: Tally, under: keyof Tally, weight = 1): Target {
+/** Wrap a database, a bucket, or the website's asker so every call of a method of it is counted under its name. */
+function counted<Target extends object>(target: Target, tally: Tally, under: keyof Tally): Target {
   return new Proxy(target, {
     get(inner, name) {
       const member: unknown = Reflect.get(inner, name, inner);
       if (typeof member !== "function") return member;
 
       return (...given: unknown[]): unknown => {
-        tally[under] += weight;
+        tally[under] += 1;
 
         return Reflect.apply(member, inner, given);
       };
@@ -130,26 +137,57 @@ function counted<Target extends object>(target: Target, tally: Tally, under: key
   });
 }
 
+/** The updater with its calls counted: the release's requests when it is readied, and the query its upload makes when it is put in place, which it reads past the run's counted database. */
+function countedUpdate(taking: Updating["self"], tally: Tally): Updating["self"] {
+  return {
+    ...taking,
+    ready: async (wanted) => {
+      tally.web += SELF_UPDATE_REQUESTS;
+      const ready = await taking.ready(wanted);
+      if (!ready.ok) return ready;
+
+      return {
+        ...ready,
+        put: () => {
+          tally.database += SELF_UPDATE_QUERIES;
+
+          return ready.put();
+        },
+      };
+    },
+  };
+}
+
 /** The calls to the bucket one item of a step makes at most: one removal of files, over the pages the store's budget gives a removal. */
-function itemBucketCalls(budget: CallBudget): number {
+function itemBucketCalls(budget: StoreBudget): number {
   return REMOVAL_CALLS_PER_PAGE * budget.removalPages;
 }
 
+/** What each pool has left under its line once the run's calls so far and a step's database calls are taken from it: the database's and the bucket's go to the pool each declares, the web's to the outside. */
+function poolsLeft(tally: Tally, database: number, budgets: Budgets): Readonly<Record<CallPool, number>> {
+  const spent: Record<CallPool, number> = { host: 0, outside: tally.web };
+  spent[budgets.database.pool] += tally.database + database;
+  spent[budgets.store.pool] += tally.bucket;
+
+  return { host: POOL_CALLS.host - spent.host, outside: POOL_CALLS.outside - spent.outside };
+}
+
 /**
- * How many items the next step at a place takes. The host's pool keeps a step whole or none, as the free plan's budget rows measure it;
- * a bucket behind `fetch` gets one sized to what its budget still pays, so a run with a repair's calls behind it still steps while one removal fits.
+ * How many items the next step at a place takes: none once the step's database calls and the run's closing ones would pass the database's line or its pool's. Else the pool the bucket's calls draw on pays:
+ * the host's keeps a step whole or none, as the free plan's budget rows measure it; the outside's gives one sized to what it has left, so a run with a repair's calls behind it still steps while one removal fits.
  */
-function stepItems(tally: Tally, place: Place, budget: CallBudget, changed: number): number {
+function stepItems(tally: Tally, place: Place, budgets: Budgets, changed: number): number {
   if (place === undefined) return 0;
 
-  const noting = "uploads" in place ? NOTE_CALLS : 0;
-  const database = tally.database + STEP_DATABASE_CALLS + noting + CLOSING_CALLS;
-  if (database > RUN_DATABASE_CALLS) return 0;
+  const database = STEP_DATABASE_CALLS + ("uploads" in place ? NOTE_CALLS : 0) + CLOSING_CALLS;
+  if (tally.database + database > budgets.database.most) return 0;
+
+  const left = poolsLeft(tally, database, budgets);
+  if (left[budgets.database.pool] < 0) return 0;
 
   const most = Math.min(STEP_ITEMS, RUN_ITEMS - changed);
-  if (budget.pool === "host") return tally.bucket + tally.web + database + STEP_ITEMS * itemBucketCalls(budget) <= budget.run ? most : 0;
-
-  const paid = Math.floor((budget.run - tally.bucket - tally.web) / itemBucketCalls(budget));
+  const paid = Math.floor(left[budgets.store.pool] / itemBucketCalls(budgets.store));
+  if (budgets.store.pool === "host") return paid >= STEP_ITEMS ? most : 0;
 
   return Math.max(0, Math.min(most, paid));
 }
@@ -276,9 +314,7 @@ export async function runSweep(install: Install, asking: Asking, running: Runnin
   const settled = start.settings === undefined ? {} : { knownSettings: start.settings };
   const watched: Install = { ...install, ...settled, database, store: counted(meter.store, tally, "bucket") };
   const learned = await checkForUpdate(watched, counted(asking, tally, "web"), { last: start.updateCheck });
-  const taking = running.updating.self;
-  const self = { ...taking, ready: counted({ ready: taking.ready }, tally, "web", SELF_UPDATE_REQUESTS).ready };
-  if (learned !== undefined) await startDueUpdate(watched, { ...learned, version: running.version }, { ...running.updating, self });
+  if (learned !== undefined) await startDueUpdate(watched, { ...learned, version: running.version }, { ...running.updating, self: countedUpdate(running.updating.self, tally) });
   // Decided once: a run that began inside the half hour does all of it, however long the login's repair takes.
   const afterUpdate = soonAfterUpdate(install.now(), running.updatedAt);
   if (repairsLogin(install.now(), afterUpdate) && start.settings !== undefined && (await repairLogin(watched, running, tally, start.settings))) {
@@ -289,11 +325,12 @@ export async function runSweep(install: Install, asking: Asking, running: Runnin
   if (beginsDay(install.now()) && start.settings !== undefined) await stateLogs(watched, running, tally, start.settings.provider_logs);
   await carryWaiting(watched, running, tally, start.domainCheck, afterUpdate);
 
+  const budgets: Budgets = { database: install.database.budget, store: install.store.budget };
   let place: Place = start.place ?? START;
   let changed = 0;
 
   try {
-    let items = stepItems(tally, place, install.store.budget, changed);
+    let items = stepItems(tally, place, budgets, changed);
 
     while (place !== undefined && items > 0) {
       const swept = await sweepExpired(watched, SWEEPER, { limit: items, from: place });
@@ -301,7 +338,7 @@ export async function runSweep(install: Install, asking: Asking, running: Runnin
 
       changed += swept.trashed + swept.deleted + swept.uploads + swept.emptied;
       place = swept.next;
-      items = stepItems(tally, place, install.store.budget, changed);
+      items = stepItems(tally, place, budgets, changed);
     }
   } finally {
     await meter.settle();

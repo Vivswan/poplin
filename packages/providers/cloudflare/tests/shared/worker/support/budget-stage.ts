@@ -1,4 +1,5 @@
 // What one row of the budget table is measured on: an install with its seeds, then one request to an instance whose every call to the database and the bucket is counted.
+// The instance keeps its files and records where the row is placed: in the bucket and the database poplin made, or in a bucket and a database of the person's own, reached by `fetch`.
 
 import type { Api } from "@poplin/app/src/api/api";
 import type { Install } from "@poplin/core/src/actions/records";
@@ -7,7 +8,9 @@ import { hc } from "hono/client";
 import type { Outside } from "../../../../src/shared/worker/start";
 import { INSTALL_OBJECTS } from "../../../../src/shared/install/install-objects";
 import { emptyAccount, TOKEN } from "../../install/support/fake-install";
-import { emptyTally, type R2Bindings, type Tally, talliedBindings } from "./call-tally";
+import { ownMeasured } from "./budget-own";
+import { emptyTally, type Tally, talliedBindings } from "./call-tally";
+import type { Bindings } from "../../../../src/shared/worker/bindings";
 import { ADMIN, type ApiCalls, accessHeaders, ask, BINDINGS, cloudflareOf, installOf, instance, OWNER, type Published, page, publish, send, type TestFile, tokenOf, type Worker, type World, world } from "./install";
 
 /** How long ago the login of a row's session began: past the minutes in which a page still writes the login's Activity line. */
@@ -20,6 +23,9 @@ const SETTINGS_LAPSE_MS = 61_000;
 export interface Stage {
   /** The clock and the team of the row. */
   readonly w: World;
+
+  /** Where the measured instance keeps its files and records, for a seed sized to what one request does there. */
+  readonly placed: Placed;
 
   /** The install as the rule book takes it, on the plain bindings: what it does is counted nowhere. */
   readonly install: Install;
@@ -37,15 +43,21 @@ export interface Stage {
   uploadKey?: string;
 }
 
+/** Where a measured instance keeps its files and records: `provider`, the bucket and the database poplin made, bound to it; `own`, a bucket and a database of the person's own, reached by `fetch`. */
+export type Placed = "provider" | "own";
+
+/** The most files one request copies whole, by where the instance keeps them: as many as its store's share pays for beside its database, pinned by hand as `copiesPerCall` states it. */
+export const COPIED_WHOLE: Readonly<Record<Placed, number>> = { provider: 112, own: 9 };
+
 /** The instance a row's request is sent to, and the counted bindings every request to it carries. */
 export interface Measured {
   readonly worker: Worker;
-  readonly bindings: R2Bindings;
+  readonly bindings: Bindings;
   readonly w: World;
 }
 
 /** What a measured step answers, as far as the table reads it; `undefined` for a scheduled run, which answers nothing. */
-type Answered = { readonly status: number } | undefined;
+export type Answered = { readonly status: number } | undefined;
 
 /** The one request, or the one run, a row is measured by. */
 export type Step = (measured: Measured) => Promise<Answered>;
@@ -150,11 +162,23 @@ declare module "vitest" {
 }
 
 /** A stage on an empty install that has started once: its schema, its first settings, and its visitor key are there. */
-export async function stageOf(): Promise<Stage> {
+export async function stageOf(placed: Placed): Promise<Stage> {
   const w = await world();
   await ask(instance(w), `${ADMIN}/api/whoami`);
 
-  return { w, install: await installOf(w), outside: {} };
+  return { w, placed, install: await installOf(w), outside: {} };
+}
+
+/**
+ * The answer of a copy that must be whole in one request, read to the end: a copy left for later rounds would measure a round's cost under the name of a whole one.
+ *
+ * @throws {Error} the answer names no site yet
+ */
+export async function finished(answer: { readonly status: number; json(): Promise<unknown> }): Promise<Answered> {
+  const body = (await answer.json()) as { readonly site?: unknown };
+  if (body.site === null || body.site === undefined) throw new Error("the row's copy was not whole in one request");
+
+  return { status: answer.status };
 }
 
 /** A new admin token of the stage's install. */
@@ -227,15 +251,16 @@ async function answered(step: Step, measured: Measured): Promise<Answered> {
 /**
  * Measure one row on an install emptied before it.
  *
+ * @param placed - where the measured instance keeps its files and records; the seeds are made in the bucket and the database poplin made either way, and mirrored for an instance of the person's own
  * @returns every call the row's one step made, a start of the instance among them for a row measured on a new one
  */
-export async function costOf(row: BudgetRow): Promise<Cost> {
-  const stage = await stageOf();
+export async function costOf(row: BudgetRow, placed: Placed): Promise<Cost> {
+  const stage = await stageOf(placed);
   const step = await row.arrange(stage);
   const tally = emptyTally();
-  const secrets = { ...(stage.keptKey === undefined ? {} : { KEPT_KEY: stage.keptKey }), ...(stage.uploadKey === undefined ? {} : { UPLOAD_KEY: stage.uploadKey }) };
-  const bindings = { ...talliedBindings(tally), ...secrets, ...(stage.jobs === undefined ? {} : { JOBS: stage.jobs }) };
-  const measured: Measured = { worker: instance(stage.w, stage.outside.cloudflare, stage.outside.latest), bindings, w: stage.w };
+  const extra = { ...(stage.keptKey === undefined ? {} : { KEPT_KEY: stage.keptKey }), ...(stage.uploadKey === undefined ? {} : { UPLOAD_KEY: stage.uploadKey }), ...(stage.jobs === undefined ? {} : { JOBS: stage.jobs }) };
+  const provider: Measured = { worker: instance(stage.w, stage.outside.cloudflare, stage.outside.latest), bindings: { ...talliedBindings(tally), ...extra }, w: stage.w };
+  const measured = placed === "provider" ? provider : await ownMeasured(stage, tally, extra);
 
   if (row.start !== "new") {
     await get(measured, `${ADMIN}/api/whoami`);

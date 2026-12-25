@@ -28,7 +28,7 @@ const OWN_DATABASE_CALLS = 39;
 const [EDGE_ASKING, EDGE_CALLS] = [26, 14];
 
 /** The budget a store behind `fetch` declares: 40 calls a request, where one the host runs itself declares 250. */
-const SMALL_BUDGET = { pool: "outside", request: 40, run: 40, removalPages: 3 } as const;
+const SMALL_BUDGET = { pool: "outside", request: 40, removalPages: 3 } as const;
 
 /** A site of five files, each of another media type than the manifest of a copy names. */
 const FIVE = [file("index.html", "<p>home</p>"), ...["a", "b", "c", "d"].map((name) => ({ ...file(`docs/${name}.css`, `.${name}{}`), contentType: "text/css" }))];

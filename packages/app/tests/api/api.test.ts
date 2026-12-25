@@ -263,6 +263,7 @@ describe("createApi", () => {
     let owner: TokenId | undefined;
     let revoking: Promise<unknown> | undefined;
     const racing: SqlDriver = {
+      budget: inner.budget,
       batch: (statements, options) => {
         const [read] = statements;
         if (owner !== undefined && revoking === undefined && statements.length === 1 && read?.params[0] === owner && read.sql.includes('from "tokens"')) {

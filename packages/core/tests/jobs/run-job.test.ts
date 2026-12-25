@@ -7,7 +7,9 @@ import { sweepExpired } from "../../src/actions/install/sweep";
 import type { Job, Jobs } from "../../src/jobs/jobs";
 import { failJob, runJob } from "../../src/jobs/run-job";
 import { dayOf } from "../../src/records/views";
-import { type ObjectKey, type ObjectStore, OUTSIDE_STORE_BUDGET } from "../../src/storage/storage";
+import type { Database } from "../../src/database/database";
+import { HOST_QUERY_BUDGET, OUTSIDE_QUERY_BUDGET, OUTSIDE_STORE_BUDGET, type QueryBudget, storeBudgetBeside } from "../../src/records/call-budget";
+import type { ObjectKey, ObjectStore } from "../../src/storage/storage";
 import { BunSqliteDriver } from "../database/support/bun-sqlite-driver";
 import { ADMIN, DAY, file, made, makeWorld, NOW, OWNER, STRANGER, type World } from "../actions/support/actions-fixture";
 
@@ -23,11 +25,11 @@ const ROUND_DATABASE_CALLS = 40;
 /** The most calls to the store one round may make. */
 const STORE_CALLS = 250;
 
-/** The files one round copies of a site of a few hundred files on a bucket reached by `fetch`, pinned by hand as `copiesPerCall` states it: 14 under 40 calls and three pages. */
-const OUTSIDE_FILES_A_ROUND = 14;
-
-/** The calls such a round makes to the store: one listing of what the copy still lacks, then a read and a write for each file. The last is a write. */
-const OUTSIDE_ROUND_CALLS = 1 + 2 * OUTSIDE_FILES_A_ROUND;
+/** A round on a bucket reached by `fetch` beside each database: the store's share of a request, the files one round copies of a site of a few hundred, and the tries a copy of 300 files takes when every full round's last write loses its answer. */
+const BESIDE: readonly (readonly [database: string, budget: QueryBudget, share: number, files: number, tries: { count: number; failed: number }])[] = [
+  ["the database poplin made", HOST_QUERY_BUDGET, 40, 14, { count: 21, failed: 20 }],
+  ["a database reached by fetch, which shares the outside's 40", OUTSIDE_QUERY_BUDGET, 30, 9, { count: 33, failed: 32 }],
+];
 
 /** What a store whose answer to a call was lost throws. */
 const LOST = "the answer was lost";
@@ -43,8 +45,24 @@ interface Spent {
   losing: boolean;
 }
 
-/** A store as a bucket reached by `fetch`: under the outside budget, every call counted against a try, and once `spent.losing`, the answer of a try's last write lost after the write was kept. */
-function outsideStore(store: ObjectStore, spent: Spent): ObjectStore {
+/** The install's database seen as one that declares `budget`, and answers everything else as itself. */
+function databaseOf(database: Database, budget: QueryBudget): Database {
+  return new Proxy(database, {
+    get(target, name) {
+      if (name === "budget") return budget;
+
+      const member: unknown = Reflect.get(target, name, target);
+
+      return typeof member === "function" ? (member as (...given: unknown[]) => unknown).bind(target) : member;
+    },
+  });
+}
+
+/**
+ * A store as a bucket reached by `fetch`: under the outside budget, every call counted against a try and refused past `share`, the calls a request may make to it beside its database,
+ * and once `spent.losing`, the answer of a try's last write lost after the write was kept: the last of a full round's `1 + 2 * files` calls, one listing and a read and a write a file.
+ */
+function outsideStore(store: ObjectStore, spent: Spent, share: number, files: number): ObjectStore {
   return new Proxy(store, {
     get(target, name) {
       if (name === "budget") return OUTSIDE_STORE_BUDGET;
@@ -55,11 +73,11 @@ function outsideStore(store: ObjectStore, spent: Spent): ObjectStore {
       return async (...asked: unknown[]): Promise<unknown> => {
         spent.calls += 1;
         const ordinal = spent.calls;
-        if (ordinal > OUTSIDE_STORE_BUDGET.request) throw new Error("the try made more calls to the store than it may");
+        if (ordinal > share) throw new Error("the try made more calls to the store than it may");
 
         if (name === "write") spent.writes += 1;
         const answer: unknown = await method.apply(target, asked);
-        if (!spent.losing || ordinal !== OUTSIDE_ROUND_CALLS) return answer;
+        if (!spent.losing || ordinal !== 1 + 2 * files) return answer;
 
         if (name !== "write") throw new Error(`the last call of a try was a ${String(name)}, not a write`);
 
@@ -182,34 +200,36 @@ describe("runJob", () => {
     expect([rounds, await sites(world)]).toEqual([18, 2]);
   }, 30_000);
 
-  // Drift: a bucket reached by `fetch` has 50 calls an invocation on the smallest plan, and a host runs a round that failed again, in the same instance;
-  // a try that spent past the store's budget, or one that copied again what the failed try had, would run a copy of a few hundred files out of calls.
-  test("each try of a round on a bucket reached by fetch makes no more than 40 calls to the store, one whose last write's answer is lost included; the next try copies none of its files again, and the copy is whole", async () => {
+  // Drift: a bucket reached by `fetch` has 50 calls an invocation on the smallest plan, which a database reached by fetch shares, and a host runs a round that failed again, in the same instance;
+  // a try that spent past the store's share, or one that copied again what the failed try had, would run a copy of a few hundred files out of calls.
+  test.each(BESIDE)("a round on a bucket reached by fetch beside %s: no try makes more calls to the store than its share, a lost last write included, and the copy is whole", async (_database, budget, share, files, tries) => {
     const world = await makeWorld();
     const host = backgroundJobs();
     const source = await made(world, OWNER, "report");
     await publishSite(world.install, OWNER, { site: source, files: MANY });
     const spent: Spent = { calls: 0, writes: 0, lost: 0, losing: false };
-    const install = { ...world.install, store: outsideStore(world.install.store, spent) };
+    const install = { ...world.install, database: databaseOf(world.install.database, budget), store: outsideStore(world.install.store, spent, share, files) };
     const first = await duplicateSite(install, OWNER, { site: source, name: "report-draft" }, ASKING, host.jobs);
     const [job] = host.started;
     if (job === undefined) throw new Error("no job was started");
 
     spent.losing = true;
-    const tries = { count: 0, failed: 0, most: 0 };
-    for (let went: "more" | "done" = "more"; went === "more"; tries.count += 1) {
+    const tried = { count: 0, failed: 0, most: 0 };
+    for (let went: "more" | "done" = "more"; went === "more"; tried.count += 1) {
       spent.calls = 0;
       went = await runJob(install, job).catch((error: unknown): "more" => {
         if (!(error instanceof Error) || error.message !== LOST) throw error;
 
-        tries.failed += 1;
+        tried.failed += 1;
 
         return "more";
       });
-      tries.most = Math.max(tries.most, spent.calls);
+      tried.most = Math.max(tried.most, spent.calls);
     }
 
-    expect([first.ok && first.copy.copied, tries, spent.lost, spent.writes, await sites(world)]).toEqual([OUTSIDE_FILES_A_ROUND, { count: 21, failed: 20, most: OUTSIDE_ROUND_CALLS }, 20, MANY.length, 2]);
+    const expected = [files, { ...tries, most: 1 + 2 * files }, tries.failed, MANY.length, 2, share];
+
+    expect([first.ok && first.copy.copied, tried, spent.lost, spent.writes, await sites(world), storeBudgetBeside(OUTSIDE_STORE_BUDGET, budget).request]).toEqual(expected);
   });
 
   // Drift: Cancel is true by the record alone; a round that went on after it, or a stop sent for an upload nobody gave up, would make a site a person cancelled or end a stranger's copy.

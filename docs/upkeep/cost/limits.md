@@ -88,12 +88,12 @@ Cloudflare's free plan limits what one request, one run of the background work, 
 | calls to the storage, in one request | [1,000](https://developers.cloudflare.com/workers/platform/limits/#subrequests) | 250 |
 | reads of the storage, in one request to a site | 1,000 | 3 |
 | queries and calls to the storage together, in one run | 1,000 | 300 |
+| calls to anything else, in one request or one run, a database or a bucket of your own among them | [50](https://developers.cloudflare.com/workers/platform/limits/#subrequests) | 40 |
 | rows the database reads, in one day | [5,000,000](https://developers.cloudflare.com/d1/platform/pricing/) | none |
 | rows the database writes, in one day | 100,000 | none |
 
 - **The 1,000** are one count: the calls one request or run makes to Cloudflare's own services, the database's queries and the storage's calls together.
-- **With a database of your own**, its batches are not among them: each is one of the 50 calls to another service the free plan gives one request or one run, the count a bucket of your own draws on too.
-- **With a database and a bucket both of your own**, every database batch and every store call is one of those 50, and poplin's two lines of 40 do not yet share that count: a daily run that repairs the login and takes an update beside a sweep can pass it, and that run fails. The next one goes on from where it stopped.
-- **A bucket of your own is another service:** [the free plan allows 50 calls to one per invocation](https://developers.cloudflare.com/workers/platform/limits/#subrequests), beside the 1,000 to its own. The install keeps each request and each run inside it, at 40 calls to the bucket at most, the bucket's calls alone; a removal lists three pages of the folder a run. So a copy or a removal takes more runs.
+- **A bucket of your own is another service:** [the free plan allows 50 calls to one per invocation](https://developers.cloudflare.com/workers/platform/limits/#subrequests), beside the 1,000 to its own. The install keeps each request and each run inside it, at 40 calls to the bucket at most; a removal lists three pages of the folder a run. So a copy or a removal takes more runs.
+- **A database of your own draws on the same 50:** each query is one request. Beside a bucket of your own, a request keeps 10 of the 40 for the database and 30 for the bucket, and the clean-up sizes each step by what the 40 have left after its queries, bucket calls, and requests to Cloudflare; beside the bucket poplin made, queries and those requests share the 40.
 - **A run** is one scheduled run of the sweep, or one step of a job.
 - **The checks of every change to poplin** measure each action against these, and an action over a line of poplin's own fails them, unless it is marked there as known to be over. [What one action costs](what-one-action-costs.md) lists what an action spends.

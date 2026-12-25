@@ -5,6 +5,7 @@ import type { SqlValue as BoundValue, Database, SqlJsStatic } from "sql.js";
 import initSqlJs from "sql.js/dist/sql-wasm-browser.js";
 
 import type { SqlDriver, Statement, StatementResult } from "../../../core/src/database/driver";
+import { HOST_QUERY_BUDGET } from "../../../core/src/records/call-budget";
 
 /** SQLite leaves foreign keys off unless asked, and forgets the answer whenever the database is opened again. */
 const ENFORCE_FOREIGN_KEYS = "PRAGMA foreign_keys = ON";
@@ -21,6 +22,10 @@ export function loadSqlite(wasm: ArrayBuffer): Promise<SqlJsStatic> {
 
 /** One in-memory database behind core's driver interface, whose whole content `save` hands out as a SQLite file. */
 export class SqlJsDriver implements SqlDriver {
+  /** The browser's own database, which no plan counts: the host's lines, as the tests' SQLite declares them. */
+  readonly budget = HOST_QUERY_BUDGET;
+
+  /** The sql.js database every statement runs on. */
   readonly #sqlite: Database;
 
   /**

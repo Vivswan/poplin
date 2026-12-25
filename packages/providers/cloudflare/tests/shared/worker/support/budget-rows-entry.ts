@@ -129,10 +129,11 @@ function noRight(): Response {
   return Response.json({ success: false, errors: [{ code: 10_000, message: "Authentication error" }], messages: [], result: null }, { status: 403 });
 }
 
-/** One scheduled run on the measured instance, with the bucket's list pages cut short when asked. */
+/** One scheduled run on the measured instance, with the bucket's list pages cut short when asked; a bucket of the person's own hands out its own pages. */
 function run(short: boolean): Step {
   return async (measured: Measured) => {
-    await sweep(measured.worker, measured.w, short ? { ...measured.bindings, SITES: shortPages(measured.bindings.SITES) } : measured.bindings);
+    const { SITES } = measured.bindings;
+    await sweep(measured.worker, measured.w, short && SITES !== undefined ? { ...measured.bindings, SITES: shortPages(SITES) } : measured.bindings);
 
     return undefined;
   };

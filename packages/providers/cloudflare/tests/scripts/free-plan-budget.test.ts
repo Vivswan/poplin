@@ -5,12 +5,14 @@
 import { describe, expect, test } from "bun:test";
 import { EOL } from "node:os";
 
+import { START_CALLS } from "@poplin/core/src/records/call-budget";
 import { budgetReport } from "../../scripts/free-plan-budget";
-import type { CEILINGS } from "../../src/shared/limits/budget-ceilings";
+import { type Ceiling, CEILINGS, heldTo } from "../../src/shared/limits/budget-ceilings";
 
 /** What every summary ends with. */
 const LEAD =
-  "<p>Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the queries and beside the bucket calls is the same one: an invocation's calls to all of its own services, the database and the bucket together.</p>\n";
+  "<p>Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the queries and beside the bucket calls is the same one: an invocation's calls to all of its own services, the database and the bucket together." +
+  " Beside the outside calls it is the other: an invocation's requests to anything else, a database and a bucket of your own among them.</p>\n";
 
 /** The head of the table of the ceilings. */
 const HEAD = "<tr><th>Ceiling</th><th>Worst action</th><th>Before (main)</th><th>After</th><th>Change</th><th>Cloudflare's limit</th><th>poplin's own limit</th><th>Used</th></tr>";
@@ -20,6 +22,9 @@ const QUERIES = '<td><a href="https://developers.cloudflare.com/d1/platform/limi
 
 /** The cell of Cloudflare's limit on the calls of one invocation to its own services, as a row links it to the Workers page. */
 const SERVICE_CALLS = '<td><a href="https://developers.cloudflare.com/workers/platform/limits/#subrequests">1,000</a></td>';
+
+/** The cell of Cloudflare's limit on the calls of one invocation to anything else, as a row links it to the same page. */
+const OUTSIDE_CALLS = '<td><a href="https://developers.cloudflare.com/workers/platform/limits/#subrequests">50</a></td>';
 
 /** The cells of Cloudflare's limits on the rows of a day, as a row links them to D1's page of what is free. */
 const ROWS_A_DAY = {
@@ -94,6 +99,7 @@ const OF_EACH: Readonly<Record<keyof typeof CEILINGS, { readonly spent: number; 
   "Bucket calls, one request": { spent: 125, most: 250 },
   "Bucket reads, one page view": { spent: 3, most: 3, exact: true },
   "Every call, one scheduled run": { spent: 150, most: 300 },
+  "Outside calls, one request or one run": { spent: 20, most: 40 },
   "Rows read, of one day's": { spent: 2_500_000, most: 5_000_000 },
   "Rows written, of one day's": { spent: 50_000, most: 100_000 },
 };
@@ -169,6 +175,16 @@ function summaryOf(compared: Compared): string {
   return budgetReport(compared).html.replaceAll(EOL, "\n");
 }
 
+describe("the ceilings of the free-plan budget", () => {
+  // Drift: a line of poplin's own is drawn under Cloudflare's with the start of an instance beside it; one raised past that, the outside's 40 of 50 first, would pass the plan unseen.
+  test("every line poplin draws sits under Cloudflare's limit of its ceiling with an instance's start beside it", () => {
+    const declared: readonly (readonly [name: string, ceiling: Ceiling])[] = Object.entries(CEILINGS);
+    const over = declared.filter(([, ceiling]) => ceiling.own !== undefined && heldTo(ceiling).most + START_CALLS > ceiling.cloudflare.most).map(([name]) => name);
+
+    expect(over).toEqual([]);
+  });
+});
+
 describe("the report of the free-plan budget", () => {
   test.each(LINES)("the first line and the annotation: %s", (_what, main, now, level, line) => {
     const report = budgetReport({ now, ...(main === undefined ? {} : { main }) });
@@ -241,6 +257,7 @@ describe("the report of the free-plan budget", () => {
       ["Database queries, one scheduled run", "20", QUERIES, "40", "50% of poplin's own"],
       ["Bucket calls, one request", "125", SERVICE_CALLS, "250", "50% of poplin's own"],
       ["Every call, one scheduled run", "150", SERVICE_CALLS, "300", "50% of poplin's own"],
+      ["Outside calls, one request or one run", "20", OUTSIDE_CALLS, "40", "50% of poplin's own"],
       ["Rows read, of one day's", "2,500,000", ROWS_A_DAY.read, "none", "50% of Cloudflare's"],
       ["Rows written, of one day's", "50,000", ROWS_A_DAY.written, "none", "50% of Cloudflare's"],
       ["Bucket reads, one page view", "3", SERVICE_CALLS, "3", "3 of poplin's own 3 (allowed in full)"],

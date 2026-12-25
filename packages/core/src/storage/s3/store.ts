@@ -31,7 +31,6 @@ import {
   type ObjectInfo,
   type ObjectKey,
   type ObjectStore,
-  OUTSIDE_STORE_BUDGET,
   readListed,
   type ReadOptions,
   type ReadResult,
@@ -39,6 +38,7 @@ import {
   type WriteBody,
   type WriteOptions,
 } from "../storage";
+import { OUTSIDE_STORE_BUDGET } from "../../records/call-budget";
 import { escapeXml, readError, readListing, readRemovalErrors } from "./xml";
 
 /** The service the bucket's API is signed as. */

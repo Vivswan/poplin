@@ -3,7 +3,7 @@
 import type { ImportRequest } from "@poplin/core/src/actions/backup/begin-import";
 import { sha256Of } from "@poplin/core/src/storage/storage";
 import { done, type Published, page, sendFile } from "./install";
-import { adminToken, apiOf, type BudgetRow, published, type Stage, unmeasured } from "./budget-stage";
+import { adminToken, apiOf, type BudgetRow, COPIED_WHOLE, finished, published, type Stage, unmeasured } from "./budget-stage";
 import { BYTE_SHA256, filePath, manyFiles, manySites, siteFolder, siteId, siteWithFiles, uploadOf } from "./budget-seeds";
 
 /** The group of every row here. */
@@ -17,9 +17,6 @@ const MOST_FILES = 5000;
 
 /** The files of a version the bucket lists in two pages: one more than a page holds. */
 const TWO_PAGES = 1001;
-
-/** The files a copy of up to a thousand takes in one call: a site of so many is copied and made in that one call. */
-const COPIED_AT_ONCE = 112;
 
 /** An upload key made long before any row's clock, in the text the Worker keeps it as: the install signs tickets with it. */
 const UPLOAD_KEY = JSON.stringify({ id: "0123456789abcdef0123456789abcdef", secret: "5".repeat(64), bucket: "poplin-sites", minted_at: 0 });
@@ -227,15 +224,15 @@ export const PUBLISH_ROWS: readonly BudgetRow[] = [
   },
   {
     group,
-    name: "duplicate a site of 112 files, whole in one call",
+    name: "duplicate a site whole in one call, of as many files as one copies",
     guide: "Copy a site of 112 files",
     route: "POST /api/sites/:site/duplicate",
     // Worst of a small copy: as many files as one call copies, so the same call stages the copy, copies every file, lists it again, and makes the site.
     arrange: async (stage) => {
-      await siteWithFiles(stage, COPIED_AT_ONCE);
+      await siteWithFiles(stage, COPIED_WHOLE[stage.placed]);
       const token = await adminToken(stage);
 
-      return (measured) => apiOf(measured, token).sites[":site"].duplicate.$post({ param: { site: siteId(1) }, query: {}, json: { name: "copy" } });
+      return async (measured) => finished(await apiOf(measured, token).sites[":site"].duplicate.$post({ param: { site: siteId(1) }, query: {}, json: { name: "copy" } }));
     },
     status: 200,
     budget: { queries: 8, reads: 112, writes: 114 },

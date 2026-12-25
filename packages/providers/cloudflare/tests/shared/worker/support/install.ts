@@ -136,11 +136,12 @@ export function cloudflareOf(account: Account, asked: Asked[]): NonNullable<Outs
  * @param cloudflare - what answers a repair's calls; left out, a call to Cloudflare fails the test
  * @param latest - what answers the day's question about the newest version; left out, a website that has no such file
  * @param bucket - what answers a bucket of the person's own; left out, the runtime's own fetch, which the tests' runtime refuses
+ * @param database - what answers a database of the person's own; left out, the same
  */
-export function instance(from: World, cloudflare?: Outside["cloudflare"], latest: Outside["latest"] = NO_WEBSITE, bucket?: Outside["bucket"]): Worker {
+export function instance(from: World, cloudflare?: Outside["cloudflare"], latest: Outside["latest"] = NO_WEBSITE, bucket?: Outside["bucket"], database?: Outside["database"]): Worker {
   const unasked: NonNullable<Outside["cloudflare"]> = async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in"));
 
-  return createWorker({ now: () => from.clock.now, fetch: from.certs.fetch, cloudflare: cloudflare ?? unasked, latest, bucket });
+  return createWorker({ now: () => from.clock.now, fetch: from.certs.fetch, cloudflare: cloudflare ?? unasked, latest, bucket, database });
 }
 
 export async function ask(worker: Worker, url: string, init: RequestInit = {}, bindings: Bindings = BINDINGS): Promise<Response> {

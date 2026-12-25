@@ -4,7 +4,7 @@ import type { Job } from "@poplin/core/src/jobs/jobs";
 import { parseUploadId } from "@poplin/core/src/records/upload";
 import { giveUpStep, roundStep } from "../../../../src/shared/jobs/workflow";
 import { siteFolder, siteId, siteWithFiles } from "./budget-seeds";
-import { adminToken, apiOf, type BudgetRow, type Measured, post, sessionOf, type Stage, type Step, unmeasured } from "./budget-stage";
+import { adminToken, apiOf, type BudgetRow, type Measured, type Placed, post, sessionOf, type Stage, type Step, unmeasured } from "./budget-stage";
 import { BINDINGS, done, sweep } from "./install";
 
 /** The group of the requests around a job. */
@@ -16,8 +16,8 @@ const BACKGROUND = "Background work";
 /** The files of a version the bucket lists in two pages: one more than a page holds. A round of its copy copies 113 files, the most a round ever does. */
 const TWO_PAGES = 1001;
 
-/** The files one round of such a copy copies. */
-const COPIED_A_ROUND = 113;
+/** The files one round of such a copy copies, by where the instance keeps them: the bucket poplin made, or a bucket of the person's own beside a database of theirs, whose share is smaller. The seeds' rounds run on the first. */
+const COPIED_A_ROUND: Readonly<Record<Placed, number>> = { provider: 113, own: 10 };
 
 /** The rounds after the first request's that copy the last files of such a copy: the round after them only makes the site. */
 const ROUNDS_TO_WHOLE = 8;
@@ -123,7 +123,7 @@ export const JOBS_ROWS: readonly BudgetRow[] = [
   {
     group: BACKGROUND,
     name: "a job's step: a round of a copy of 1,001 files",
-    // Worst of a round: the copy is listed in two pages for what it lacks, and as many files are copied as a round ever copies.
+    // Worst of a round: the copy is listed for what it lacks, in one page since the first request's files fit one, and as many files are copied as a round ever copies.
     arrange: async (stage) => {
       const { job } = await begunCopy(stage);
 
@@ -161,10 +161,11 @@ export const JOBS_ROWS: readonly BudgetRow[] = [
     group: BACKGROUND,
     name: "a job's step: a round whose source lost a file, which gives the copy up",
     // Worst of a round that ends the copy: the source lacks the last file of the round alone, so every other file is copied first; then the copy's files are listed and removed, and the problem is noted.
+    // The first request copied its files on the bucket poplin made; the measured round's last file is as far past them as a round there copies.
     arrange: async (stage) => {
       const { job } = await begunCopy(stage);
       const listed = await BINDINGS.SITES.list({ prefix: `${siteFolder(1)}/v1/` });
-      const last = listed.objects[2 * COPIED_A_ROUND - 1];
+      const last = listed.objects[COPIED_A_ROUND.provider + COPIED_A_ROUND[stage.placed] - 1];
       if (last === undefined) throw new Error("the row's source holds too few files");
 
       await BINDINGS.SITES.delete(last.key);

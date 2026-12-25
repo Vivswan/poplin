@@ -8,7 +8,6 @@ import {
   type Etag,
   type ForeignKey,
   type HeadResult,
-  HOST_STORE_BUDGET,
   type ListOptions,
   type ListPage,
   listHeld,
@@ -22,6 +21,7 @@ import {
   type WriteBody,
   type WriteOptions,
 } from "./storage";
+import { HOST_STORE_BUDGET } from "../records/call-budget";
 
 /** The type HTTP gives bytes of unknown type; it stands in for an object put without one. */
 const UNTYPED = "application/octet-stream";

@@ -7,6 +7,7 @@
 
 import type { RowsUsed } from "@poplin/core/src/database/database";
 import type { SqlDriver, Statement, StatementResult } from "@poplin/core/src/database/driver";
+import { HOST_QUERY_BUDGET } from "@poplin/core/src/records/call-budget";
 import { dayOf } from "@poplin/core/src/records/views";
 import { allowanceSpent } from "./allowance";
 
@@ -15,6 +16,8 @@ const NO_ROWS: RowsUsed = { read: 0, written: 0 };
 
 /** A D1 database behind core's driver interface. D1 enforces foreign keys and runs a batch as one transaction, taking no word on how it begins, so the read-only mark is not passed on. A day's allowance used up is thrown as core's `AllowanceSpent`. */
 export class D1Driver implements SqlDriver {
+  readonly budget = HOST_QUERY_BUDGET;
+
   readonly #database: D1Database;
 
   readonly #now: () => number;

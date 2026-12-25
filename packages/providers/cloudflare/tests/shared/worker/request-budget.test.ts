@@ -1,5 +1,6 @@
-// Every thing the product does, held to a budget of database queries and of calls to the bucket.
+// Every thing the product does, held to a budget of database queries and of calls to the bucket; what calls the bucket or runs the sweep is measured again on a bucket and a database of the person's own.
 // Drift: one request asked the database 51 questions, more than the plan of the day answered, and no test knew what any request costs. A route that grows costly fails here, and a route with no budget cannot be added.
+// Drift: a database reached by fetch makes an outside call of every query, which a bucket reached by fetch shares under the 50 of one invocation; a copy's request and a sweep's run sized apart passed them.
 
 import { reset } from "cloudflare:test";
 import type { Api } from "@poplin/app/src/api/api";
@@ -11,13 +12,27 @@ import { CEILINGS, type Ceiling, heldTo } from "../../../src/shared/limits/budge
 import { API_ROWS, DRY_RUN_ROWS } from "./support/budget-rows-api";
 import { CONSOLE_ROWS } from "./support/budget-rows-console";
 import { ENTRY_ROWS } from "./support/budget-rows-entry";
+import { OWN_BUDGETS } from "./support/budget-own";
 import { JOBS_ROWS } from "./support/budget-rows-jobs";
 import { PUBLISH_ROWS } from "./support/budget-rows-publish";
 import { ACTION_COUNTS, type ActionCost, actionCosts } from "./support/budget-guide";
-import { type Budget, type BudgetRow, type CostLine, costOf, type Use } from "./support/budget-stage";
+import { type Budget, type BudgetRow, type CostLine, costOf, type Placed, type Use } from "./support/budget-stage";
 
 /** One row per thing the product does. */
 const ROWS: readonly BudgetRow[] = [...ENTRY_ROWS, ...CONSOLE_ROWS, ...PUBLISH_ROWS, ...JOBS_ROWS, ...API_ROWS, ...DRY_RUN_ROWS];
+
+/** What a row's name ends with when it is measured on a bucket and a database of the person's own. */
+const OWN = ", on a bucket and a database of your own";
+
+/** The rows measured again on a bucket and a database of the person's own: the ones `OWN_BUDGETS` names, each under its budget there and with no action of the guide, which states the costs on R2. */
+const OWN_ROWS: readonly BudgetRow[] = ROWS.flatMap((row) => {
+  const budget = OWN_BUDGETS[row.name];
+
+  return budget === undefined ? [] : [{ ...row, name: `${row.name}${OWN}`, budget, guide: undefined }];
+});
+
+/** Every row with where it is measured: each of the table on the bucket and the database poplin made, and the ones measured again on a bucket and a database of the person's own. */
+const MEASURED: readonly { readonly row: BudgetRow; readonly placed: Placed }[] = [...ROWS.map((row) => ({ row, placed: "provider" as const })), ...OWN_ROWS.map((row) => ({ row, placed: "own" as const }))];
 
 /** The most values D1 binds to one statement. */
 const MOST_BOUND = 100;
@@ -95,11 +110,13 @@ function useOf(ceiling: keyof typeof CEILINGS, spent: number): Use {
 }
 
 /**
- * How much of each ceiling a row spends, or may spend: the queries of one invocation, the bucket calls of one request, every call of one run, the bucket reads of one page view, and the rows of a day.
- * A removal is a call, though R2 bills none. A count of rows that is left out is of no ceiling.
+ * How much of each ceiling a row spends, or may spend: the queries of one invocation, the bucket calls of one request, every call of one run, the bucket reads of one page view, and the rows of a day;
+ * on a bucket and a database of the person's own, the outside calls of the request or the run, its queries and its bucket calls together. A removal is a call, though R2 bills none. A count of rows that is left out is of no ceiling.
  */
-function usesOf(row: BudgetRow, { queries, reads, writes, deletes = 0, read, written }: Budget): Use[] {
+function usesOf(row: BudgetRow, { queries, reads, writes, deletes = 0, read, written }: Budget, placed: Placed): Use[] {
   const stored = reads + writes + deletes;
+  if (placed === "own") return [useOf("Outside calls, one request or one run", queries + stored)];
+
   const rows = [...(read === undefined ? [] : [useOf("Rows read, of one day's", read)]), ...(written === undefined ? [] : [useOf("Rows written, of one day's", written)])];
   if (row.status === undefined) return [useOf("Database queries, one scheduled run", queries), useOf("Every call, one scheduled run", queries + stored), ...rows];
 
@@ -109,8 +126,8 @@ function usesOf(row: BudgetRow, { queries, reads, writes, deletes = 0, read, wri
 }
 
 /** Whether what a row spends, or may spend, is over a ceiling. */
-function overCeiling(row: BudgetRow, counts: Budget): boolean {
-  return usesOf(row, counts).some(({ spent, most }) => spent > most);
+function overCeiling(row: BudgetRow, counts: Budget, placed: Placed): boolean {
+  return usesOf(row, counts, placed).some(({ spent, most }) => spent > most);
 }
 
 beforeEach(async () => {
@@ -123,11 +140,11 @@ afterEach(() => {
 });
 
 describe("the budget of every request", () => {
-  test.for(ROWS)("$name", async (row, { task }) => {
+  test.for(MEASURED)("$row.name", async ({ row, placed }, { task }) => {
     task.meta.row = row.name;
-    const cost = await costOf(row);
+    const cost = await costOf(row, placed);
     const spent = { queries: cost.queries, reads: cost.gets + cost.heads, writes: cost.puts + cost.lists, deletes: cost.deletes, read: cost.read, written: cost.written };
-    const line: CostLine = { ...cost, group: row.group, name: row.name, budget: row.budget, uses: usesOf(row, spent), ...(row.known === undefined ? {} : { known: row.known }), ...(row.guide === undefined ? {} : { guide: row.guide }) };
+    const line: CostLine = { ...cost, group: row.group, name: row.name, budget: row.budget, uses: usesOf(row, spent, placed), ...(row.known === undefined ? {} : { known: row.known }), ...(row.guide === undefined ? {} : { guide: row.guide }) };
     COSTS.push(line);
     task.meta.cost = line;
     // A row that budgets no removals may make none.
@@ -139,15 +156,22 @@ describe("the budget of every request", () => {
     expect(cost.bound).toBeLessThanOrEqual(MOST_BOUND);
   });
 
+  // Drift: a row added that calls the bucket, or one renamed, would go unmeasured on a bucket and a database of your own, and the matrix would thin out unseen.
+  test("the rows measured again on a bucket and a database of your own are exactly the ones that call the bucket or run the sweep", () => {
+    const calling = ROWS.filter((row) => row.status === undefined || row.budget.reads + row.budget.writes + (row.budget.deletes ?? 0) > 0).map((row) => row.name);
+
+    expect(Object.keys(OWN_BUDGETS).sort()).toEqual([...calling].sort());
+  });
+
   // Drift: a budget above a ceiling holds nothing, and a row marked as known to be above one stays marked after it was fixed, so the list of what is left to fix lies.
   test("no budget is over a ceiling, but for the rows marked as known to be, and each of those still measures over one", () => {
-    const known = ROWS.filter((row) => row.known !== undefined).map((row) => row.name);
-    const budgeted = ROWS.filter((row) => overCeiling(row, row.budget)).map((row) => row.name);
-    const measured = ROWS.filter((row) => {
+    const known = MEASURED.filter(({ row }) => row.known !== undefined).map(({ row }) => row.name);
+    const budgeted = MEASURED.filter(({ row, placed }) => overCeiling(row, row.budget, placed)).map(({ row }) => row.name);
+    const measured = MEASURED.filter(({ row, placed }) => {
       const cost = COSTS.find((line) => line.name === row.name);
 
-      return cost !== undefined && overCeiling(row, { queries: cost.queries, reads: cost.gets + cost.heads, writes: cost.puts + cost.lists, deletes: cost.deletes });
-    }).map((row) => row.name);
+      return cost !== undefined && overCeiling(row, { queries: cost.queries, reads: cost.gets + cost.heads, writes: cost.puts + cost.lists, deletes: cost.deletes }, placed);
+    }).map(({ row }) => row.name);
 
     expect([budgeted, measured]).toEqual([known, known]);
   });

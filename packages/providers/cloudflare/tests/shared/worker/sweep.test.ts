@@ -6,7 +6,9 @@ import { publishSite } from "@poplin/core/src/actions/publish/publish";
 import { SWEEP_SPARE_WRITES } from "@poplin/core/src/actions/install/sweep";
 import { parseUserCode } from "@poplin/core/src/auth/computer-logins";
 import type { Login } from "@poplin/core/src/auth/logins";
-import { OWN_SCHEMA } from "@poplin/core/src/database/open";
+import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
+import { OWN_SCHEMA, openDatabase } from "@poplin/core/src/database/open";
+import { POOL_CALLS } from "@poplin/core/src/records/call-budget";
 import { dayOf } from "@poplin/core/src/records/views";
 import { sha256Of } from "@poplin/core/src/storage/storage";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -24,6 +26,7 @@ import { LAYOUT } from "../install/support/layouts";
 import type { Asked } from "../install/support/replies";
 import { ADMIN, api, ask, BINDINGS, cloudflareOf, countedBindings, done, freePlanBindings, installOf, instance, logIn, OWNER, page, problemsOf } from "./support/install";
 import { publish, refusingDatabase, send, sendFile, shortPages, sweep, tokenOf, type World, wait, world } from "./support/install";
+import { fakeLibsqlOverD1 } from "./support/fake-libsql-d1";
 import { OWN_KEY, ownRelease } from "./support/own-release";
 
 /** The most database and bucket calls one scheduled invocation may make, the start of its instance included: 50 to the database and 250 to the bucket, poplin's own lines, together under the 1,000 the Free plan answers one invocation. */
@@ -93,9 +96,13 @@ async function fiveSatOut(install: Install, w: World): Promise<void> {
   wait(w, 8 * 24);
 }
 
+/** The token the libSQL server in the runtime asks for: made up, and no secret of anybody's. */
+const OWN_TOKEN = "example-database-token";
+
 /**
  * A store in hand seen as a bucket behind `fetch`: it declares the budget the S3 store declares, every call to it is counted under `bucket` and the website's under `web`,
  * and it lists pages of one object, so each removal walks the three pages its budget allows and five removals cost thirty calls. The declaring store is made for its budget alone: nothing is sent to it, so it needs no transport.
+ * `run` is the outside's line, which the bucket's calls and the website's together stay under.
  */
 function behindFetch(store: Install["store"]): { readonly outside: Install["store"]; readonly asking: Parameters<typeof runSweep>[1]; readonly calls: { bucket: number; web: number }; readonly run: number } {
   const declared = new S3Store({ endpoint: "http://127.0.0.1:9000", bucket: "example-sites", region: "us-east-1", addressing: "path" }, { id: "AKIAEXAMPLEEXAMPLE01", secret: "7".repeat(40) });
@@ -123,7 +130,32 @@ function behindFetch(store: Install["store"]): { readonly outside: Install["stor
     list: (options) => counted(() => store.list({ ...options, limit: 1 })),
   };
 
-  return { outside, asking, calls, run: declared.budget.run };
+  return { outside, asking, calls, run: POOL_CALLS.outside };
+}
+
+/**
+ * The tests' database seen as a libSQL server reached by `fetch`: core's driver over the server in the runtime, so its queries draw on the outside's pool as a database of the person's own does.
+ * Every request to it is counted from the opening on: the ledger's read at the opening is the instance's start, which a run's line leaves out.
+ */
+async function behindFetchDatabase(w: World): Promise<{ readonly database: Install["database"]; readonly calls: { database: number } }> {
+  const server = fakeLibsqlOverD1(BINDINGS.DB, OWN_TOKEN);
+  const calls = { database: 0 };
+  const driver = new LibsqlDriver(
+    { url: "https://my-database-example.turso.io", token: OWN_TOKEN },
+    {
+      fetch: (request) => {
+        calls.database += 1;
+
+        return server.fetch(request);
+      },
+    },
+  );
+  const opened = await openDatabase(driver, w.clock.now);
+  if (opened.kind !== "open") throw new Error(`the test's database did not open over the server: ${opened.kind}`);
+
+  calls.database = 0;
+
+  return { database: opened.database, calls };
 }
 
 async function keysUnder(prefix: string): Promise<string[]> {
@@ -922,6 +954,44 @@ describe("the scheduled run", () => {
     await runSweep({ ...install, store: outside }, asking, running);
 
     expect([await states(), (await keysUnder("")).length, calls, calls.bucket + calls.web <= run]).toEqual([{ live: 0, trash: 1 }, 3, { bucket: 24, web: 1 }, true]);
+  });
+
+  // Drift: a database reached by fetch makes an outside call of every batch, which a bucket reached by fetch and the website share under the 50 of one invocation. A run that charged the database's calls to no pool
+  // took a step of five removals beside them, and such a run on an install with pending uploads of thousands of files made 56 outside calls.
+  // The sizing, by the run's table: the start and the day's answer are 2 queries and the website 1 request; the walk's first step, over the expired sites, lists none for 1 query; at the trash, 3 queries so far,
+  // the step's 12 and the closing 2 leave 40 - 3 - 1 - 14 = 22 for the bucket, three removals of 6; the step's listing, removal, first write taken, and folders forgotten are 4 queries, so 18 bucket calls and 7 queries
+  // leave 40 - 7 - 1 - 18 - 14 = 0, no removal more, and the run ends with the meter settled and the place kept: 9 queries.
+  test("a run under the outside pool for both, a bucket and a database reached by fetch, takes a step sized to what the 40 have left beside its own queries: three of five sat-out sites, every call of the run inside the 40", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    await fiveSatOut(install, w);
+    const { outside, asking, calls, run } = behindFetch(install.store);
+    const { database, calls: queries } = await behindFetchDatabase(w);
+
+    await runSweep({ ...install, database, store: outside }, asking, keylessRunning(false));
+
+    expect([await states(), (await keysUnder("")).length, calls, queries, queries.database + calls.bucket + calls.web <= run]).toEqual([{ live: 0, trash: 2 }, 6, { bucket: 18, web: 1 }, { database: 9 }, true]);
+  });
+
+  // Drift: a database reached by fetch beside the bucket poplin made drew on the host's pool with the bucket, which had 290 left, so a day's first run whose repair had sent 31 requests still took a whole step of a dozen queries more,
+  // and the run's requests passed the 50 one invocation may send. The database's queries and the web's requests share the outside's 40 whatever the bucket draws on.
+  // The sizing: the website's 1 request, the repair's 31, and the alerts' 3 are 35; the start, the day's answer, and the problem ended are 3 queries; the step's 12 and the closing 2 would pass 40, so no step is taken,
+  // and the run's queries end at the place kept: 4 in all. The same run on the database poplin made charges no query to the outside, and the bucket's 150 fit the host's 290.
+  test("a run on a database reached by fetch beside the bucket poplin made, the login's repair having spent 31 requests, takes no step, and the same run on the database poplin made takes the whole step", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    await fiveSatOut(install, w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const { asking } = behindFetch(install.store);
+    const { database, calls: queries } = await behindFetchDatabase(w);
+    const repair = async (): Promise<{ wrote: never[]; users: false; calls: number; refusal: undefined }> => ({ wrote: [], users: false, calls: MOST_REPAIR_CALLS, refusal: undefined });
+    const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair } };
+
+    await runSweep({ ...install, database }, asking, running);
+    const outside = [await states(), (await keysUnder("")).length, queries.database];
+    await runSweep(install, asking, running);
+
+    expect([outside, await states(), (await keysUnder("")).length]).toEqual([[{ live: 0, trash: 5 }, 15, 4], { live: 0, trash: 0 }, 0]);
   });
 
   // Drift: a binding's calls and the database's draw on one pool of an invocation. A run that bounded the bucket's calls apart from the database's admitted a third step at 290 bucket calls and made 302 in all, past the 300 one invocation has.

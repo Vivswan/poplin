@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { type BatchOptions, readBatch, secondsToNextDay, type SqlDriver, type Statement } from "../../src/database/driver";
+import { HOST_QUERY_BUDGET } from "../../src/records/call-budget";
 
 /** What a statement answers on the driver below. */
 const ONE_ROW = { rows: [{ n: 1 }], changes: 0 };
@@ -15,6 +16,7 @@ interface Asked {
 function askedDriver(): { readonly driver: SqlDriver; readonly batches: Asked[] } {
   const batches: Asked[] = [];
   const driver: SqlDriver = {
+    budget: HOST_QUERY_BUDGET,
     batch: async (statements, options) => {
       batches.push({ statements, options });
 

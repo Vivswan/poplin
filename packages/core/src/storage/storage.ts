@@ -5,6 +5,8 @@
 
 import { compareUint8Arrays, uint8ArrayToBase64 } from "uint8array-extras";
 
+import type { StoreBudget } from "../records/call-budget";
+
 /** The most objects one `list` call may ask for: no store is asked for a longer page. */
 export const MAX_LIST_LIMIT = 1000;
 
@@ -52,12 +54,6 @@ const SHA256_TEXT = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 
 /** Measures a key as the stores do. */
 const UTF8 = new TextEncoder();
-
-/** The budget of a store the host runs itself and counts among a thousand calls a request: a copy may fill a quarter, a removal walks 15 pages, and a run has 290, the host's 300 less the start of an instance. */
-export const HOST_STORE_BUDGET: CallBudget = { pool: "host", request: 250, run: 290, removalPages: 15 };
-
-/** The budget of a bucket reached by `fetch`, the smallest any store declares: 40 of the 50 outside calls the smallest host plan gives a request, and a run; a removal walks three pages, so a sweep step's five removals cost 30 and leave ten. */
-export const OUTSIDE_STORE_BUDGET: CallBudget = { pool: "outside", request: 40, run: 40, removalPages: 3 };
 
 declare const objectKeyBrand: unique symbol;
 declare const foreignKeyBrand: unique symbol;
@@ -220,23 +216,6 @@ export interface HeldPage {
 }
 
 /**
- * The most calls a store may be asked in one piece of work, as the store declares it from what its host allows. Whatever pages its calls reads its bound here, and nowhere else.
- */
-export interface CallBudget {
-  /** The pool the store's calls draw from: `host`, the host's own services, which the database's calls share, so a run's bound holds the two together; `outside`, requests to the outside, which the database's calls do not touch. */
-  readonly pool: "host" | "outside";
-
-  /** The most calls one request may make to the store. A copy fills a request up to it. */
-  readonly request: number;
-
-  /** The most calls one scheduled run may make to the store and to the outside together, with the database's where the pool is the host's. */
-  readonly run: number;
-
-  /** The list pages one removal of a folder walks before it leaves the rest to a later request or run, at two calls a page. */
-  readonly removalPages: number;
-}
-
-/**
  * An object store: a bucket behind a provider's adapter, or memory in tests.
  *
  * Every answer the product acts on is a result variant. A method rejects only when the store itself fails, or where its `@throws` says so.
@@ -245,8 +224,8 @@ export interface CallBudget {
  * Serving and the day's bound on writes are counted by this.
  */
 export interface ObjectStore {
-  /** The most calls the store takes from one request, one run, and one removal. */
-  readonly budget: CallBudget;
+  /** The most calls the store takes from one request and one removal, and the pool they draw on. */
+  readonly budget: StoreBudget;
 
   /** The longest key, in UTF-8 bytes: `MAX_KEY_BYTES` at a bucket, less its folder's prefix under `withPrefix`. Whatever measures a path against the store reads its bound here, and nowhere else. */
   readonly keyBytes: number;

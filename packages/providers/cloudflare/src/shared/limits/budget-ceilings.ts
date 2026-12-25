@@ -6,30 +6,28 @@
 //   the bucket calls of a request          Workers: the subrequests of one invocation to Cloudflare's own services
 //   the bucket reads of a page view        the same
 //   every call of a run                    the same, for its database queries and its bucket calls together
+//   the outside calls of a request or a run on a database or a bucket of one's own
+//                                          Workers: the subrequests of one invocation to anything but Cloudflare's own services, the two together
 //   the rows read, the rows written        D1: the rows of a day
 //
 // The budget test holds every action under them (tests/shared/worker/request-budget.test.ts), and the job's report shows both limits of each (scripts/free-plan-budget.ts).
 
 import { MOST_STORE_CALLS } from "@poplin/app/src/sites/serve";
+import { HOST_QUERY_BUDGET, HOST_STORE_BUDGET, POOL_CALLS, START_CALLS } from "@poplin/core/src/records/call-budget";
 
 import { CLOUDFLARE_FREE, type PlanLimit } from "./cloudflare-free";
 
-/** The most queries a request or a run may budget: poplin's own line, far under Cloudflare's, with room beside it for a start of the instance and for what a change adds before anyone looks. */
-const MOST_QUERIES = 40;
+/** The most calls one scheduled run may budget: the host's pool, with the start of its instance. */
+const MOST_RUN_CALLS = POOL_CALLS.host + START_CALLS;
 
-/** The most calls to the bucket one request may budget: the bound the product sets a copy, the request that makes the most. */
-const MOST_STORE_CALLS_A_REQUEST = 250;
-
-/** The most calls one scheduled run may budget: the bound the run sets itself, with the start of its instance. */
-const MOST_RUN_CALLS = 300;
-
-/** Every ceiling, by the name the report shows it under. */
+/** Every ceiling, by the name the report shows it under; poplin's own lines are core's budgets. */
 export const CEILINGS = {
-  "Database queries, one request": { cloudflare: CLOUDFLARE_FREE.queriesAnInvocation, own: MOST_QUERIES },
-  "Database queries, one scheduled run": { cloudflare: CLOUDFLARE_FREE.queriesAnInvocation, own: MOST_QUERIES },
-  "Bucket calls, one request": { cloudflare: CLOUDFLARE_FREE.serviceCallsAnInvocation, own: MOST_STORE_CALLS_A_REQUEST },
+  "Database queries, one request": { cloudflare: CLOUDFLARE_FREE.queriesAnInvocation, own: HOST_QUERY_BUDGET.most },
+  "Database queries, one scheduled run": { cloudflare: CLOUDFLARE_FREE.queriesAnInvocation, own: HOST_QUERY_BUDGET.most },
+  "Bucket calls, one request": { cloudflare: CLOUDFLARE_FREE.serviceCallsAnInvocation, own: HOST_STORE_BUDGET.request },
   "Bucket reads, one page view": { cloudflare: CLOUDFLARE_FREE.serviceCallsAnInvocation, own: MOST_STORE_CALLS, exact: true },
   "Every call, one scheduled run": { cloudflare: CLOUDFLARE_FREE.serviceCallsAnInvocation, own: MOST_RUN_CALLS },
+  "Outside calls, one request or one run": { cloudflare: CLOUDFLARE_FREE.outsideCallsAnInvocation, own: POOL_CALLS.outside },
   "Rows read, of one day's": { cloudflare: CLOUDFLARE_FREE.rowsReadADay },
   "Rows written, of one day's": { cloudflare: CLOUDFLARE_FREE.rowsWrittenADay },
 } as const satisfies Record<string, Ceiling>;

@@ -27,7 +27,9 @@ const WORKFLOW = "ci.yml";
 const TITLE = "Free-plan budget";
 
 /** What the summary ends with: how the costs were measured, and what Cloudflare's limit beside a count of queries or of bucket calls is a limit on. */
-const LEAD = "Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the queries and beside the bucket calls is the same one: an invocation's calls to all of its own services, the database and the bucket together.";
+const LEAD =
+  "Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the queries and beside the bucket calls is the same one: an invocation's calls to all of its own services, the database and the bucket together." +
+  " Beside the outside calls it is the other: an invocation's requests to anything else, a database and a bucket of your own among them.";
 
 /** The two limits of each ceiling, by the ceiling's name. */
 const LIMITS: ReadonlyMap<string, Ceiling> = new Map(Object.entries(CEILINGS));

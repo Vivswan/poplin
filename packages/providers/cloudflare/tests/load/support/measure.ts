@@ -100,7 +100,7 @@ function inTurn(scenario: Scenario, at: number, went: Awaited<ReturnType<typeof 
  */
 export async function measureAt(scenario: Scenario, profile: Profile, size: number): Promise<LoadLine> {
   await reset();
-  const stage = await stageOf();
+  const stage = await stageOf("provider");
   const fill = fillOf(profile, scenario.axis, size);
   // A limit of a minute counts by the wall clock: what a scenario spends of one as it is arranged, and its turns after, all fall in one minute.
   if (scenario.refusal !== undefined) await awayFromMinuteEnd();

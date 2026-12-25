@@ -40,7 +40,8 @@ export async function emptyLeftovers(install: Install, folders: readonly SiteFol
     if (remaining.length === 0) emptied.push(folder);
   }
 
-  await install.database.forgetLeftovers(emptied);
+  // Nothing emptied asks the database nothing, so whoever counts its calls counts none here.
+  if (emptied.length > 0) await install.database.forgetLeftovers(emptied);
 
   return { emptied: emptied.length, left };
 }

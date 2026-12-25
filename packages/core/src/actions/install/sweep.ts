@@ -101,6 +101,9 @@ async function removeOldUploads(install: Install, uploads: readonly Upload[]): P
 async function sweepSites(install: Install, from: Extract<SweepPlace, { readonly trash: boolean }>, rule: { readonly limit: number; readonly trashDays: number; readonly signed: Signed }): Promise<Swept> {
   const trashedBy = rule.signed.at - rule.trashDays * DAY_MS;
   const due = await install.database.listDueSites(from.trash ? { trashedBy } : { expiredBy: rule.signed.at }, rule.limit);
+  // Nothing due asks the database nothing more, so whoever counts its calls counts none here.
+  if (due.length === 0) return { ...NOTHING_SWEPT, next: from.trash ? { uploads: true } : { trash: true } };
+
   // A site given a later expiry since it was listed stays: the move itself checks.
   const trashed = from.trash ? 0 : await install.database.trashExpiredSites(due, rule.signed);
   const { deleted, left } = from.trash ? await removeSatOut(install, due, { trashedBy, signed: rule.signed }) : { deleted: 0, left: [] };

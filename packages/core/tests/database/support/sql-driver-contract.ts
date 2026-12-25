@@ -8,6 +8,7 @@ import { mintToken } from "../../../src/auth/tokens";
 import { auditSearchAsked } from "../../../src/database/audit-reads";
 import { AUDIT_WINDOW, type Database } from "../../../src/database/database";
 import { AllowanceSpent, type BatchOptions, readBatch, type SqlDriver, type SqlValue, type Statement, type StatementResult } from "../../../src/database/driver";
+import { HOST_QUERY_BUDGET, type QueryBudget } from "../../../src/records/call-budget";
 import { openDatabase } from "../../../src/database/open";
 import { SqlDatabase } from "../../../src/database/sql-database";
 import { migrate, readStanding, type Step } from "../../../src/migrations/migrate";
@@ -113,10 +114,12 @@ interface RecordedBatch {
 
 /** A driver that passes every batch on and keeps it, so a test can ask the engine how it runs each statement, and see which batches carried the read-only mark. */
 class RecordingDriver implements SqlDriver {
+  readonly budget: QueryBudget;
   readonly batches: RecordedBatch[] = [];
   readonly #inner: SqlDriver;
 
   constructor(inner: SqlDriver) {
+    this.budget = inner.budget;
     this.#inner = inner;
   }
 
@@ -141,9 +144,11 @@ FROM totals t`;
 
 /** A driver that, after every batch it passes on, fails when the running totals differ from the recomputed ones: so every operation of every case is checked. */
 class TotalsCheckingDriver implements SqlDriver {
+  readonly budget: QueryBudget;
   readonly #inner: SqlDriver;
 
   constructor(inner: SqlDriver) {
+    this.budget = inner.budget;
     this.#inner = inner;
   }
 
@@ -403,7 +408,7 @@ function migrations(label: string, makeDriver: DriverFactory): void {
     // Drift: a step the day's allowance stopped did not fail. Told as a failed step, it sends a person to try again at once, where the wait is to midnight UTC.
     test("a step the database refuses because its day's allowance is used up is thrown as that, and the version stays", async () => {
       const inner = await makeDriver();
-      const spent: SqlDriver = { batch: (statements, options) => (statements.some((statement) => statement.sql.startsWith("INSERT")) ? Promise.reject(new AllowanceSpent("writing")) : inner.batch(statements, options)) };
+      const spent: SqlDriver = { budget: inner.budget, batch: (statements, options) => (statements.some((statement) => statement.sql.startsWith("INSERT")) ? Promise.reject(new AllowanceSpent("writing")) : inner.batch(statements, options)) };
 
       await expect(migrate(spent, STEPS, NOW)).rejects.toThrow(AllowanceSpent);
       expect(await readStanding(inner, STEPS)).toEqual({ kind: "at", version: 0 });
@@ -414,6 +419,7 @@ function migrations(label: string, makeDriver: DriverFactory): void {
       const inner = await makeDriver();
       const raced = { yet: false };
       const late: SqlDriver = {
+        budget: inner.budget,
         batch: async (statements, options) => {
           const asksSchema = statements.some((statement) => statement.sql.includes("sqlite_master"));
           if (asksSchema && !raced.yet) {
@@ -433,6 +439,7 @@ function migrations(label: string, makeDriver: DriverFactory): void {
     test("a read of the ledger that the day's allowance stops is thrown as that, and the schema is not asked", async () => {
       const asked: string[] = [];
       const spent: SqlDriver = {
+        budget: HOST_QUERY_BUDGET,
         batch: (statements) => {
           asked.push(...statements.map((statement) => statement.sql));
 

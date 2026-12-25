@@ -35,7 +35,8 @@ import { LISTED_SITES } from "@poplin/core/src/actions/sites/list";
 import type { Job } from "@poplin/core/src/jobs/jobs";
 import { mostRounds } from "@poplin/core/src/jobs/run-job";
 import { UPLOAD_ID, type UploadId } from "@poplin/core/src/records/upload";
-import { HOST_STORE_BUDGET, MAX_LIST_LIMIT } from "@poplin/core/src/storage/storage";
+import { HOST_STORE_BUDGET } from "@poplin/core/src/records/call-budget";
+import { MAX_LIST_LIMIT } from "@poplin/core/src/storage/storage";
 import { BaseInstances, type InstanceGetResponse } from "cloudflare/resources/workflows/instances/instances";
 import * as v from "valibot";
 
