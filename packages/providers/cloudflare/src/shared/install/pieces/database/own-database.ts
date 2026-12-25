@@ -69,6 +69,7 @@ const WORDS = {
   origin: `${ANSWERS.url.flag} takes an origin, such as https://my-database-example.turso.io: a scheme and a host, with no path`,
   ip: `${ANSWERS.url.flag} names an IP address, which the Worker cannot reach: name the server by its hostname`,
   local: `${ANSWERS.url.flag} names this machine, which the Worker cannot reach: name the server by a hostname the internet resolves`,
+  scheme: `${ANSWERS.url.flag} takes an https address: the Worker sends the token with every request, and http would send it in clear`,
   needsLibsql: `needs ${ANSWERS.database.flag} libsql`,
   missing: `${ANSWERS.database.flag} libsql needs`,
   empty: "The input is empty",
@@ -80,7 +81,7 @@ const WORDS = {
 const OWN_DATABASE_SHAPE = v.strictObject({ url: v.unknown() });
 
 /** The variable's value: where the server answers. */
-const OWN_DATABASE = v.strictObject({ url: v.pipe(v.string(), v.check((text) => originRefusal(text) === undefined), v.transform(spelledOrigin)) });
+const OWN_DATABASE = v.strictObject({ url: v.pipe(v.string(), v.check((text) => urlRefusal(text) === undefined), v.transform(spelledOrigin)) });
 
 /** The secret's text, read as a token. */
 const DATABASE_TOKEN = v.pipe(v.string(), v.regex(TOKEN));
@@ -160,9 +161,17 @@ function urlOf(typed: string): string {
   return spelledOrigin(lowered.startsWith(LIBSQL_SCHEME) ? `${HTTPS_SCHEME}${typed.slice(LIBSQL_SCHEME.length)}` : typed);
 }
 
-/** Why an address is refused: not an origin, an IP address, or a local name; `undefined` for one the Worker can reach. */
-function urlWords(url: string): string | undefined {
+/** Why an address is refused: not an origin, an IP address, a local name, or a scheme that sends the token in clear; `undefined` for one the Worker can reach with the token kept to itself. */
+function urlRefusal(url: string): keyof Pick<typeof WORDS, "origin" | "ip" | "local" | "scheme"> | undefined {
   const why = originRefusal(url);
+  if (why !== undefined) return why;
+
+  return new URL(url).protocol === HTTPS_SCHEME.slice(0, -2) ? undefined : "scheme";
+}
+
+/** Why an address is refused, in the line's words; `undefined` for one the rule takes. */
+function urlWords(url: string): string | undefined {
+  const why = urlRefusal(url);
 
   return why === undefined ? undefined : WORDS[why];
 }
@@ -185,6 +194,9 @@ function urlField(given: Given): (({ readonly value: string } | { readonly refus
  * @returns the database the install makes where nothing says otherwise; an address given without `--database libsql`, and one that breaks its rule, is refused in one line
  */
 export function readDatabaseAnswer(given: Given): DatabaseAnswer | RefusedDatabase {
+  // A repair and a removal read the database from the Worker: an address left in their environment is no answer of theirs, and is read as none.
+  if (given.work !== "install") return { kind: "d1" };
+
   const database = saidOf(given, ANSWERS.database) ?? DATABASES[0];
   if (!(DATABASES as readonly string[]).includes(database)) return { refused: WORDS.database };
 

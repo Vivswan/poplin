@@ -13,6 +13,7 @@ import { bundleManifest, MAP_FILE, MODULE_FILE } from "../../../../src/shared/re
 import { bundleAsset, MANIFEST_FILE } from "../../../../src/shared/release/publish/release-source";
 import { type Account, answer, answerQuery } from "./fake-install";
 import { type Asked, bodyOf } from "./replies";
+import * as v from "valibot";
 
 /** Where the SDK sends a call when it is told no other place. */
 const API = "https://api.cloudflare.com/client/v4";
@@ -165,6 +166,40 @@ export function ownDatabaseOf(database: { readonly url: string }, token: string)
   const fake = fakeLibsql(token);
 
   return { fake, meets: { database: { origin: database.url, fetch: (request) => fake.fetch(request) } } };
+}
+
+/** How a statement that writes begins, which a token that reads alone may not run. */
+const WRITE_STATEMENT = /^\s*(?:CREATE|DROP|ALTER|INSERT|UPDATE|DELETE|REPLACE)\b/i;
+
+/** A pipeline as the driver sends one, as far as the statements in it: a body of another shape fails the test that sent it. */
+const WIRE_PIPELINE = v.object({
+  requests: v.array(v.variant("type", [v.object({ type: v.literal("batch"), batch: v.object({ steps: v.array(v.object({ stmt: v.object({ sql: v.string() }) })) }) }), v.object({ type: v.literal("close") })])),
+});
+
+/** The statements a pipeline carries. */
+function statementsOf(body: unknown): string[] {
+  return v.parse(WIRE_PIPELINE, body).requests.flatMap((request) => (request.type === "batch" ? request.batch.steps.map((step) => step.stmt.sql) : []));
+}
+
+/**
+ * The same database behind a token that reads alone, as sqld and Turso issue one: a pipeline with a statement that writes is answered with a status and none of the batch's results, as libsql-server answers a
+ * write its token may not run, before the batch runs (src/hrana/http/request.rs hands the error up from the stream; src/error.rs maps Forbidden to 403, and NotAuthorized to 401, which a test gives as the control).
+ * Turso's hosted service runs that server; its exact answer is not verified.
+ */
+export function readOnlyOf(meets: Pick<Meets, "database">, status: 401 | 403 = 403): Pick<Meets, "database"> {
+  const { database } = meets;
+  if (database === undefined) return {};
+
+  return {
+    database: {
+      origin: database.origin,
+      fetch: async (request) => {
+        const writes = statementsOf(await request.clone().json()).some((sql) => WRITE_STATEMENT.test(sql));
+
+        return writes ? new Response("Forbidden: write permission denied", { status }) : database.fetch(request);
+      },
+    },
+  };
 }
 
 /** The key a request of either addressing names: the whole path under the bucket's own host, else the path after the bucket's name. */

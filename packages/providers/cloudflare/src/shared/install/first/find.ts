@@ -146,22 +146,13 @@ export interface Rights {
   /** The look at the folder of a bucket of the person's own before an install; absent where the install goes to R2 or has no key yet. */
   readonly heldFolder?: HeldFolderLook;
 
-  /**
-   * Reads the database of the person's own before an install: empty, held by an earlier install's records with the line that says so, or unread with the line that says why. Absent where the install goes to D1 or has no token yet.
-   *
-   * @param resumed - whether the install was started before, so its own records hold the database, which stops nothing
-   */
+  /** Reads the database of the person's own before an install, `resumed` where its own records hold it: empty, held by an earlier install's records, or refused, each with its line; absent where the install goes to D1 or lacks the token. */
   readonly heldDatabase?: (resumed: boolean) => Promise<FolderLook>;
 
   /** Whether the look reads the account's databases: `needed` for every run but an install that keeps its records in a database of the person's own, which has none at Cloudflare, and is read as `none`. */
   readonly databases: Databases;
 
-  /**
-   * The question for the token of a database of the person's own, where the work reads the records and the line gave no token: a repair reads them, and a removal reads the folders of a bucket of the person's own from them.
-   * Absent for an install, which asks for the token itself.
-   *
-   * @param stood - where the Worker's records and files are, as its bindings say
-   */
+  /** The question for the token of a database of the person's own, where the work reads its records, as a repair does and a removal with files in a bucket of theirs, and the line gave no token; absent for an install, which asks itself. */
   readonly tokenQuestion?: (where: Where, stood: { readonly recorded: Recorded; readonly stored: Stored }) => Question<Where> | undefined;
 
   /** The work the look is for: an install's line names where the files go, and a run that goes on with an unfinished install is held to its choice; a repair's and a removal's read it from the Worker, and a removal's next step takes no storage option. */

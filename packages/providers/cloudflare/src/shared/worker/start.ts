@@ -27,6 +27,7 @@ import type { Install } from "@poplin/core/src/actions/records";
 import type { EndLogins } from "@poplin/core/src/actions/access/sign-out";
 import type { Updating } from "@poplin/core/src/actions/start-update";
 import type { Database, RowsUsed, SettingsAndKey } from "@poplin/core/src/database/database";
+import type { SqlDriver } from "@poplin/core/src/database/driver";
 import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
 import type { Jobs } from "@poplin/core/src/jobs/jobs";
 import type { PublicName } from "@poplin/core/src/names/names";
@@ -61,6 +62,7 @@ import { createS3Tickets } from "@poplin/core/src/storage/s3/tickets";
 import type { ObjectStore } from "@poplin/core/src/storage/storage";
 import { type OwnBucket, placeOf, readStorageBinding, readStorageKey, type StorageKey } from "../install/pieces/bucket/own-bucket";
 import { type OwnDatabase, placeOf as databasePlaceOf, readDatabaseBinding, readDatabaseToken } from "../install/pieces/database/own-database";
+import { statusAnswered } from "../install/pieces/database/probe";
 import { FREE_LIMITS, OWN_BUCKET_LIMITS } from "../limits/free-limits";
 import type { PlacedDatabase, PlacedStorage } from "../../with-domain/zone-plug";
 import { R2Store } from "../storage/r2";
@@ -342,7 +344,7 @@ interface Storage {
  * Where the Worker keeps its records, read once from its bindings: D1 through its binding, whose driver counts the rows it used and the bytes it was told for the counters and the Usage screen;
  * or a database of the person's own through the variable and the token the install wrote, which keeps no such count.
  */
-type Records = { readonly kind: "d1"; readonly driver: D1Driver } | { readonly kind: "libsql"; readonly driver: LibsqlDriver; readonly database: OwnDatabase };
+type Records = { readonly kind: "d1"; readonly driver: D1Driver } | { readonly kind: "libsql"; readonly driver: SqlDriver; readonly database: OwnDatabase };
 
 /** Where the records are, as the plug of the install's kind is told it: a database of the person's own holds its token, which the Worker never writes anew. */
 function placedOf(records: Records): PlacedDatabase {
@@ -373,7 +375,22 @@ function readRecords(env: Bindings, outside: Outside): Records | Started {
   const token = readDatabaseToken(env.DATABASE_TOKEN);
   if (token === undefined) return badBinding(INSTALL_OBJECTS.databaseTokenBinding, "bad-shape");
 
-  return { kind: "libsql", driver: new LibsqlDriver(databasePlaceOf(database.value, token), { fetch: outside.database }), database: database.value };
+  return { kind: "libsql", driver: tokenFree(new LibsqlDriver(databasePlaceOf(database.value, token), { fetch: outside.database })), database: database.value };
+}
+
+/**
+ * The driver with a status the server answered told without its body: a body may quote the request, its bearer among it, and a failure's words are noted as a problem of the install and written to its log.
+ * A statement's own failure is the server's words of the statement, which name no header, and stays as it is; so does the run's stop.
+ */
+function tokenFree(driver: LibsqlDriver): SqlDriver {
+  return {
+    batch: (statements, options) =>
+      driver.batch(statements, options).catch((error: unknown) => {
+        const status = statusAnswered(error);
+
+        throw status === undefined ? error : new Error(`the database answered ${status}`);
+      }),
+  };
 }
 
 /** The files' store of a bucket of the person's own, with the Worker's stream wrapped to the size the upload declared, as R2 needs no wrapping for. */

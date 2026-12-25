@@ -13,7 +13,7 @@ import { after } from "../../../../../../../cli/src/install/line/command";
 import { withThen } from "../../../../../../../cli/src/install/report";
 import { lineAt } from "../../support/line";
 import { type Store, storeOf } from "../../support/fake-store";
-import { bucketOf, databaseOf, laxTaken, ownBucketOf, ownDatabaseOf, RELEASE, worldOf } from "../../support/fake-reach";
+import { bucketOf, databaseOf, laxTaken, ownBucketOf, ownDatabaseOf, readOnlyOf, RELEASE, worldOf } from "../../support/fake-reach";
 import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
 import { closeFakes } from "@poplin/core/tests/database/libsql/support/fake-libsql";
 import type { Asked } from "../../support/replies";
@@ -94,9 +94,9 @@ function tokenOf(text: string): Token {
   return token;
 }
 
-/** Read a place from options and variables a test wrote by hand; a refusal is a mistake in the test. */
-function placeOf(flags: readonly (readonly [string, string | true])[], env: Readonly<Record<string, string>> = {}): Where {
-  const read = installer.read({ flags: new Map(flags), env, work: "repair" });
+/** Read a place from options and variables a test wrote by hand, as the work given reads them; a refusal is a mistake in the test. */
+function placeOf(flags: readonly (readonly [string, string | true])[], env: Readonly<Record<string, string>> = {}, work: "install" | "repair" = "repair"): Where {
+  const read = installer.read({ flags: new Map(flags), env, work });
   if (!read.ok) throw new Error(`the test's place was refused: ${JSON.stringify(read)}`);
 
   return read.where;
@@ -888,9 +888,12 @@ describe("a repair of an install whose records are in a database of the person's
   /** What a dry run's row says of a token the line gave: the run tries it against the server before it writes it. */
   const TOKEN_TRIED = "DATABASE_TOKEN: written once the server answers a batch with the token";
 
+  /** What the token's row says of a token that reads the database and may not write it. */
+  const READ_ONLY = "the token can read the database but not write it";
+
   /** The install under the domain whose records are in that database, as the install's line and a repair's each name it: with the token the variable gives, with another, and without. */
   const OWN_DB = {
-    install: placeOf([["domain", "example.com"], ["database", "libsql"], ["database-url", OWN_DATABASE.url]], { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }),
+    install: placeOf([["domain", "example.com"], ["database", "libsql"], ["database-url", OWN_DATABASE.url]], { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }, "install"),
     tokened: placeOf([["domain", "example.com"]], { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }),
     rotated: placeOf([["domain", "example.com"]], { POPLIN_DATABASE_TOKEN: ROTATED_TOKEN }),
     bare: placeOf([["domain", "example.com"]]),
@@ -969,12 +972,48 @@ describe("a repair of an install whose records are in a database of the person's
     expect([shown(refused.done), refused.changes, refused.done.ok && refused.done.ready, shown(planned.done), planned.done.ok && planned.done.ready]).toEqual([row, [], false, row, false]);
   });
 
-  // Drift: the key's probe writes to the bucket, and the token's reads alone: a run that tried the key first wrote its probe's object before it learned the token was refused, and ended on the token's row all the same.
+  // Drift: a token that reads alone answers the tables, so a probe that read alone wrote it onto the Worker in the working secret's place, and the install's next write failed; the probe now writes, and such a token,
+  // the variable's or the question's, in a dry run or the run, ends the run on its row before anything is written.
+  test("a token that reads the database and may not write it, the variable's or the question's, ends a dry run and a run on its row alone, and the Worker's secret stays", async () => {
+    const { account, server } = await ownInstall();
+    const rotating = readOnlyOf(ownDatabaseOf(OWN_DATABASE, ROTATED_TOKEN).meets);
+    const reading = readOnlyOf(server.meets);
+    const typed = await asked(account, reading, TOKEN_GIVEN);
+    const cases = [
+      ["the variable's, in a dry run", { run: DRY }, OWN_DB.rotated, rotating],
+      ["the variable's, in the run", {}, OWN_DB.rotated, rotating],
+      ["the question's, in a dry run", { run: DRY }, typed.where, reading],
+      ["the question's, in the run", {}, typed.where, reading],
+    ] as const;
+    const row = `Database token | fail | DATABASE_TOKEN: my-database-example.turso.io: ${READ_ONLY}`;
+    const outcomes: unknown[] = [];
+    for (const [name, mend, where, meets] of cases) {
+      const run = await repaired(account, "domain", mend, where, meets);
+      outcomes.push([name, shown(run.done), run.changes, run.done.ok && run.done.ready]);
+    }
+
+    expect(outcomes).toEqual(cases.map(([name]) => [name, [row], [], false]));
+    expect(account.bindings.some((binding) => binding.name === "DATABASE_TOKEN" && binding.type === "secret_text")).toBe(true);
+  });
+
+  // Drift: a repair read the database's selection and address from its environment, where an install's variables may be left standing, and stopped on an address given without its selection; the Worker says where
+  // the records are, and a repair reads the token alone.
+  test("a database selection and an address left in a repair's environment are read as nothing: the repair goes on, by the Worker's own database", async () => {
+    const { account, server } = await ownInstall();
+    const where = placeOf([["domain", "example.com"]], { POPLIN_DATABASE: "libsql", POPLIN_DATABASE_URL: "https://other.example.com", POPLIN_DATABASE_TOKEN: TOKEN_GIVEN });
+    const alone = placeOf([["domain", "example.com"]], { POPLIN_DATABASE_URL: "https://other.example.com" });
+    const mended = await repaired(account, "domain", {}, where, server.meets);
+
+    expect([where.database, alone.database, rows(mended).at(-1)?.startsWith("Database token | "), mended.done.ok && mended.done.ready]).toEqual([{ kind: "d1" }, { kind: "d1" }, true, true]);
+  });
+
+  // Drift: the key's probe writes an object to the bucket, and the token's write is rolled back: a run that tried the key first wrote its probe's object before it learned the token was refused, and ended on the token's row all the same.
   test("with both a new key and a new token given, a token the server refuses ends the run before the bucket is written to", async () => {
-    const both = placeOf([["domain", "example.com"], ["storage", "s3"], ["bucket", "my-bucket"], ["endpoint", "https://s3.example.com"], ["region", "us-east-1"], ["database", "libsql"], ["database-url", OWN_DATABASE.url]], {
-      ...KEY_ENV,
-      POPLIN_DATABASE_TOKEN: TOKEN_GIVEN,
-    });
+    const both = placeOf(
+      [["domain", "example.com"], ["storage", "s3"], ["bucket", "my-bucket"], ["endpoint", "https://s3.example.com"], ["region", "us-east-1"], ["database", "libsql"], ["database-url", OWN_DATABASE.url]],
+      { ...KEY_ENV, POPLIN_DATABASE_TOKEN: TOKEN_GIVEN },
+      "install",
+    );
     const account: Account = { ...emptyAccount(), bindings: [], noWorker: true };
     const server = ownDatabaseOf(OWN_DATABASE, TOKEN_GIVEN);
     const world = await worldOf(account, { ...bucketOf(both), ...server.meets });

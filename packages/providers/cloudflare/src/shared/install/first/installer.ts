@@ -1,9 +1,11 @@
 // `poplin install cloudflare`: an install made with an account token, from a terminal, in one run.
 //
-//   the subdomain    the account's own name at workers.dev, read first: left, or made in an account that has none, under the name a person gives
+//   the database     on `--database libsql`, read first and proven to take a write, before anything at Cloudflare changes: a database of the person's own, named in the options; none is made
+//   the subdomain    the account's own name at workers.dev: left, or made in an account that has none, under the name a person gives
 //   the release      releases.json at the project's website, then the release's files, each digest checked
+//   the records      on `--database libsql`, the schema steps the run applies to the person's database, once the subdomain is settled, and the settings it holds
 //   the bucket       made, or left; on `--storage s3` none is made: the files go to a bucket of the person's own, named in the options, whose row says so
-//   the database     made, or left; on `--database libsql` none is made: the records go to a database of the person's own, named in the options, whose schema steps the run applies
+//   the database     made, or left, after the bucket, where the records go to the database poplin makes
 //   the Worker       the first upload of the release's files, with every binding stated, and where the install is started for; then its sweep trigger and its free address
 //   the rest         the repair of the install's kind, with the first login: records and routes or forwarders, the login, the variables and the keys, the rules, the Workflow
 //
@@ -60,7 +62,7 @@ import {
   type RefusedDatabase,
   tokenQuestion,
 } from "../pieces/database/own-database";
-import { ownRecords, tablesOf } from "../pieces/database/probe";
+import { ownRecords, type Probed, writableOf } from "../pieces/database/probe";
 import { makeFreeAddress, readFreeAddress, SUBDOMAIN_ROW } from "../pieces/free-address/free-address";
 import { BY_NAME, INSTALL_OBJECTS } from "../install-objects";
 import { type DomainLayout, parseDomainLayout } from "../../../with-domain/layout";
@@ -604,7 +606,7 @@ function targetOf(where: Where, free: FreeAddress, accountId: string): Target | 
 }
 
 /**
- * Settle the account's subdomain, the first piece of a run: left where the account has one, made where it has none.
+ * Settle the account's subdomain, the first piece of a run that writes at Cloudflare: left where the account has one, made where it has none.
  *
  * @returns whether the run goes on; a name Cloudflare gives no account makes nothing and tells no row, and is the question for another
  */
@@ -962,15 +964,35 @@ function heldDatabaseOf(where: Where, reach: Reach, work: "install" | "repair" |
   if (work !== "install" || recording === undefined || recording.kind !== "libsql") return undefined;
 
   return async (resumed) => {
-    const tables = await tablesOf(databasePlaceOf(recording.database, recording.token), reach);
+    const tables = await writableOf(databasePlaceOf(recording.database, recording.token), reach);
     const name = databaseText(recording.database);
     // A resumed install's own records hold the database, which stops nothing; a fresh one takes an earlier install's records only once a person said to.
     if (tables.kind === "empty" || (tables.kind === "held" && resumed)) return { kind: "empty" };
 
     if (tables.kind === "held") return { kind: "held", words: `${name} ${WORDS.databaseHeld}` };
 
-    return { kind: "unread", words: `${name} ${tables.kind === "foreign" ? WORDS.databaseForeign : `${WORDS.databaseUnread} ${tables.why}`}` };
+    return { kind: "unread", words: `${name}${refusedWordsOf(tables)}` };
   };
+}
+
+/**
+ * The row that fails the run on the database before anything is made: tables that are not poplin's, no answer, no write taken with the token, or records the look did not see; `undefined` for a database the run takes.
+ *
+ * Records written since the look are an earlier install's all the same: taken on a person's word alone, as the look takes them with `adopted`, or as a `started` run's own.
+ */
+function databaseRefusal(tables: Probed, name: string, state: Startable<Place, Where>["state"]): Row | undefined {
+  if (tables.kind === "empty") return undefined;
+
+  if (tables.kind === "held") return state === "none" ? { object: "Database", state: "fail", detail: `${name} ${WORDS.databaseHeld}` } : undefined;
+
+  return { object: "Database", state: "fail", detail: `${name}: ${tables.kind === "foreign" ? WORDS.databaseForeign : tables.why}` };
+}
+
+/** What the look says after the database's name of one it refuses: tables that are not poplin's, no answer with why, or no write taken with the token with why. */
+function refusedWordsOf(tables: Exclude<Probed, { readonly kind: "empty" | "held" }>): string {
+  if (tables.kind === "foreign") return ` ${WORDS.databaseForeign}`;
+
+  return tables.kind === "unread" ? ` ${WORDS.databaseUnread} ${tables.why}` : `: ${tables.why}`;
 }
 
 /** The row of the schema steps of a database of the person's own, after the install read how it stands or ran them; none for a database at this code's schema. */
@@ -986,25 +1008,44 @@ function stepsRow(stepped: Stepped, name: string): Row | undefined {
   return { object: "Database steps", state: "fail", detail: `${name}: ${whyOf(stepped.failure)}` };
 }
 
+/** A database of the person's own the preflight proved, and whether an earlier install's records are in it; its place and its name are the recording's. */
+interface Proven {
+  readonly recording: Extract<Recording, { readonly kind: "libsql" }>;
+  readonly held: boolean;
+}
+
 /**
- * The rows of a database of the person's own: the database as its tables say, the settings an earlier install stored in it where it holds poplin's records, and its schema steps, which the run applies and a dry run reads.
- * A database that does not answer, or holds tables that are not poplin's, fails the run, and nothing is made beside it.
+ * Read a database of the person's own and prove the token writes it, before anything at Cloudflare is written: a database that does not answer, holds tables that are not poplin's, takes no write, or holds records
+ * the run may not take fails the run on its row, and nothing is made beside it. No row is told for one the run takes: its rows come with its steps, once the subdomain is settled.
  *
- * @returns what the Worker is told of the database, and the settings it holds for the finish; `undefined` where its row stopped the run
+ * @param state - what the look found: `none`, `started` for the run's own records, or `adopted` for an earlier install's a person said to take
+ * @returns the database, proven; `undefined` where its row stopped the run
  */
-async function ownDatabasePiece(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, reach: Reach): Promise<MadeRecords | undefined> {
-  const { database, token } = recording;
-  const name = databaseText(database);
-  const place = databasePlaceOf(database, token);
-  const tables = await tablesOf(place, reach);
-  if (tables.kind === "unread" || tables.kind === "foreign") {
-    note(work, { object: "Database", state: "fail", detail: `${name}: ${tables.kind === "foreign" ? WORDS.databaseForeign : tables.why}` });
+async function ownDatabasePreflight(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, reach: Reach, state: Startable<Place, Where>["state"]): Promise<Proven | undefined> {
+  const name = databaseText(recording.database);
+  const place = databasePlaceOf(recording.database, recording.token);
+  const tables = await writableOf(place, reach);
+  const refused = databaseRefusal(tables, name, state);
+  if (refused !== undefined) {
+    note(work, refused);
 
     return undefined;
   }
 
+  return { recording, held: tables.kind === "held" };
+}
+
+/**
+ * The rows of a database of the person's own, once the subdomain is settled: the database, the settings an earlier install stored in it where it holds poplin's records, and its schema steps, which the run applies
+ * and a dry run reads.
+ *
+ * @returns what the Worker is told of the database, and the settings it holds for the finish; `undefined` where its row stopped the run
+ */
+async function ownDatabaseRecords(work: Work, proven: Proven, reach: Reach): Promise<MadeRecords | undefined> {
+  const { database, token } = proven.recording;
+  const name = databaseText(database);
   // The steps run before the records are read: an earlier install's settings at an older schema read as another build's until the run brings the database to this code's, which a dry run cannot.
-  const records = ownRecords(place, reach);
+  const records = ownRecords(databasePlaceOf(database, token), reach);
   const stepped = await stepDatabase(records, { mode: work.mode, now: reach.now() });
   const steps = stepsRow(stepped, name);
   // A database at a schema this code does not read, a step that failed, or a server that stopped answering: the steps' row says so, and the records are not read behind it.
@@ -1015,7 +1056,7 @@ async function ownDatabasePiece(work: Work, recording: Extract<Recording, { read
     return undefined;
   }
 
-  const held = await recordsHeld(records, tables.kind === "held", { mode: work.mode, pending: stepped.state === "behind" }, name);
+  const held = await recordsHeld(records, proven.held, { mode: work.mode, pending: stepped.state === "behind" }, name);
   // The steps' row stands beside a settings row that stops the run: the steps a run applied are a change of the database, which the row says.
   if ("object" in held) {
     note(work, held);
@@ -1074,6 +1115,11 @@ function heldFolderOf(where: Where, reach: Reach, work: "install" | "repair" | "
   };
 }
 
+/** Where the files go, as the first upload and the finish are told: the person's bucket, or the one poplin makes. */
+function filesOf(storage: PlacedStorage): FirstMade["files"] {
+  return storage.kind === "s3" ? { kind: "s3", storage: storage.bucket } : { kind: "r2", bucket: INSTALL_OBJECTS.bucket };
+}
+
 /**
  * Make what the install's own repair cannot: the account's subdomain, the bucket, the database, and the Worker with its trigger and its address. Each stops the ones after it.
  *
@@ -1085,21 +1131,32 @@ async function madeFirst(
   ready: Ready,
   where: Where,
   login: Login,
-  stood: { readonly standing: boolean; readonly adopted: boolean; readonly storing: Storing; readonly recording: Recording; readonly reach: Reach },
+  stood: { readonly state: Startable<Place, Where>["state"]; readonly storing: Storing; readonly recording: Recording; readonly reach: Reach },
 ): Promise<false | Unanswered<Where> | { readonly kept: SettingValues | undefined; readonly storage: PlacedStorage; readonly database: PlacedDatabase }> {
-  const { standing, recording } = stood;
+  const { recording } = stood;
   const { free, target, release } = ready;
+  const standing = stood.state === "started";
+  const adopted = stood.state === "adopted";
   // A database that is somebody else's stops the run before anything is made beside it. One this run makes holds nothing to read.
-  const left = recording.kind === "d1" && (stood.adopted || standing) ? await stoodDatabase(work, stood.adopted) : undefined;
+  const left = recording.kind === "d1" && (adopted || standing) ? await stoodDatabase(work, adopted) : undefined;
   if (left === false) return false;
+
+  // A database of the person's own is read and proven to take a write before anything at Cloudflare is written, so one that stops the run leaves the account as it was; its steps run once the subdomain is settled,
+  // so the question for another name meets no records of this run's own.
+  const proven = recording.kind === "libsql" ? await ownDatabasePreflight(work, recording, stood.reach, stood.state) : "made";
+  if (proven === undefined) return false;
 
   const named = await freeAddressPiece(work, free, where);
   if (named !== true) return named;
 
-  const storage = await storagePiece(work, stood.storing, stood.adopted, stood.reach);
+  const own = proven === "made" ? proven : await ownDatabaseRecords(work, proven, stood.reach);
+  if (own === undefined) return false;
+
+  const storage = await storagePiece(work, stood.storing, adopted, stood.reach);
   if (storage === undefined) return false;
 
-  const records = recording.kind === "libsql" ? await ownDatabasePiece(work, recording, stood.reach) : await madeDatabase(work, left);
+  // The database poplin makes comes after the bucket, as it always has; the person's own is settled before it.
+  const records = own === "made" ? await madeDatabase(work, left) : own;
   if (records === undefined) return false;
 
   const users = keptUsersRow(login, records.kept);
@@ -1107,8 +1164,7 @@ async function madeFirst(
 
   // A database that stood before the run holds the setting of the logs the Worker goes on with; a new install starts with them kept.
   const logsKept = records.kept?.provider_logs ?? true;
-  const files = storage.kind === "s3" ? { kind: "s3" as const, storage: storage.bucket } : { kind: "r2" as const, bucket: INSTALL_OBJECTS.bucket };
-  const made: FirstMade = { standing, files, records: firstOf(records), logsKept };
+  const made: FirstMade = { standing, files: filesOf(storage), records: firstOf(records), logsKept };
 
   return (await workerPieces(work, target, release, made)) && { kept: records.kept, storage, database: placedOf(records) };
 }
@@ -1153,7 +1209,7 @@ async function install(found: Startable<Place, Where>, given: Where, login: Logi
   const standing = found.state === "started";
   // A Worker that stood before the run goes on running the release its code states: the run uploads none.
   const known = { release: standing ? found.place.runs : release.bundle.version, address };
-  const made = await madeFirst(work, ready, where, login, { standing, adopted: found.state === "adopted", storing, recording, reach });
+  const made = await madeFirst(work, ready, where, login, { state: found.state, storing, recording, reach });
   if (made === false) return done(work, known);
 
   if ("why" in made) return made;

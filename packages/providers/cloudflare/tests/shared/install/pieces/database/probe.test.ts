@@ -4,7 +4,7 @@ import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
 import { OWN_SCHEMA, openDatabase } from "@poplin/core/src/database/open";
 import type { Reach } from "@poplin/core/src/install/installer";
 import { closeFakes, fakeLibsql } from "@poplin/core/tests/database/libsql/support/fake-libsql";
-import { ownRecords, tablesOf } from "../../../../../src/shared/install/pieces/database/probe";
+import { OWN_TABLES, ownRecords, tablesOf, writableOf } from "../../../../../src/shared/install/pieces/database/probe";
 import { readStored, stepDatabase } from "../../../../../src/shared/install/upkeep/repair/settings";
 
 // The servers in memory each keep a file of their own, which the file that made them removes once its cases ran.
@@ -92,6 +92,101 @@ describe("what the probe tells of a server", () => {
     const server = fakeLibsql("another-token");
 
     expect(await tablesOf(PLACE, reachOf(server.fetch))).toEqual({ kind: "unread", why: "the server refused the token" });
+  });
+});
+
+describe("whether the token writes", () => {
+  /** What the write probe says of a token the server refuses a write to, and of a write the database itself refused. */
+  const READ_ONLY = "the token can read the database but not write it";
+  const UNWRITTEN = "the database took no write with the token";
+
+  /** A server's answer to the trial where the database itself failed the scratch table: BEGIN ran, the CREATE failed, and ROLLBACK ran. */
+  const RAN = { cols: [], rows: [], affected_row_count: 0, last_insert_rowid: null };
+  const FAILED_WRITE = {
+    baton: null,
+    base_url: null,
+    results: [{ type: "ok", response: { type: "batch", result: { step_results: [RAN, null, RAN], step_errors: [null, { message: "SQLITE_FULL: database or disk is full", code: "SQLITE_FULL" }, null] } } }, { type: "ok", response: { type: "close" } }],
+  };
+
+  const server = (): ReturnType<typeof fakeLibsql> => fakeLibsql(PLACE.token);
+  const create = (sql: string): { sql: string; params: [] } => ({ sql, params: [] });
+
+  /** The statements of the write the probe sent, as the server ran them. */
+  const written = (one: ReturnType<typeof fakeLibsql>): string[] => one.ran.map((step) => step.sql).filter((sql) => sql.includes("poplin_probe_"));
+
+  /** A fetch that answers the probe's write as given, and every other request as the server does. */
+  const writesAnswered = (one: ReturnType<typeof fakeLibsql>, answer: () => Promise<Response>) => async (request: Request): Promise<Response> => ((await request.clone().text()).includes("poplin_probe_") ? answer() : one.fetch(request));
+
+  /** What a probe must leave as it was: the schema's version, the page count, the tables, and the rows of the ledger where there is one. */
+  const marks = async (fetch: (request: Request) => Promise<Response>): Promise<unknown[]> => {
+    const driver = new LibsqlDriver(PLACE, { fetch });
+    const read = await driver.batch([create("PRAGMA schema_version"), create("PRAGMA page_count"), create("SELECT name FROM sqlite_master ORDER BY name")], { readOnly: true });
+    const tables = read[2]?.rows.map((row) => row.name) ?? [];
+    const ledger = tables.includes("schema_steps") ? (await driver.batch([create("SELECT count(*) AS n FROM schema_steps")], { readOnly: true }))[0]?.rows[0]?.n : undefined;
+
+    return [read[0]?.rows[0]?.schema_version, read[1]?.rows[0]?.page_count, tables, ledger];
+  };
+
+  // Drift: a token that reads alone, as sqld and Turso issue, answered the tables and was taken; the Worker's first write then failed. The probe makes a scratch table inside a transaction it rolls back, so a
+  // database it asked about keeps its schema version and its pages, and an earlier install's rows; a committed probe moved the version on every look and dry run. Somebody else's database is never written into,
+  // nor one holding the ledger beside a table that is not poplin's.
+  test("an empty database and an earlier install's records take the scratch table and keep every mark they had; a database with a stranger's table, beside the ledger or alone, is not written into", async () => {
+    const [empty, held, foreign, mixed] = [server(), server(), server(), server()];
+    await openDatabase(new LibsqlDriver(PLACE, { fetch: held.fetch }), 0);
+    await openDatabase(new LibsqlDriver(PLACE, { fetch: mixed.fetch }), 0);
+    await new LibsqlDriver(PLACE, { fetch: mixed.fetch }).batch([create("CREATE TABLE invoices (id INTEGER PRIMARY KEY)")]);
+    await new LibsqlDriver(PLACE, { fetch: foreign.fetch }).batch([create("CREATE TABLE notes (id INTEGER PRIMARY KEY)")]);
+    const before = await Promise.all([marks(empty.fetch), marks(held.fetch)]);
+    const probed = await Promise.all([writableOf(PLACE, reachOf(empty.fetch)), writableOf(PLACE, reachOf(held.fetch)), writableOf(PLACE, reachOf(foreign.fetch)), writableOf(PLACE, reachOf(mixed.fetch))]);
+
+    expect([probed, await Promise.all([marks(empty.fetch), marks(held.fetch)]), written(empty).length, written(held).length, written(foreign), written(mixed), before[1]?.[3]]).toEqual([
+      [{ kind: "empty" }, { kind: "held" }, { kind: "foreign" }, { kind: "foreign" }],
+      before,
+      1,
+      1,
+      [],
+      [],
+      OWN_SCHEMA,
+    ]);
+    expect(written(empty)[0]).toMatch(/^CREATE TABLE "poplin_probe_[0-9a-f]{32}" \("probe"\)$/);
+  });
+
+  // Drift: the write's refusals were read as one: a server that failed, or answered no JSON, read as a token that could not write, and a token that could not write read as a failed server.
+  test.each([
+    ["forbids the write, as libsql-server answers a token that reads alone", 403, READ_ONLY],
+    ["answers the write as not authorized, the other status of a refused token", 401, READ_ONLY],
+    ["fails at the write", 503, "the server gave no usable answer"],
+    ["is no libSQL server at the write", 404, "no libSQL server answers at the address"],
+  ])("a server that %s is told in the write's own fixed words, apart from the read's", async (_name, status, why) => {
+    const one = server();
+    const answered = writesAnswered(one, async () => new Response(`refused: bearer ${PLACE.token}`, { status }));
+
+    expect(await writableOf(PLACE, reachOf(answered))).toEqual({ kind: "unwritable", why });
+  });
+
+  test("a write answered in no JSON, one the database itself failed, a server that stops answering at the write, and a stop of the run during it are each told apart", async () => {
+    const noJson = writesAnswered(server(), async () => new Response("<html>gateway</html>", { status: 200 }));
+    const failed = writesAnswered(server(), async () => Response.json(FAILED_WRITE));
+    const silent = writesAnswered(server(), async () => Promise.reject(new TypeError("fetch failed")));
+    const stopped = writesAnswered(server(), async () => {
+      throw CANCEL;
+    });
+
+    expect(await Promise.all([writableOf(PLACE, reachOf(noJson)), writableOf(PLACE, reachOf(failed)), writableOf(PLACE, reachOf(silent))])).toEqual([
+      { kind: "unwritable", why: "the server gave no usable answer" },
+      { kind: "unwritable", why: UNWRITTEN },
+      { kind: "unwritable", why: "no answer from the server" },
+    ]);
+    await expect(writableOf(PLACE, reachOf(stopped))).rejects.toBe(CANCEL);
+  });
+
+  // Drift: a table a schema step adds, missing from the probe's set, would make every database at that schema read as a stranger's.
+  test("the tables the probe counts as poplin's are the ones this code's schema steps make, no more and no fewer", async () => {
+    const one = server();
+    await openDatabase(new LibsqlDriver(PLACE, { fetch: one.fetch }), 0);
+    const [answer] = await new LibsqlDriver(PLACE, { fetch: one.fetch }).batch([create("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite@_%' ESCAPE '@'")], { readOnly: true });
+
+    expect([...new Set(answer?.rows.map((row) => String(row.name)))].sort()).toEqual([...OWN_TABLES].sort());
   });
 });
 

@@ -408,6 +408,45 @@ describe("an install whose records are in a database of the person's own", () =>
     expect([warmed.status, again.status, moving.status, warm > 0, held, started > 0, readsOf(second.ran) - started]).toEqual([404, 404, 404, true, [0, 0], true, 1]);
   });
 
+  // Drift: a start still on its way on the bindings before landed after a start on the new bindings and filled the isolate's one holding with the old database's settings, which the new bindings' site requests
+  // then read for the minute a holding lasts. Each run keeps its own holding, and a landing start fills the holding of the run it belongs to.
+  test("a start still on its way on the bindings before fills no holding of the run after it: the new bindings' first site request reads its own settings", async () => {
+    const [first, second] = [serverOf(), serverOf()];
+    const moved = { url: "https://other-database-example.turso.io" } as const;
+    const byAddress = (request: Request): Promise<Response> => (new URL(request.url).origin === moved.url ? second.fetch(request) : first.fetch(request));
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The start on the first bindings reads its database, then waits at the gate before it is handed back, as a slow server would hold it.
+    const starting: typeof startInstance = async (env, outside, visitorOf) => {
+      const made = await startInstance(env, outside, visitorOf);
+      if (env.DATABASE === OWN_DATABASE) await gate;
+
+      return made;
+    };
+    const worker = createWorker({ ...outsideOf(w, []), cloudflare: async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in")), database: byAddress }, starting);
+    const site = "https://notes-page.example.com/";
+    const readsOf = (ran: readonly string[]): number => ran.filter((sql) => /from "?settings"?\b/i.test(sql)).length;
+    const pending = ask(worker, site, {}, ownEnv());
+    await worker.starting(ownEnv({ DATABASE: moved }));
+    const started = readsOf(second.ran);
+    release();
+    const landed = await pending;
+    const afterLanding = readsOf(second.ran) - started;
+    const moving = await ask(worker, site, {}, ownEnv({ DATABASE: moved }));
+
+    expect([landed.status, moving.status, afterLanding, readsOf(second.ran) - started]).toEqual([404, 404, 0, 1]);
+  });
+
+  // Drift: a status the server answered was thrown with the body, which a gateway's page may fill with the request it refused, its bearer among it, and a request's failure is noted as a problem with its words.
+  test("a server that answers the start's first read with a status and the request's own bearer in the body stops the start with the status alone", async () => {
+    const echoing = async (request: Request): Promise<Response> => new Response(`refused: ${request.headers.get("authorization")}`, { status: 503 });
+    const thrown: unknown = await startInstance(ownEnv(), { ...outsideOf(w, []), database: echoing }, async () => "a visitor").catch((error: unknown) => error);
+
+    expect([thrown instanceof Error ? thrown.message : thrown, JSON.stringify(thrown instanceof Error ? [thrown.message, thrown.stack] : thrown).includes(OWN_TOKEN)]).toEqual(["the database answered 503", false]);
+  });
+
   // Drift: the database a request's failure was noted in stayed the last instance's when the bindings moved, so a failed start at the new address wrote the problem into the old database.
   test("a failed start at a moved address notes nothing in the database the instance before it ran on", async () => {
     const [first, refusing] = [serverOf(), serverOf("another-token")];

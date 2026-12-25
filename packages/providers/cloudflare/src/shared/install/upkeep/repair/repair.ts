@@ -26,7 +26,7 @@ import { INSTALL_OBJECTS } from "../../install-objects";
 import { foreignObjectWords } from "../../pieces/bucket/own-bucket";
 import { probeOwnBucket } from "../../pieces/bucket/probe";
 import { DATABASE_TOKEN_VARIABLE, databaseText, placeOf as databasePlaceOf } from "../../pieces/database/own-database";
-import { ownRecords, tablesOf } from "../../pieces/database/probe";
+import { ownRecords, writableOf } from "../../pieces/database/probe";
 import { readFirstSettings } from "../../kind/first-settings";
 import type { BoundInstall } from "../../kind/zone-binding";
 import { isAccessOff, writeLogins } from "../../pieces/access/access";
@@ -271,8 +271,8 @@ async function keyProbed(work: Work, storage: PlacedStorage, reach: Reach): Prom
 }
 
 /**
- * The token the run reads a database of the person's own with, the variable's or the question's, tried against the server and the database's tables before anything of the run is written, as the install tries its own:
- * one read-only batch, in a dry run and in the run alike. Whether the token is also written anew is the rotation's, apart from this.
+ * The token the run reads a database of the person's own with, the variable's or the question's, tried against the server, the database's tables, and a write before anything of the run is written, as the install
+ * tries its own: one read-only batch and one that leaves nothing, in a dry run and in the run alike. Whether the token is also written anew is the rotation's, apart from this.
  *
  * @returns whether the server answered the token for a database that is poplin's, or the records are in the database poplin made; a server that refused it, or a database that is somebody else's, has its row,
  *   which ends the run before any write
@@ -282,12 +282,12 @@ async function tokenProbed(work: Work, records: Reached, reach: Reach): Promise<
 
   const { token } = records;
   const { database } = records.placed;
-  const tables = await tablesOf(databasePlaceOf(database, token), reach);
-  if (tables.kind === "unread") note(work, { object: "Database token", state: "fail", detail: `${INSTALL_OBJECTS.databaseTokenBinding}: ${databaseText(database)}: ${tables.why}` });
+  const tables = await writableOf(databasePlaceOf(database, token), reach);
+  if (tables.kind === "unread" || tables.kind === "unwritable") note(work, { object: "Database token", state: "fail", detail: `${INSTALL_OBJECTS.databaseTokenBinding}: ${databaseText(database)}: ${tables.why}` });
   // A database that holds somebody else's tables is no database of the install's: a token the server answered for it is written onto no Worker.
   else if (tables.kind === "foreign") note(work, { object: "Database", state: "fail", detail: `${databaseText(database)}: ${WORDS.foreignDatabase}` });
 
-  return tables.kind !== "unread" && tables.kind !== "foreign";
+  return tables.kind === "empty" || tables.kind === "held";
 }
 
 /**

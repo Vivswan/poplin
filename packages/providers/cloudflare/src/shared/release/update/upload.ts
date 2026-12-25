@@ -11,8 +11,7 @@
 // Every upload states the release its code is of, in the binding `RELEASE` and in the tag of the version it makes.
 // Every update states one variable of its own, `LAST_UPDATE`: the version the install ran, the version it takes, the schema its database is at, and when; it comes in with the code or not at all, so the new code reads which version it can go back to.
 // A release never states the key's own binding, nor either of those: one that does is refused, as one that names a binding the Worker lacks.
-// Two bindings a Worker lacks by design: `SITES`, on an install that keeps its files in a bucket of the person's own, which `STORAGE` names, and `DB`, on one that keeps its records in a database of theirs, which `DATABASE` names.
-// Such a Worker inherits what it has, `STORAGE` and `DATABASE` with their secrets among them, and gains no bucket and no database.
+// Two bindings a Worker lacks by design, `SITES` on an install with a bucket of the person's own, named by `STORAGE`, and `DB` on one with a database of theirs, named by `DATABASE`: each is inherited with its secret, and no bucket or database is gained.
 // A read of the bindings that lacks the Worker's own name is a read in part, and an upload after it would drop every binding it did not list: nothing is sent, and the update can be asked for again.
 // The upload is whole or not at all. Code that throws as it loads is refused by Cloudflare, and the Worker goes on running what it ran.
 //

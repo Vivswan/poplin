@@ -8,6 +8,8 @@
 //   COMMIT           the same
 //   ROLLBACK         when COMMIT did not run
 //
+// A trial is the same request with ROLLBACK in COMMIT's place, under no condition: the statements run, each answers, and nothing of them stays, which proves what the database allows and leaves no mark.
+//
 // The server gives every stream a connection of its own (hrana/http/stream.rs of libsql-server) and runs the database in WAL mode, so a DEFERRED transaction that only reads goes on beside an
 // open write and never waits for the write lock. It refuses `PRAGMA query_only` with a value (query_analysis.rs), so a batch cannot turn query_only on for its connection: core checks the mark first.
 
@@ -34,6 +36,12 @@ const ROLLBACK = "ROLLBACK";
 
 /** How many steps stand beside the statements: BEGIN before them, COMMIT and ROLLBACK after. */
 const STEPS_BESIDE = 3;
+
+/** How many steps stand beside the statements of a trial: BEGIN before them, ROLLBACK after. */
+const TRIAL_STEPS_BESIDE = 2;
+
+/** What is thrown when a step of a trial was skipped and none failed. */
+const TRIAL_NOT_WHOLE = "the trial did not run whole: a step was skipped";
 
 /** What is thrown when COMMIT did not run and no step failed. */
 const NOT_ONE_TRANSACTION = "the batch did not stay one transaction: a statement ended it, so the ones after it did not run";
@@ -74,6 +82,33 @@ function ranResult(step: Outcome): StatementResult {
   return step.result;
 }
 
+/** The steps of one trial: BEGIN IMMEDIATE, the statements, and ROLLBACK under no condition, so the transaction ends whether every statement ran or one failed. */
+function trialStepsOf(statements: readonly Statement[]): Step[] {
+  const steps: Step[] = [BEGIN_IMMEDIATE];
+  for (const statement of statements) steps.push({ condition: afterStep(steps.length - 1), stmt: toWireStatement(statement) });
+  steps.push({ stmt: { sql: ROLLBACK, args: [] } });
+
+  return steps;
+}
+
+/**
+ * The statements' own results of a trial, each of which ran inside the transaction ROLLBACK then dropped.
+ *
+ * @param count - how many statements the trial had, between BEGIN and ROLLBACK
+ * @throws {Error} the first step that failed, in the server's words: BEGIN's, a statement's, or ROLLBACK's, which fails once a statement ended the transaction; a step skipped with none failed; the server answered another
+ *   count of steps
+ */
+function trialResultsOf(count: number, steps: readonly Outcome[]): StatementResult[] {
+  if (steps.length !== count + TRIAL_STEPS_BESIDE) throw new Error(`the database answered ${steps.length} steps for ${count + TRIAL_STEPS_BESIDE}`);
+
+  const failed = steps.find((step): step is Extract<Outcome, { kind: "failed" }> => step.kind === "failed");
+  if (failed !== undefined) throw new Error(failed.message);
+
+  if (steps.some((step) => step.kind !== "ran")) throw new Error(TRIAL_NOT_WHOLE);
+
+  return steps.slice(1, count + 1).map(ranResult);
+}
+
 /**
  * The statements' own results, once COMMIT ran.
  *
@@ -110,7 +145,25 @@ export class LibsqlDriver implements SqlDriver {
   async batch(statements: readonly Statement[], options: BatchOptions = {}): Promise<readonly StatementResult[]> {
     if (statements.length === 0) return [];
 
-    const pipeline: Pipeline = { baton: null, requests: [{ type: "batch", batch: { steps: stepsOf(statements, options.readOnly === true) } }, { type: "close" }] };
+    return resultsOf(statements.length, await this.#sent(stepsOf(statements, options.readOnly === true)));
+  }
+
+  /**
+   * Run statements in order inside one transaction that is rolled back whole: nothing of them takes effect, and each answers as it would have. A probe of what the database allows, which leaves nothing behind.
+   * A statement that ends the transaction itself, COMMIT among them, keeps what ran before it: the trial is for statements that leave the transaction open.
+   *
+   * @returns one result per statement, in order
+   * @throws {Error} a step failed, BEGIN, a statement, by a constraint, by the token's rights, or otherwise, or ROLLBACK; the server answered no batch
+   */
+  async trial(statements: readonly Statement[]): Promise<readonly StatementResult[]> {
+    if (statements.length === 0) return [];
+
+    return trialResultsOf(statements.length, await this.#sent(trialStepsOf(statements)));
+  }
+
+  /** Send one batch of steps as one request to the pipeline, and read the server's answer to it. */
+  async #sent(steps: readonly Step[]): Promise<readonly Outcome[]> {
+    const pipeline: Pipeline = { baton: null, requests: [{ type: "batch", batch: { steps } }, { type: "close" }] };
     // Called through a local, so a platform `fetch` given as the option is called as a function, never as a method of this driver, which it would refuse.
     const send = this.#fetch;
     const response = await send(new Request(this.#pipeline, { method: "POST", headers: this.#headers, body: JSON.stringify(pipeline) }));
@@ -119,6 +172,6 @@ export class LibsqlDriver implements SqlDriver {
     const answer = readAnswer(await response.json());
     if (!answer.ran) throw new Error(`the database did not run the batch: ${answer.message}`);
 
-    return resultsOf(statements.length, answer.steps);
+    return answer.steps;
   }
 }
