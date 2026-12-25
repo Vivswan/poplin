@@ -80,7 +80,8 @@ type Sent = { readonly taken: true } | { readonly taken: false; readonly status:
 
 /**
  * How an upload ended: in place, with `unset` naming a schedule not taken; or nothing changed. `unread` is bindings Cloudflare answered in part or not at all, `needs_hand` a release no upload can place,
- * `no_own_database` a release of D1 alone for a Worker whose records are in a database of the person's own, and `load` code that throws as it loads.
+ * `no_own_database` a release of D1 alone for a Worker whose records are in a database of the person's own, `no_own_bucket` one of R2 alone for a Worker whose files are in a bucket of theirs, and `load`
+ * code that throws as it loads.
  */
 type Put =
   | { readonly ok: true; readonly unset?: "schedule" }
@@ -88,6 +89,7 @@ type Put =
   | { readonly ok: false; readonly refusal: "unread" }
   | { readonly ok: false; readonly refusal: "needs_hand" }
   | { readonly ok: false; readonly refusal: "no_own_database" }
+  | { readonly ok: false; readonly refusal: "no_own_bucket" }
   | { readonly ok: false; readonly refusal: "version_refused"; readonly status: number; readonly load: boolean };
 
 /** An opened way to the Worker: the key was taken for it. */
@@ -211,8 +213,10 @@ async function put(key: KeptKey | undefined, worker: OwnWorker, sending: Sending
   const bindings = (settings.value.bindings ?? []).map((binding) => binding.name);
   if (!bindings.includes(INSTALL_OBJECTS.workerBinding)) return { ok: false, refusal: "unread" };
 
-  // The Worker's own binding says its records are in a database of the person's own: a release whose Worker reads none could not start on it, whoever sends the release.
+  // The Worker's own bindings say its records are in a database of the person's own, or its files in a bucket of theirs: a release whose Worker reads or serves none could not run on them, whoever sends it.
   if (bindings.includes(INSTALL_OBJECTS.ownDatabaseBinding) && !bundle.libsql) return { ok: false, refusal: "no_own_database" };
+
+  if (bindings.includes(INSTALL_OBJECTS.storageBinding) && !bundle.s3) return { ok: false, refusal: "no_own_bucket" };
 
   const metadata = updateMetadata(sending, { bindings, observability: settings.value.observability });
   if (metadata === undefined) return { ok: false, refusal: "needs_hand" };

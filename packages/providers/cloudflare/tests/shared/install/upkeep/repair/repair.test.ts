@@ -217,6 +217,22 @@ describe("a repair of an install whose files are in a bucket of the person's own
 
   const key = (outcome: Outcome): string[] => shown(outcome.done).filter((row) => row.startsWith("Bucket") || row.startsWith("Storage key") || row.startsWith("Upload key"));
 
+  // Drift: the update's bindings check passed a release of R2 alone for a Worker that lacks SITES by design, and uploaded code that builds its store on SITES as it starts, on a bucket of the person's own.
+  test("an update to a release whose Worker serves no bucket of the person's own is refused before anything is sent, in a dry run as in a run, and the install runs what it ran", async () => {
+    const account = await ownInstall();
+    account.bindings = account.bindings.map((binding) => (binding.name === "RELEASE" ? { ...binding, text: OLDER } : binding));
+    const meets = { ...bucketOf(OWN.install), r2Only: true } as const;
+    const dry = await repaired(account, "domain", { run: DRY, ...UPDATE }, OWN.keyed, meets);
+    const run = await repaired(account, "domain", UPDATE, OWN.keyed, meets);
+    // At another schema too, the release is one no poplin's repair places on the bucket: the row says so, in place of sending the person to the newest poplin's repair.
+    const both = await repaired(account, "domain", UPDATE, OWN.keyed, { ...meets, schema: OWN_SCHEMA + 1 });
+    const worker = (outcome: Outcome): string[] => shown(outcome.done).filter((row) => row.startsWith("Worker |"));
+    const row = `Worker | block | poplin, runs ${OLDER}: the newest release ${RELEASE} keeps its files in the bucket poplin makes alone: a bucket of your own needs a newer release`;
+
+    expect([worker(dry), worker(run), worker(both), run.changes.filter((call) => call.endsWith("/workers/scripts/poplin")), dry.done.ok && dry.done.ready, run.done.ok && run.done.ready]).toEqual([[row], [row], [row], [], false, false]);
+    expect(account.bindings.find((binding) => binding.name === "RELEASE")).toMatchObject({ text: OLDER });
+  });
+
   // Drift: the Worker holds the bucket's key as a secret nothing reads back. A repair that minted an upload key for it, or replaced a key it holds with none, would leave the Worker without the key it reads its files with.
   // The new key is read at the one change of the Worker's settings, since the account keeps no text of a secret: a repair that sent the old key, or another text, would pass by the row alone.
   test("leaves a key the Worker holds alone, writes a new one where the line's variables give it, and asks for one where the Worker holds none, in a dry run as in a run; no upload key is made", async () => {

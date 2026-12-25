@@ -23,6 +23,7 @@ const BUNDLE: CheckedBundle = {
     crons: [],
   },
   libsql: true,
+  s3: true,
 
   module: new TextEncoder().encode("export default {};\n"),
   map: undefined,
@@ -78,6 +79,19 @@ test("a Worker whose records are in a database of the person's own takes no rele
   const refused = { ok: false, refusal: "no_own_database" };
 
   expect([update.put, update.sent, repair.put, repair.sent, reads.put, reads.sent.length, onD1.put, onD1.sent.length]).toEqual([refused, [], refused, [], { ok: true }, 1, { ok: true }, 1]);
+});
+
+// Drift: a release of R2 alone passed the bindings check of a Worker whose files are in a bucket of the person's own, which lacks SITES by design, and went in as code that builds its store on SITES as it starts.
+test("a Worker whose files are in a bucket of the person's own takes no release whose Worker serves none, from an update or a repair; one that serves such a bucket goes in, and a Worker on R2 takes either", async () => {
+  const bound = [{ name: "DB", type: "d1" }, { name: "STORAGE", type: "json" }, { name: "STORAGE_KEY", type: "secret_text" }];
+  const r2Only: CheckedBundle = { ...WITH_BUCKET, s3: false };
+  const update = await sentBy({ by: "update" }, bound, r2Only);
+  const repair = await sentBy({ by: "repair", first: () => [] }, bound, r2Only);
+  const serves = await sentBy({ by: "update" }, bound, WITH_BUCKET);
+  const onR2 = await sentBy({ by: "update" }, [{ name: "DB", type: "d1" }, { name: "SITES", type: "r2_bucket" }], r2Only);
+  const refused = { ok: false, refusal: "no_own_bucket" };
+
+  expect([update.put, update.sent, repair.put, repair.sent, serves.put, serves.sent.length, onR2.put, onR2.sent.length]).toEqual([refused, [], refused, [], { ok: true }, 1, { ok: true }, 1]);
 });
 
 // Drift: the key makes no database, so the install's own update refuses such a release. A repair that sent it as the update does would have Cloudflare drop the binding, or refuse the upload.

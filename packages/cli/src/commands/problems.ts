@@ -118,6 +118,7 @@ const WORDS_ABOUT: Readonly<Record<string, Readonly<Record<string, Words>>>> = {
     other_version: { hint: `The release files name another version or schema than the release index. Retrying fails the same way. Fix: report it at ${ISSUES}` },
     database: { hint: "That release migrates the database, and the requested version cannot read it. Retrying fails the same way." },
     no_own_database: { hint: "That release keeps its records in the database poplin makes alone, and this install keeps them in a database of your own. Retrying fails the same way." },
+    no_own_bucket: { hint: "That release keeps its files in the bucket poplin makes alone, and this install keeps them in a bucket of your own. Retrying fails the same way." },
     needs_hand: { hint: TAKEN_BY_REPAIR },
     host: { hint: "The provider did not respond, and nothing was sent. Fix: retry in a few minutes" },
   },

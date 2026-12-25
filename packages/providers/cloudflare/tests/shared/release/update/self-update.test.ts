@@ -311,6 +311,21 @@ describe("an update the install takes by itself", () => {
       calls: [READ_CRONS, READ_BINDINGS],
       assets: 3,
     },
+    {
+      name: "a release of R2 alone, for an install whose files are in a bucket of the person's own",
+      meets: async (meets) => {
+        const { manifest, pin } = await release("0.3.0", OWN_SCHEMA);
+        const { s3, ...r2Only } = JSON.parse(manifest) as { readonly s3: unknown };
+        const text = ENCODER.encode(JSON.stringify(r2Only));
+        meets.pins = JSON.stringify({ "0.3.0": { ...pin, bundle: await releaseDigest(text) } });
+        meets.assets.set(address(MANIFEST_FILE), text);
+        meets.script.bindings = [...BINDINGS.filter((binding) => binding.name !== "SITES"), { name: "STORAGE", type: "json" }, { name: "STORAGE_KEY", type: "secret_text" }];
+      },
+      ready: TAKEN,
+      put: release_refused("no_own_bucket"),
+      calls: [READ_CRONS, READ_BINDINGS],
+      assets: 3,
+    },
     { name: "an install that holds no key", meets: (meets) => { meets.secret = undefined; }, ready: { ok: false, code: "no_key" }, calls: [], assets: 0 },
     { name: "a key Cloudflare no longer takes", meets: (meets) => { meets.api[READ_CRONS] = refuses(401, 10_000); }, ready: { ok: false, code: "key_refused" }, calls: [READ_CRONS], assets: 0 },
     {

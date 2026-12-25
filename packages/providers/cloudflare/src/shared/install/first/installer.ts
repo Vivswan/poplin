@@ -138,11 +138,15 @@ const WORDS = {
   databaseForeign: "holds tables that are not poplin's: give the install an empty database",
   databaseUnread: "could not be read:",
   d1Only: "keeps its records in the database poplin makes alone",
+  r2Only: "keeps its files in the bucket poplin makes alone",
   newerRelease: "a database of your own needs a newer release",
+  newerReleaseBucket: "a bucket of your own needs a newer release",
+  newestD1Only: "the newest release keeps its records in the database poplin makes alone",
+  newestR2Only: "the newest release keeps its files in the bucket poplin makes alone",
   removeAndRerun: "remove the Worker at Cloudflare, then run the install again",
   removeThenWith: "remove the Worker at Cloudflare, then run the install with the poplin of release",
-  unidentifiedRelease: "the standing Worker states no release, so the schema its code keeps is unknown",
-  unlistedRelease: "is one the website lists no schema for",
+  unidentifiedRelease: "the standing Worker states no release, so what its code keeps is unknown",
+  unlistedRelease: "is one the website does not list",
   manifestUnread: "has a manifest this poplin does not read",
   manifestChanged: "has a manifest that is not the one the website published",
   schemaWay: "run the install with the poplin of that release",
@@ -176,6 +180,12 @@ const OWN_DATABASE_WITHOUT = ["D1 database"] as const;
 
 /** The rows of the repair that this file settles itself, before the upload. */
 const OWN_ROWS: ReadonlySet<string> = new Set(["D1 database", "Bucket", "Database"]);
+
+/** The pieces an install keeps outside Cloudflare, each with its row: the database of the person's own on `Database steps`, the bucket of theirs on `Bucket`. */
+const PIECE_ROWS = { database: "Database steps", bucket: "Bucket" } as const;
+
+/** One of those pieces. */
+type Piece = keyof typeof PIECE_ROWS;
 
 /** How many users of a database a row names before it counts the rest. */
 const NAMED_USERS = 5;
@@ -1060,16 +1070,9 @@ interface Proven {
  * the run may not take fails the run on its row, and nothing is made beside it. No row is told for one the run takes: its rows come with its steps, once the subdomain is settled.
  *
  * @param taking - what the look found, `none`, `started` for the run's own records, or `adopted` for a leftover a person said to take, whether the look showed records in this database, and the standing Worker's release
- * @param release - the release this run uploads, whose website lists every release's schema
- * @returns the database, proven; `undefined` where its row stopped the run; `unreachable` where the website's page for the standing Worker's release did not answer
+ * @returns the database, proven; `undefined` where its row stopped the run
  */
-async function ownDatabasePreflight(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, reach: Reach, taking: Taking, release: Release): Promise<Proven | undefined | "unreachable"> {
-  // The CLI brings the database to its own schema, which the Worker's code must read and reach: the release this run uploads, or the one a standing Worker keeps running, says both or the run stops.
-  const keeps = taking.state === "started" ? await standingKeeps(reach, release, taking.runs) : uploadKeeps(release);
-  if (keeps === "unreachable") return keeps;
-
-  if (!releaseAgreed(work, recording, keeps)) return undefined;
-
+async function ownDatabasePreflight(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, reach: Reach, taking: Taking): Promise<Proven | undefined> {
   const name = databaseText(recording.database);
   const place = databasePlaceOf(recording.database, recording.token);
   const tables = await writableOf(place, reach);
@@ -1164,48 +1167,76 @@ function heldFolderOf(where: Where, reach: Reach, work: "install" | "repair" | "
 }
 
 /**
- * What the code the Worker runs, or will run, keeps: the release by name, the schema it keeps a database at, whether its Worker reads a database of the person's own, and the way past one that does not; or
+ * What an install needs of the code its Worker runs, by where it keeps its records and its files: a database of the person's own read, and a bucket of theirs served, each named as its row names it where
+ * the install keeps them there. An install on the database and the bucket poplin makes needs nothing of the kind.
+ */
+type Needs = { readonly database: string; readonly bucket: string | undefined } | { readonly database: undefined; readonly bucket: string };
+
+/** What an install needs of its Worker's code; `undefined` for one on the database and the bucket poplin makes. */
+function needsOf(recording: Recording, storing: Storing): Needs | undefined {
+  const bucket = storing.kind === "s3" ? bucketText(storing.bucket) : undefined;
+  if (recording.kind === "libsql") return { database: databaseText(recording.database), bucket };
+
+  return bucket === undefined ? undefined : { database: undefined, bucket };
+}
+
+/** The piece whose row a stop that is about the whole release goes on: the database's where the install reads one, else the bucket's. */
+function firstPiece(needs: Needs): Piece {
+  return needs.database === undefined ? "bucket" : "database";
+}
+
+/**
+ * What the code the Worker runs, or will run, keeps: the release by name, the schema it keeps a database at, and whether its Worker reads a database of the person's own and serves a bucket of theirs; or
  * why none of that is known, which is the row that stops the run.
  */
 type Keeps =
-  | { readonly read: true; readonly named: string; readonly schema: number; readonly libsql: boolean; readonly way: string }
+  | { readonly read: true; readonly named: string; readonly schema: number; readonly libsql: boolean; readonly s3: boolean }
   | { readonly read: false; readonly why: string };
 
 /** What the release this run uploads keeps, by the manifest the run checked already. */
 function uploadKeeps(release: Release): Keeps {
-  return { read: true, named: `the newest release ${release.bundle.version}`, schema: release.schema, libsql: release.bundle.libsql, way: WORDS.newerRelease };
+  return { read: true, named: `the newest release ${release.bundle.version}`, schema: release.schema, libsql: release.bundle.libsql, s3: release.bundle.s3 };
 }
 
 /**
- * The way past a standing release the run cannot go on with: remove the Worker and install again, which uploads the newest release. Where the newest reads no such database either, that install would stop
- * at once, so the way is a newer release; where it keeps a database at another schema than this CLI's, that install would stop on the schema, so the way is the install with the newest release's own poplin.
+ * The way past a release the run cannot go on with, told on one piece's row.
+ *
+ * - The newest release lacks that piece: a newer release, named for the piece.
+ * - The newest release lacks the install's other piece: that piece by name, then a newer release, since removing the Worker and installing again would stop on it at once.
+ * - The install reads a database of the person's own, and the newest release keeps a database at another schema than this CLI's: remove the Worker, then install with the newest release's own poplin.
+ * - Else: remove the Worker and install again, which uploads the newest release.
  */
-function wayPast(release: Release): string {
-  if (!release.bundle.libsql) return WORDS.newerRelease;
+function wayPast(release: Release, needs: Needs, row: Piece): string {
+  const lacks = { database: needs.database !== undefined && !release.bundle.libsql, bucket: needs.bucket !== undefined && !release.bundle.s3 };
+  if (lacks[row]) return row === "database" ? WORDS.newerRelease : WORDS.newerReleaseBucket;
 
-  return release.schema === OWN_SCHEMA ? WORDS.removeAndRerun : `${WORDS.removeThenWith} ${release.bundle.version}`;
+  if (lacks.database) return `${WORDS.newestD1Only}: ${WORDS.newerRelease}`;
+
+  if (lacks.bucket) return `${WORDS.newestR2Only}: ${WORDS.newerReleaseBucket}`;
+
+  return needs.database === undefined || release.schema === OWN_SCHEMA ? WORDS.removeAndRerun : `${WORDS.removeThenWith} ${release.bundle.version}`;
 }
 
 /**
- * What a standing Worker's release keeps: its schema by the website's pin for it, and whether its Worker reads a database of the person's own by its manifest, the one the run checked already where the
- * standing release is the newest, else the one fetched from its own page and checked against the pin's digest. The Worker's own DATABASE binding proves nothing: the install writes it before the Worker starts.
+ * What a standing Worker's release keeps: its schema by the website's pin for it, and what its Worker reads and serves by its manifest, the one the run checked already where the standing release is the
+ * newest, else the one fetched from its own page and checked against the pin's digest. The Worker's own DATABASE and STORAGE bindings prove nothing: the install writes them before the Worker starts.
  *
  * @param runs - the release the Worker's own binding states, as the look read it; `undefined` for a Worker that states none
  * @returns what the release keeps, or why it is not known; `unreachable` where the page did not answer
  */
-async function standingKeeps(reach: Reach, release: Release, runs: string | undefined): Promise<Keeps | "unreachable"> {
-  const way = wayPast(release);
+async function standingKeeps(reach: Reach, release: Release, runs: string | undefined, needs: Needs): Promise<Keeps | "unreachable"> {
+  const way = wayPast(release, needs, firstPiece(needs));
   if (runs === undefined) return { read: false, why: `${WORDS.unidentifiedRelease}: ${way}` };
 
   const named = `the standing Worker's release ${runs}`;
   const pin = Object.hasOwn(release.pins, runs) ? release.pins[runs] : undefined;
   if (pin === undefined) return { read: false, why: `${named} ${WORDS.unlistedRelease}: ${way}` };
 
-  const known = { read: true, named, schema: pin.schema, way } as const;
-  if (runs === release.bundle.version) return { ...known, libsql: release.bundle.libsql };
+  const known = { read: true, named, schema: pin.schema } as const;
+  if (runs === release.bundle.version) return { ...known, libsql: release.bundle.libsql, s3: release.bundle.s3 };
 
   const manifest = await releaseReads({ fetch: reach.fetch }, runs, pin);
-  if (manifest.ok) return { ...known, libsql: manifest.libsql };
+  if (manifest.ok) return { ...known, libsql: manifest.libsql, s3: manifest.s3 };
 
   if (manifest.why === "unreachable") return manifest.why;
 
@@ -1213,17 +1244,33 @@ async function standingKeeps(reach: Reach, release: Release, runs: string | unde
 }
 
 /**
- * Whether the code the Worker runs, or will run, reads a database of the person's own, and keeps a database at this CLI's schema, which the run brings that database to. A release of D1 alone, one at
- * another schema, or one whose code keeps nobody knows what, is the row that stops the run: the Worker could not start on the database after it.
+ * Whether the code the Worker runs, or will run, reads the database of the person's own and serves the bucket of theirs the install keeps its records and its files in, and keeps a database at this CLI's
+ * schema where the CLI brings such a database to it. A release that lacks one of those, one at another schema, or one whose code keeps nobody knows what, is the row that stops the run, the database's
+ * before the bucket's: the Worker could not run on them after it.
  */
-function releaseAgreed(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, keeps: Keeps): boolean {
-  const name = databaseText(recording.database);
-  const blocked = (why: string): boolean => note(work, { object: "Database steps", state: "block", detail: `${name}: ${why}` });
-  if (!keeps.read) return blocked(keeps.why);
+function releaseAgreed(work: Work, needs: Needs, keeps: Keeps, newest: Release): boolean {
+  const blocked = (piece: Piece, why: string): boolean => note(work, { object: PIECE_ROWS[piece], state: "block", detail: `${piece === "database" ? needs.database : needs.bucket}: ${why}` });
+  if (!keeps.read) return blocked(firstPiece(needs), keeps.why);
 
-  if (!keeps.libsql) return blocked(`${keeps.named} ${WORDS.d1Only}: ${keeps.way}`);
+  if (needs.database !== undefined && !keeps.libsql) return blocked("database", `${keeps.named} ${WORDS.d1Only}: ${wayPast(newest, needs, "database")}`);
 
-  return keeps.schema === OWN_SCHEMA || blocked(`this CLI keeps a database at schema ${OWN_SCHEMA}, and ${keeps.named} keeps a database at schema ${keeps.schema}: ${WORDS.schemaWay}`);
+  if (needs.bucket !== undefined && !keeps.s3) return blocked("bucket", `${keeps.named} ${WORDS.r2Only}: ${wayPast(newest, needs, "bucket")}`);
+
+  if (needs.database === undefined || keeps.schema === OWN_SCHEMA) return true;
+
+  return blocked("database", `this CLI keeps a database at schema ${OWN_SCHEMA}, and ${keeps.named} keeps a database at schema ${keeps.schema}: ${WORDS.schemaWay}`);
+}
+
+/**
+ * Hold the code the Worker runs, or will run, to what the install needs of it, before anything is read or written: the release this run uploads, or the one a standing Worker keeps running, says in its
+ * manifest what its Worker reads and serves, or the run stops on the row of the first piece it lacks.
+ *
+ * @returns whether the run goes on; `unreachable` where the website's page for the standing Worker's release did not answer
+ */
+async function codeAgreed(work: Work, needs: Needs, reach: Reach, taking: Taking, release: Release): Promise<boolean | "unreachable"> {
+  const keeps = taking.state === "started" ? await standingKeeps(reach, release, taking.runs, needs) : uploadKeeps(release);
+
+  return keeps === "unreachable" ? keeps : releaseAgreed(work, needs, keeps, release);
 }
 
 /**
@@ -1257,15 +1304,20 @@ async function madeFirst(
   const { free, target, release } = ready;
   const standing = stood.taking.state === "started";
   const adopted = stood.taking.state === "adopted";
+  // The Worker's code must read a database of the person's own and serve a bucket of theirs where the install keeps its records and its files there: held first, before anything is read or written.
+  const needs = needsOf(recording, stood.storing);
+  const agreed = needs === undefined ? true : await codeAgreed(work, needs, stood.reach, stood.taking, release);
+  if (agreed === "unreachable") return UNREACHABLE;
+
+  if (!agreed) return false;
+
   const left = await leftOf(work, recording, stood.taking.state);
   if (left === false) return false;
 
   // A database of the person's own is read and proven to take a write before anything at Cloudflare is written, so one that stops the run leaves the account as it was; its steps run once the subdomain is settled,
   // so the question for another name meets no records of this run's own.
-  const proven = recording.kind === "libsql" ? await ownDatabasePreflight(work, recording, stood.reach, stood.taking, release) : "made";
+  const proven = recording.kind === "libsql" ? await ownDatabasePreflight(work, recording, stood.reach, stood.taking) : "made";
   if (proven === undefined) return false;
-
-  if (proven === "unreachable") return UNREACHABLE;
 
   const named = await freeAddressPiece(work, free, where);
   if (named !== true) return named;

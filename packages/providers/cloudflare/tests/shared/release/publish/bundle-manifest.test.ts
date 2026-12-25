@@ -39,6 +39,7 @@ describe("bundleManifest", () => {
       version: "0.2.0",
       schema: 3,
       libsql: true,
+      s3: true,
       files: {
         "worker.js": { sha256: await releaseDigest(FILES[MODULE_FILE]), bytes: 53 },
         "worker.js.map": { sha256: await releaseDigest(FILES[MAP_FILE]), bytes: 13 },
