@@ -25,8 +25,8 @@ const UPLOAD_RETRIES = 3;
 /** The pause before a file is first sent again, in milliseconds. Each pause after it is twice as long, and each is stretched by a random share of up to its own length, so four lanes do not come back at one moment. */
 const FIRST_RETRY_PAUSE_MS = 1000;
 
-/** How often an upload is finished before it is given up: once, and twice more after sending the files the install said it lacks. */
-const FINISH_ATTEMPTS = 3;
+/** How often one file goes again after a finish found it missing: past it the install is not keeping the file, and the finish's refusal stands. */
+const RESENDS_PER_FILE = 2;
 
 /** The first status that is the install's own failure rather than a refusal of what was sent. */
 const SERVER_FAILURE = 500;
@@ -395,7 +395,8 @@ export async function giveUpUpload(session: Pick<Session, "client" | "afterStop"
  * Send the files of a begun upload and finish it.
  * Each file goes to the address its ticket names, with the ticket's headers. A file the begun upload answered no ticket for has one asked for, a hundred files a call, as the files go.
  * A ticket that another place than the install refuses is asked for anew once; refused again, the upload says so in one line and sends every file through the install.
- * Four files go at once; one the install fails on or does not answer is sent again after a pause it tells, up to three times more. While the install lacks files, it is asked which, sent those, and finished again, three times at most.
+ * Four files go at once; one the install fails on or does not answer is sent again after a pause it tells, up to three times more.
+ * While the install lacks files, it is asked which, a page of them a call, sent those, and finished again; a file goes again twice at most, after which the finish's refusal stands.
  * A file that changed since it was read is among those, when another place than the install would not take it or `fetch` broke the request off for its length: it goes again, read anew.
  * An answer of "too many requests" to any call here counts as none of those: the upload rests as long as the answer asks, says so, and makes the call again, up to six rests a call.
  * The answer after the sixth rest is the failure. Once the person stops the command, during a rest or a call, the failure is `stopped` and no call is made after it.
@@ -421,15 +422,24 @@ export async function sendUpload<File extends UploadFile>(client: Client, begun:
   const unsent = await sendFiles(client, files, lanes, told);
   if (unsent !== undefined) return { ok: false, failure: unsent };
 
+  // How often each file went again: the install names a page of its missing files a call, so a publish it lacks many files of is finished once a page.
+  const resent = new Map<string, number>();
+  const sendings = (file: File): number => resent.get(file.path) ?? 0;
   let finished = await finish();
 
-  for (let attempt = 1; attempt < FINISH_ATTEMPTS && lacksFiles(finished); attempt += 1) {
+  while (lacksFiles(finished)) {
     const shown = await unhurried(pace, () => client.call(SHOWN_UPLOAD, (api) => api.uploads[":upload"].$get({ param: { upload } })));
     if (!shown.ok) return shown;
 
+    const missing = new Set(shown.value.missing);
+    const lacking = files.filter((file) => missing.has(file.path));
+    // The page goes whole, so a file in it at its limit of sendings again ends the loop, as an empty page does; the refusal stands.
+    if (lacking.length === 0 || lacking.some((file) => sendings(file) >= RESENDS_PER_FILE)) return finished;
+
+    for (const file of lacking) resent.set(file.path, sendings(file) + 1);
+
     // Every file was told arrived before the first finish, so one sent again is told no second time.
-    const lacking = new Set(shown.value.missing);
-    const failure = await sendFiles(client, files.filter((file) => lacking.has(file.path)), lanes, () => undefined);
+    const failure = await sendFiles(client, lacking, lanes, () => undefined);
     if (failure !== undefined) return { ok: false, failure };
 
     // No telling wrote over the line of a wait on their way, so it is taken off once they are all through, and not as each arrives: another lane's retry pause may still be on.

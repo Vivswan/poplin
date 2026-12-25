@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 import { type ApiInstall, answered, bytes } from "../../../app/tests/api/support/install";
 import { backupEntries, readZip, writeZip, type ZipEntry } from "./support/zips";
-import { type Bench, cleanUp, folderOf, jsonOf, loseAtFirstFinish, openBench, published, scratch } from "../commands/support/harness";
+import { type Bench, cleanUp, folderOf, jsonOf, loseAtFinish, openBench, published, scratch } from "../commands/support/harness";
 
 /** A site as an install stores it, as far as these tests read it. */
 interface Stored {
@@ -344,7 +344,7 @@ describe("import", () => {
     const into = await openBench();
     const label = await published(from, "notes", { "index.html": "<title>Notes</title>", "a.css": "a{}", "b.css": "b{}" });
     const zip = await exportedZip(from);
-    loseAtFirstFinish(into, "a.css");
+    loseAtFinish(into, "first", "a.css");
 
     const ran = await into.run(`import ${zip}`, { terminal: { asks: false, progress: true } });
     const counted = ran.status.filter((line) => line.startsWith("Importing "));

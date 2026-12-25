@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { answered, type LayoutInput, ORIGIN } from "../../../../app/tests/api/support/install";
 import { planPublish } from "../../../src/commands/sites/publish";
-import { type Bench, cleanUp, folderOf, jsonOf, loseAtFirstFinish, openBench, type Ran, stateOf } from "../support/harness";
+import { type Bench, cleanUp, folderOf, jsonOf, loseAtFinish, openBench, type Ran, stateOf } from "../support/harness";
 
 /** The pages of the fixture site. The test install takes files of at most 64 bytes. */
 const PAGES = { "index.html": "<title>Field notes</title><h1>notes</h1>", "css/site.css": "body{}", ".env": "KEY=1" };
@@ -20,6 +20,12 @@ const RESTING = "Rate limited by the install: resuming in 1 s (Ctrl-C cancels)";
 /** The line of the first retry pause of the fixture's stylesheet, with each pause stretched by half, as the progress line shows it. */
 const RETRYING = "Retrying css/site.css in 2 s, attempt 2 of 4 (Ctrl-C cancels)";
 
+/** The refusal of a finish the install lacks the fixture's stylesheet for, as the publish says it. */
+const MISSING = "The upload is missing a file: css/site.css";
+
+/** The pages of a site with five stylesheets: more files than a show of two a page names at once. */
+const FIVE_SHEETS = { "index.html": "<h1>notes</h1>", "a.css": "a{}", "b.css": "b{}", "c.css": "c{}", "d.css": "d{}", "e.css": "e{}" };
+
 /** A file that meets a rest or a retry pause: the files the first finish lost, the request the fault answers, and what the progress line shows at the end of the pause, as the second finish begins, and at the end. */
 interface Paused {
   readonly lost: readonly string[];
@@ -31,14 +37,22 @@ interface Paused {
   readonly tail: readonly string[];
 }
 
+/** A publish whose finish finds files missing: which files are lost and at which finishes, how a show of the upload is answered in the install's place, and what the publish comes to. */
+interface Lacking {
+  readonly pages: Readonly<Record<string, string>>;
+  readonly lost: readonly string[];
+  readonly at: "first" | "every";
+  readonly shown?: (missing: readonly string[]) => { readonly missing: readonly string[]; readonly more: boolean };
+  readonly code: number;
+  readonly err: readonly string[];
+  readonly finishes: number;
+  readonly resent: number;
+  readonly stored: number;
+}
+
 /** The SHA-256 of a text's bytes in base64, by the runtime's own hash. */
 function hashOf(text: string): string {
   return createHash("sha256").update(text).digest("base64");
-}
-
-/** A JSON answer in the install's place. */
-function answer(status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 }
 
 /** The page a zone's rate rule answers with in the install's place: no JSON, and whatever headers the rule sends. */
@@ -167,7 +181,7 @@ describe("publish", () => {
   test("a publish the install says lacks a file sends that file again and finishes, and the progress counts the file once: without this a file lost after its upload fails every later finish", async () => {
     const bench = await openBench();
     const folder = folderOf("notes", PAGES);
-    loseAtFirstFinish(bench, "site.css");
+    loseAtFinish(bench, "first", "site.css");
 
     const made = await bench.run(folder, { terminal: { asks: false, progress: true } });
     const counted = made.status.filter((line) => line.startsWith("Publishing notes:"));
@@ -178,12 +192,55 @@ describe("publish", () => {
     expect([counted.length, counted.at(-1)]).toEqual([2, "Publishing notes: 2/2 files, 46 B of 46 B"]);
   });
 
+  // Drift: the install names a page of its missing files a call. A loop of a fixed count of finishes recovered two pages' worth and ended a larger publish with files missing;
+  // one with no bound would spin on a store that loses a file after every sending, or on a show that names none.
+  test.each<[string, Lacking]>([
+    [
+      "five files lost once, shown two a page, all go again and the site is made",
+      { pages: FIVE_SHEETS, lost: ["a.css", "b.css", "c.css", "d.css", "e.css"], at: "first", shown: (missing) => ({ missing: missing.slice(0, 2), more: missing.length > 2 }), code: 0, err: [], finishes: 4, resent: 5, stored: 6 },
+    ],
+    [
+      "a file lost after every sending goes again twice, then the finish's refusal stands and the upload is given up",
+      { pages: PAGES, lost: ["site.css"], at: "every", code: 1, err: [MISSING, "Nothing changed. Fix: publish again"], finishes: 3, resent: 2, stored: 0 },
+    ],
+    [
+      "a show that names no file ends the upload at once with the finish's refusal",
+      { pages: PAGES, lost: ["site.css"], at: "first", shown: () => ({ missing: [], more: false }), code: 1, err: [MISSING, "Nothing changed. Fix: publish again"], finishes: 1, resent: 0, stored: 0 },
+    ],
+  ])("a publish the install lacks files of is finished once a page while every file it lacks may still go again: %s", async (_name, row) => {
+    const bench = await openBench();
+    const folder = folderOf("notes", row.pages);
+    loseAtFinish(bench, row.at, ...row.lost);
+    const lose = bench.hook;
+    bench.hook = async (request) => {
+      if (row.shown === undefined || request.method !== "GET" || !/\/api\/uploads\/[^/]+$/.test(new URL(request.url).pathname)) return lose?.(request);
+
+      const answered = await bench.install.api.fetch(request);
+      const body = (await answered.json()) as { readonly missing: readonly string[] };
+
+      return Response.json({ ...body, ...row.shown(body.missing) }, { status: answered.status });
+    };
+
+    const made = await bench.run(folder);
+    const firstFinish = bench.sent.findIndex((line) => line.endsWith("/finish"));
+    const afterFirstFinish = firstFinish === -1 ? [] : bench.sent.slice(firstFinish);
+    const came = {
+      code: made.code,
+      err: made.err,
+      finishes: bench.sent.filter((line) => line.endsWith("/finish")).length,
+      resent: afterFirstFinish.filter((line) => line.startsWith("PUT ")).length,
+      stored: (await bench.install.keys()).length,
+    };
+
+    expect(came).toEqual({ code: row.code, err: [...row.err], finishes: row.finishes, resent: row.resent, stored: row.stored });
+  });
+
   // Drift: a 5xx on a file is sent again up to three times, which is right for a fault and a flood for an install whose database is spent until midnight UTC.
   test("a file refused because the day's allowance is used up is sent once, and the person is told when the allowance is back", async () => {
     const bench = await openBench();
     const folder = folderOf("notes", { "index.html": "<title>Field notes</title>" });
     const refused = { error: { code: "allowance_spent", message: "no", about: "writing" } };
-    bench.hook = (request) => (request.method === "PUT" ? answer(503, refused, { "Retry-After": "3600" }) : undefined);
+    bench.hook = (request) => (request.method === "PUT" ? Response.json(refused, { status: 503, headers: { "Retry-After": "3600" } }) : undefined);
 
     const failed = await bench.run(folder);
 
@@ -193,8 +250,8 @@ describe("publish", () => {
   });
 
   test.each([
-    ["a file that is never stored", (request: Request) => (request.method === "PUT" ? answer(500, { error: { code: "internal", message: "no" } }) : undefined), "Internal error on the install", 1],
-    ["a file the install refuses", (request: Request) => (request.method === "PUT" ? answer(400, { error: { code: "size_mismatch", message: "no", about: "index.html" } }) : undefined), "A file changed during the upload: index.html", 1],
+    ["a file that is never stored", (request: Request) => (request.method === "PUT" ? Response.json({ error: { code: "internal", message: "no" } }, { status: 500 }) : undefined), "Internal error on the install", 1],
+    ["a file the install refuses", (request: Request) => (request.method === "PUT" ? Response.json({ error: { code: "size_mismatch", message: "no", about: "index.html" } }, { status: 400 }) : undefined), "A file changed during the upload: index.html", 1],
     ["a finish that is never answered", (request: Request) => (request.url.endsWith("/finish") ? new Response("<html>bad gateway</html>", { status: 502 }) : undefined), `The response is not from a poplin install: status 502 from ${ORIGIN}`, 5],
   ])("%s gives the upload up, changes no site, and says so: without this a failed publish leaves files and a pending upload behind", async (_name, hook, sentence, code) => {
     const bench = await openBench();
@@ -328,7 +385,7 @@ describe("publish", () => {
   test.each<[string, (request: Request) => Response | undefined, number[], number]>([
     ["a zone's page that names a wait, three times", (request) => (request.method === "PUT" ? tooMany({ "Retry-After": "7" }) : undefined), [7000, 7000, 7000], 3],
     ["a zone's page that names none, three times", (request) => (request.method === "PUT" ? tooMany({}) : undefined), [2000, 4000, 8000], 3],
-    ["the install's own refusal that names an hour", (request) => (request.method === "PUT" ? answer(429, { error: { code: "too_many_requests", message: "no" } }, { "Retry-After": "3600" }) : undefined), [60_000], 1],
+    ["the install's own refusal that names an hour", (request) => (request.method === "PUT" ? Response.json({ error: { code: "too_many_requests", message: "no" } }, { status: 429, headers: { "Retry-After": "3600" } }) : undefined), [60_000], 1],
     ["a finish the zone refuses", (request) => (request.url.endsWith("/finish") ? tooMany({ "Retry-After": "3" }) : undefined), [3000], 1],
   ])("an upload answered 429 by %s rests that long and goes through: without this a large publish on a zone that counts its requests is given up", async (_name, refuse, waits, times) => {
     const bench = await openBench();
@@ -498,7 +555,7 @@ describe("publish", () => {
   ])("%s", async (_name, row) => {
     const bench = await openBench();
     const folder = folderOf("notes", PAGES);
-    loseAtFirstFinish(bench, ...row.lost);
+    loseAtFinish(bench, "first", ...row.lost);
     const lose = bench.hook;
     const during: (string | undefined)[] = [];
     const atFinish: (string | undefined)[] = [];
