@@ -13,9 +13,11 @@ import { mintToken } from "../../../src/auth/tokens";
 import type { SqlDriver, Statement, StatementResult } from "../../../src/database/driver";
 import { LibsqlDriver, type LibsqlPlace } from "../../../src/database/libsql/driver";
 import { OWN_SCHEMA } from "../../../src/database/open";
+import { type Migrated, migrate } from "../../../src/migrations/migrate";
+import { STEPS } from "../../../src/migrations/registry";
 import { ADMIN, makeWorld } from "../../actions/support/actions-fixture";
 import { describeDatabase } from "../support/database-contract";
-import { begunSite, BY_ADA, DOCS, draft, REPORT, SETTINGS } from "../support/database-fixtures";
+import { begunSite, BY_ADA, DOCS, draft, NOW, REPORT, SETTINGS } from "../support/database-fixtures";
 import { closeFakes, type FakeLibsql, fakeLibsql } from "./support/fake-libsql";
 import { describeSqlDriver, sqlDatabaseOver } from "../support/sql-driver-contract";
 
@@ -202,6 +204,33 @@ describe("LibsqlDriver", () => {
     await asking;
 
     expect([pressed, (await world.install.database.readUpdateCheck())?.news]).toEqual([{ ok: true, news: null }, null]);
+  });
+
+  // Drift: an older build whose read of the ledger ran marked beside a newer build's open step would answer current at the version before the step, for a database the step moved on.
+  // The wrapper sends the step before the earlier build starts, since the fake runs pipelines in the order sent and the read must meet the step open.
+  test("an older build whose read of the ledger meets a newer build's step open waits for the step, and answers that the database is newer", async () => {
+    const inner = fresh();
+    // The earlier build knows every step but the last, so the newer one has one step to apply whatever the registry holds.
+    const [older, newer] = [STEPS.slice(0, -1), STEPS];
+    await migrate(inner, older, NOW);
+    let read: Promise<Migrated> | undefined;
+    const stepping: SqlDriver = {
+      batch: (statements, options) => {
+        const sent = inner.batch(statements, options);
+        // The batch that applies a step holds its stamp, an INSERT, where a read of the ledger holds SELECT statements alone.
+        if (read === undefined && statements.some((statement) => statement.sql.startsWith("INSERT"))) read = migrate(inner, older, NOW);
+
+        return sent;
+      },
+    };
+
+    const upgraded = await migrate(stepping, newer, NOW);
+    if (read === undefined) throw new Error("the upgrade applied no step the wrapper matched");
+
+    expect([upgraded, await read]).toEqual([
+      { kind: "current", version: newer.length, applied: newer.slice(older.length).map((step) => step.description) },
+      { kind: "newer", stored: newer.length, current: older.length, message: `the database is at schema version ${newer.length} and this poplin knows up to ${older.length}: update poplin` },
+    ]);
   });
 
   // Drift: no statement of core ends a transaction; one that did would leave the steps after it unrun with no failure named by any, and read as a batch that ran, it would answer rows never read.

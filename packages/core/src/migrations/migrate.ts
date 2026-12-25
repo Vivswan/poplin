@@ -1,7 +1,7 @@
 // The runner: it reads the steps the database is stamped with and applies the steps the code has beyond them, each as one atomic unit.
 
 import { sha256Hex } from "../auth/util";
-import { AllowanceSpent, readBatch, type SqlDriver, type Statement } from "../database/driver";
+import { AllowanceSpent, type SqlDriver, type Statement } from "../database/driver";
 
 /** The name of the ledger's table. A database that holds it is one the runner has stamped. */
 export const LEDGER_TABLE = "schema_steps";
@@ -111,7 +111,9 @@ function fingerprintOf(step: Step): Promise<string> {
  * @throws whatever the driver rejects with, when the ledger is there and still cannot be read
  */
 async function appliedSteps(driver: SqlDriver): Promise<readonly Readonly<Record<string, unknown>>[]> {
-  const read = async (): Promise<readonly Readonly<Record<string, unknown>>[]> => (await readBatch(driver, [{ sql: APPLIED_STEPS, params: [] }]))[0]?.rows ?? [];
+  // Neither read is marked read-only: what they answer decides which steps run and whether the database is handed over.
+  // Marked, a read beside an open upgrade would answer the steps before it, and an older build would answer current for a database the upgrade moved on.
+  const read = async (): Promise<readonly Readonly<Record<string, unknown>>[]> => (await driver.batch([{ sql: APPLIED_STEPS, params: [] }]))[0]?.rows ?? [];
 
   try {
     return await read();
@@ -119,7 +121,7 @@ async function appliedSteps(driver: SqlDriver): Promise<readonly Readonly<Record
     if (error instanceof AllowanceSpent) throw error;
 
     // The read fails on a database with no ledger. Whether that is why it failed is asked of the schema itself.
-    const [ledger] = await readBatch(driver, [{ sql: HAS_LEDGER, params: [] }]);
+    const [ledger] = await driver.batch([{ sql: HAS_LEDGER, params: [] }]);
     if (ledger?.rows.length !== 1) return [];
 
     // The ledger is there: another runner made it since the read, or the read failed for another reason, which reading again tells.
