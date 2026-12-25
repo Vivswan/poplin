@@ -7,6 +7,7 @@ import mime from "mime";
 
 import { nameFromEntry, type SiteName } from "../../../core/src/names/names";
 import { checkFilePath } from "../../../core/src/actions/sites/files";
+import { MAX_KEY_BYTES } from "../../../core/src/storage/storage";
 
 const ENTRY_PAGE = "index.html";
 const HTML_FILE = /\.html$/i;
@@ -19,7 +20,7 @@ const UNDECODED = "\ufffd";
 
 /** One file a publish would upload. */
 export interface PublishFile {
-  /** Where the file sits in the site: relative to the folder, joined by `/`. A publish takes it: core's `checkFilePath` passed. */
+  /** Where the file sits in the site: relative to the folder, joined by `/`. Core's `checkFilePath` passed it at the longest key any store takes; the install's own store has the last word. */
   readonly path: string;
 
   /** The length in bytes when the file was listed. */
@@ -106,7 +107,7 @@ function defaultName(entry: string): DefaultName {
 }
 
 async function publishFile(path: string, source: string): Promise<PublishFile> {
-  const checked = checkFilePath(path);
+  const checked = checkFilePath(path, MAX_KEY_BYTES);
   if (!checked.ok) throw new Refusal(`file ${quote(path)} has a name that cannot be stored (${checked.refusal}). Rename or remove it.`);
 
   const { size } = await fs.stat(source);

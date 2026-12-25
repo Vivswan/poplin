@@ -7,6 +7,7 @@ import type { ManifestFile, UploadId } from "../../../src/records/upload";
 import type { S3Place } from "../../../src/storage/s3/store";
 import { createS3Tickets } from "../../../src/storage/s3/tickets";
 import { sha256Of } from "../../../src/storage/storage";
+import type { Ticket } from "../../../src/storage/tickets";
 import { fakeS3 } from "../support/fake-s3";
 import { objectKey } from "../support/storage-contract";
 
@@ -33,7 +34,7 @@ describe("createS3Tickets", () => {
   // Drift: a ticket signed for another region, another address form, or without the install's folder is refused by the bucket, or stores the file where no install serves it.
   test("a ticket on a host-addressed bucket under a folder names the bucket's own address, is signed for the region, and stores the file under the folder", async () => {
     const bucket = fakeS3({ accessKeyId: KEY.id, secret: KEY.secret, region: PLACE.region }, PLACE.bucket, () => NOW);
-    const [ticket] = await createS3Tickets(PLACE, KEY, { now: () => NOW, prefix: "installs/one/" }).issue(UPLOAD, [await declared("a b.html")]);
+    const [ticket] = (await createS3Tickets(PLACE, KEY, { now: () => NOW, prefix: "installs/one/" }).issue(UPLOAD, [await declared("a b.html")])) ?? [];
     if (ticket === undefined) throw new Error("the signer answered no ticket");
 
     const url = new URL(ticket.url);
@@ -50,6 +51,31 @@ describe("createS3Tickets", () => {
       ["installs/one/sitefolder/v3/a b.html"],
       ["Content-Length", "Content-Type", "If-None-Match", "x-amz-checksum-sha256"],
     ]);
+  });
+
+  // Drift: a ticket asked for in an upload's last second was once signed for a whole second, and the bucket took a file after the upload had run out. The bucket signs no life under a second, so such an upload gets no ticket at all.
+  test("a ticket asked for with 1,999 or 1,000 ms of the upload left ends a second into the signing second, with 999 ms none is signed, a mid-second ask counts from its second's start, and the bucket refuses the ticket from the upload's end", async () => {
+    let now = NOW;
+    const bucket = fakeS3({ accessKeyId: KEY.id, secret: KEY.secret, region: PLACE.region }, PLACE.bucket, () => now);
+    const tickets = createS3Tickets(PLACE, KEY, { now: () => now });
+    const asked = async (at: number, ends: number): Promise<readonly Ticket[] | undefined> => {
+      now = NOW + at;
+
+      return tickets.issue({ ...UPLOAD, expires: NOW + ends }, [await declared("index.html")]);
+    };
+    const livesOf = (answer: readonly Ticket[] | undefined): readonly (readonly [number, string | null])[] | undefined => answer?.map((ticket) => [ticket.expires - NOW, new URL(ticket.url).searchParams.get("X-Amz-Expires")] as const);
+    const first = await asked(0, 1999);
+    const [last] = first ?? [];
+    if (last === undefined) throw new Error("the signer answered no ticket");
+
+    const sentAt = async (moment: number): Promise<number> => {
+      now = moment;
+
+      return (await bucket.fetch(last.url, { method: last.method, headers: last.headers, body: PAGE })).status;
+    };
+
+    expect([livesOf(first), livesOf(await asked(0, 1000)), livesOf(await asked(0, 999)), livesOf(await asked(500, 1499)), livesOf(await asked(500, 999))]).toEqual([[[1000, "1"]], [[1000, "1"]], undefined, [[1000, "1"]], undefined]);
+    expect([await sentAt(NOW + 1999), await sentAt(NOW + 999)]).toEqual([403, 200]);
   });
 
   // Drift: a place or a folder refused only as the first ticket is signed would come after the upload was recorded, with files no bucket takes.

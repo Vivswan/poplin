@@ -14,8 +14,11 @@ import { checkFolderPrefix } from "../prefixed";
 import type { Ticket, Tickets } from "../tickets";
 import { checkPlace, datetimeOf, objectUrl, type S3Key, type S3Place, SERVICE } from "./store";
 
-/** How long a ticket lives, in seconds, unless its upload ends sooner. The bucket takes no life under one second. */
+/** How long a ticket lives, in seconds, unless its upload ends sooner. */
 const TICKET_LIFE_SECONDS = 600;
+
+/** The shortest life the bucket signs, in seconds: an upload that ends inside it gets no ticket. */
+const SHORTEST_TICKET_SECONDS = 1;
 
 /** How many milliseconds a second holds. */
 const MS_PER_SECOND = 1000;
@@ -31,10 +34,9 @@ const BOUND_HEADERS: readonly { readonly name: string; readonly of: (file: Manif
 /**
  * Build the tickets of an install whose files sit in a bucket behind the S3 API.
  *
- * @param options - `now` is the clock, in milliseconds since the epoch; `prefix` is the folder of the bucket the files sit under, `""` or ending in `/`, as `checkFolderPrefix` takes it.
- *   The folder takes its share of the 1024 bytes a key may have: a ticket is signed for a key the folder takes past it, which the bucket then refuses
- * @returns what signs one ticket a file. A ticket lives ten minutes, or to its upload's own end where that comes sooner, counted in whole seconds and never less than one.
- *   The bucket refuses it after that, and refuses any request that is not the one it was signed for
+ * @param options - `now` is the clock, in milliseconds since the epoch; `prefix` is the folder of the bucket the files sit under, `""` or ending in `/`, as `checkFolderPrefix` takes it
+ * @returns what signs one ticket a file. A ticket lives ten minutes, or to its upload's own end where that comes sooner, counted in whole seconds and never past that end.
+ *   The bucket refuses it after that, and refuses any request that is not the one it was signed for. An upload that ends inside the second gets no ticket
  * @throws {TypeError} `checkPlace` refused the place, or `checkFolderPrefix` the prefix
  */
 export function createS3Tickets(place: S3Place, key: S3Key, options: { readonly now: () => number; readonly prefix?: string }): Tickets {
@@ -47,7 +49,9 @@ export function createS3Tickets(place: S3Place, key: S3Key, options: { readonly 
     async issue(upload, files) {
       // A signature is dated in whole seconds, so a ticket's life is counted from the start of the second it is signed in.
       const signedAt = Math.floor(options.now() / MS_PER_SECOND) * MS_PER_SECOND;
-      const seconds = Math.max(1, Math.min(TICKET_LIFE_SECONDS, Math.floor((upload.expires - signedAt) / MS_PER_SECOND)));
+      const seconds = Math.min(TICKET_LIFE_SECONDS, Math.floor((upload.expires - signedAt) / MS_PER_SECOND));
+      if (seconds < SHORTEST_TICKET_SECONDS) return undefined;
+
       const expires = signedAt + seconds * MS_PER_SECOND;
       const datetime = datetimeOf(signedAt);
 

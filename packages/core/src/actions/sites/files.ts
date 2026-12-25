@@ -50,6 +50,9 @@ interface ListedFolder {
   /** The files right in the folder, each by its path in the version, with its length in bytes. */
   readonly files: readonly { readonly path: string; readonly size: number }[];
 
+  /** How many objects right in the folder the page leaves out: ones under keys no publish writes, which a console or another tool put there. */
+  readonly foreign: number;
+
   /** What `cursor` takes to get the following page of this very listing; absent on the last. */
   readonly next?: string;
 
@@ -66,32 +69,34 @@ export function versionPrefix(folder: SiteFolder, number: number): string {
   return `${folder}/v${number}/`;
 }
 
-function keyUnder(prefix: string, path: string): CheckedFileKey {
+function keyUnder(prefix: string, path: string, keyBytes: number): CheckedFileKey {
   if (path.includes(BACKSLASH)) return { ok: false, refusal: "backslash" };
 
-  return parseObjectKey(`${prefix}${path}`);
+  return parseObjectKey(`${prefix}${path}`, keyBytes);
 }
 
 /**
  * The key of one file of one version: `<folder>/v<number>/<path>`. This is the one place the key form is built.
  *
  * @param path - where the file sits in the site: segments joined by `/`, with none before the first
+ * @param keyBytes - the longest key the store takes, `store.keyBytes`, for a path the store has not judged yet; the key rule alone, `MAX_KEY_BYTES`, for one an upload's manifest passed under the widest prefix
  * @returns the key, or why the path is none: a backslash in it, or the key rule it breaks
  */
-export function fileKey(folder: SiteFolder, number: number, path: string): CheckedFileKey {
-  return keyUnder(versionPrefix(folder, number), path);
+export function fileKey(folder: SiteFolder, number: number, path: string, keyBytes: number): CheckedFileKey {
+  return keyUnder(versionPrefix(folder, number), path, keyBytes);
 }
 
 /**
  * Decide whether a publish takes a file at this path. Every publish asks this, and so does whatever lists files for one.
  *
- * The path is measured as the key of the longest prefix a site can have, so a path that passes fits every site at every version.
+ * The path is measured as the key of the longest prefix a site can have, against the store's own `keyBytes`, so a path that passes fits every site at every version in that store.
  *
  * @param path - where the file sits in the site: segments joined by `/`, with none before the first
- * @returns `ok`, or the first rule the path breaks: a backslash in it, or a key rule, of which `too-long` counts the prefix too
+ * @param keyBytes - the longest key the store takes, in UTF-8 bytes: `store.keyBytes`
+ * @returns `ok`, or the first rule the path breaks: a backslash in it, or a key rule, of which `too-long` counts the prefix and the store's folder too
  */
-export function checkFilePath(path: string): CheckedFilePath {
-  const key = keyUnder(WIDEST_PREFIX, path);
+export function checkFilePath(path: string, keyBytes: number): CheckedFilePath {
+  const key = keyUnder(WIDEST_PREFIX, path, keyBytes);
   if (!key.ok) return key;
 
   return { ok: true };
@@ -107,12 +112,13 @@ export function sitePrefix(folder: SiteFolder): string {
  *
  * @param top - the version's own prefix
  * @param folder - the folder's path in the version; empty for the version's top
+ * @param keyBytes - the longest key the store takes, `store.keyBytes`; the separator's byte is kept out of the key's share, so the prefix fits a key, as a console's marker for the folder is one
  * @returns the prefix, or `undefined` for a path no file can lie under
  */
-function folderPrefix(top: string, folder: string): string | undefined {
+function folderPrefix(top: string, folder: string, keyBytes: number): string | undefined {
   if (folder === "") return top;
 
-  const key = keyUnder(top, folder);
+  const key = keyUnder(top, folder, keyBytes - SEPARATOR.length);
 
   return key.ok ? `${key.key}${SEPARATOR}` : undefined;
 }
@@ -131,7 +137,7 @@ async function listingMark(prefix: string): Promise<string> {
  *
  * @param request - `site` is a reference to the site and `version` one of its kept versions; `folder` is the folder's path in the version, segments joined by `/`, and the version's top when left out;
  *   `limit` is 1 to 1000, of folders and files together; `cursor` is the `next` of the page before, of the same site, version, and folder
- * @returns the page, for the site's owner or an admin; a folder the version does not hold has neither folders nor files.
+ * @returns the page, for the site's owner or an admin; a folder the version does not hold has neither folders nor files. An object right in the folder under a key no publish writes is counted in `foreign` and shown nowhere.
  *   `no_such_version` for a version the site does not keep, or `bad_argument` naming the key that was refused: `folder` for a path no file can lie under,
  *   and `cursor` for one without this listing's mark, or with nothing after it: the `next` of another folder, of another version, or of the files before an import stored them anew. What follows the mark is the store's to judge
  * @throws {Error} the store failed, or refused the cursor
@@ -153,7 +159,7 @@ export async function listFolder(
   if (kept === undefined) return refuse("no_such_version");
 
   const top = versionPrefix(reached.site.folder, version);
-  const prefix = folderPrefix(top, folder);
+  const prefix = folderPrefix(top, folder, install.store.keyBytes);
   if (prefix === undefined) return refuse("bad_argument", "folder");
 
   const mark = await listingMark(prefix);
@@ -166,6 +172,7 @@ export async function listFolder(
   const listed = {
     folders: page.folders.map((held) => held.slice(top.length, -SEPARATOR.length)),
     files: page.objects.map((object) => ({ path: object.key.slice(top.length), size: object.size })),
+    foreign: page.foreign.length,
     total: kept.files,
   };
   if (!page.more) return { ok: true, ...listed };
@@ -186,9 +193,9 @@ async function emptyPrefix(store: ObjectStore, prefix: string, budget: { pages: 
 }
 
 /**
- * Remove the objects under each prefix, in order, as far as `maxPages` list pages go over all of them: two store calls a page.
+ * Remove everything under each prefix, foreign keys included, in order, as far as `maxPages` list pages go over all of them: two store calls a page.
  *
- * @param maxPages - the most pages to walk, a thousand objects each; the pages the store's budget gives one removal when left out
+ * @param maxPages - the most pages to walk, a thousand keys each; the pages the store's budget gives one removal when left out
  * @returns the prefixes that may still hold objects: the store failed there, or the pages ran out. Empty when all went
  */
 export async function removeFiles(store: ObjectStore, prefixes: readonly string[], maxPages: number = store.budget.removalPages): Promise<readonly string[]> {

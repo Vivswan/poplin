@@ -45,7 +45,7 @@ const MINUTE_MS = 60_000;
 /** The end of a minute, in milliseconds: too little of it for a test that counts requests within one. */
 const MINUTE_END_MS = 2000;
 
-/** The queries D1 answers one invocation on Cloudflare's Free plan. */
+/** The queries the test's database answers one invocation: the sweep's own allowance for a run, 40, and its start's 10. */
 const FREE_QUERIES = 50;
 
 /** A statement that changes a row. */
@@ -287,7 +287,8 @@ export function countedBindings(tally: Tally): Bindings {
 }
 
 /**
- * The bindings of one invocation on Cloudflare's Free plan: every call counted as `countedBindings` counts it, and the database refusing its fifty-first query, as D1 does there. A batch is one query.
+ * The bindings of one invocation on Cloudflare's Free plan: every call counted as `countedBindings` counts it, and the database refusing its fifty-first query. A batch is one query.
+ * The fifty are the run's own line of 40 and its start's 10, far under the 1,000 calls the plan answers one invocation.
  *
  * @returns bindings for one invocation; the next one takes its own
  */
@@ -301,7 +302,7 @@ export function freePlanBindings(tally: Tally): Bindings {
 
       return (...given: unknown[]): unknown => {
         queries += 1;
-        if (queries > FREE_QUERIES) throw new Error(`D1 refused query ${queries} of one invocation: the Free plan gives ${FREE_QUERIES}`);
+        if (queries > FREE_QUERIES) throw new Error(`the database refused query ${queries} of one invocation: the run's allowance is ${FREE_QUERIES}`);
 
         return Reflect.apply(member, inner, given);
       };

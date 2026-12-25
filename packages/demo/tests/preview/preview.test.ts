@@ -387,7 +387,7 @@ describe("the local preview", () => {
       "// A Buffer, a process, and Bun are named in a comment alone.",
       'import { base } from "./base";',
       'import { seed } from "../preview/seed";',
-      'import { keptStore } from "../browser/kept-store";',
+      'import { openKeptDemo } from "../browser/kept-demo";',
       'import { listSites } from "../../../app/src/sites/list";',
       'import { open } from "../../../core/src/database/open";',
       'import initSqlJs from "sql.js";',

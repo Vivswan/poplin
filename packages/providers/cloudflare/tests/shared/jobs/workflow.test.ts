@@ -9,6 +9,9 @@ import { instanceIdOf } from "../../../src/shared/jobs/workflow-rounds";
 import { done, problemsOf, type World, world } from "../worker/support/install";
 import { A_ROUND, arranged, asked, begin, endedChain, FILES, heldBack, JOB_MS, ranByHand, type Round, stored } from "./support/chain";
 
+/** The tries a step of a job has: one, and the five Cloudflare runs it again after. */
+const TRIES = 6;
+
 let w: World;
 
 beforeEach(async () => {
@@ -80,14 +83,30 @@ describe("a copy as a job", () => {
     expect([(await asked(calls, site, job)).status, listed.sites.length, await problemsOf(w)]).toEqual([404, 1, []]);
   }, JOB_MS);
 
+  // Drift: Cloudflare runs a round that fails again, five times, each time as the same step of the same instance; a limit set lower, or a try named as a step of its own, would give a copy up over a passing fault.
+  test("a round that fails five times is run a sixth, and the copy is a site with every file once", async () => {
+    const { calls, site } = await arranged(w);
+    await using jobs = await introspectWorkflow(env.JOBS);
+    await jobs.modifyAll(async (link) => {
+      await link.disableRetryDelays();
+      await link.mockStepError({ name: "round 2" }, new Error("the bucket is slow"), TRIES - 1);
+    });
+
+    const { job } = await begin(calls, site);
+    const chain = await endedChain(jobs, job, 3);
+    const after = await done<Round>(await asked(calls, site, job));
+
+    expect([chain, after.site?.files, await stored(), await problemsOf(w)]).toEqual([["complete", "complete", "complete"], FILES, 2 * FILES, []]);
+  }, JOB_MS);
+
   // Drift: nobody watches a job; a round that fails for good and is not given up leaves the copy's files in the bucket and an upload "copying" for a day, with nothing in Problems, and a chain that went on past it would copy for a copy that was given up.
-  test("a round that fails at every try is given up after the last: its instance ends in error, no next instance is started, the copy's files are removed, and the problem `copy_failed` is noted once", async () => {
+  test("a round that fails at all six tries is given up after the last: its instance ends in error, no next instance is started, the copy's files are removed, and the problem `copy_failed` is noted once", async () => {
     using _logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { calls, site } = await arranged(w);
     await using jobs = await introspectWorkflow(env.JOBS);
     await jobs.modifyAll(async (link) => {
       await link.disableRetryDelays();
-      await link.mockStepError({ name: "round 2" }, new Error("the bucket is away"));
+      await link.mockStepError({ name: "round 2" }, new Error("the bucket is away"), TRIES);
     });
 
     const { job } = await begin(calls, site);

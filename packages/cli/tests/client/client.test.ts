@@ -8,6 +8,7 @@ import { WHOAMI_ANSWER } from "../../../core/src/actions/access/manage-tokens";
 import { SITE_ANSWER } from "../../../core/src/actions/sites/site-object";
 import { BEGUN_UPLOAD } from "../../../core/src/actions/publish/uploads";
 import { type Client, createClient, type Fetch } from "../../src/client/client";
+import { thrownBy } from "./support/thrown-by";
 
 /** A token in the form of one, which no install knows. */
 const TOKEN = `poplin_${"0".repeat(16)}_${"a".repeat(64)}`;
@@ -24,6 +25,9 @@ const TICKET = {
   headers: { "Content-Type": "application/octet-stream", "Content-Length": "6" },
   expires: 1_700_086_400_000,
 } as const;
+
+/** The same ticket at another place than the install. */
+const ELSEWHERE = { ...TICKET, url: "https://files.example.net/sites/abc/v1/css/a%20b.css?signature=1" } as const;
 
 /** A `fetch` that never answers until the request is given up. */
 const hangs: Fetch = (_input, init) => new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
@@ -76,13 +80,6 @@ async function openCutting(cuts: readonly ("ended" | "reset")[], status: number)
     requests: () => requests,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
-}
-
-/** What a `fetch` throws, as a runtime shapes it: a `TypeError` that names a code itself, as Bun's does, or on its cause, as Node's does. */
-function thrownBy(runtime: "bun" | "node", code: string): TypeError {
-  if (runtime === "bun") return Object.assign(new TypeError("The socket connection was closed unexpectedly."), { code });
-
-  return new TypeError("fetch failed", { cause: Object.assign(new Error(`read ${code}`), { code }) });
 }
 
 describe("client", () => {
@@ -178,7 +175,7 @@ describe("client", () => {
   });
 
   // Drift: what a failed request throws is each runtime's own: Bun names the code on the error, Node on its cause. The tests run in Bun alone, so these rows hold Node's shapes.
-  test.each<[string, TypeError, { readonly ask: keyof typeof ASKS; readonly fails?: number }, { readonly sendings: (boolean | undefined)[]; readonly told: string[]; readonly paused?: number[]; readonly left?: boolean }]>([
+  test.each<[string, Error, { readonly ask: keyof typeof ASKS; readonly fails?: number }, { readonly sendings: (boolean | undefined)[]; readonly told: string[]; readonly paused?: number[]; readonly left?: boolean }]>([
     ["Bun's closed socket", thrownBy("bun", "ECONNRESET"), { ask: "begin" }, { sendings: [undefined, false], told: [SENT_AGAIN] }],
     ["Node's reset socket", thrownBy("node", "ECONNRESET"), { ask: "begin" }, { sendings: [undefined, false], told: [SENT_AGAIN] }],
     ["Node's socket the other side closed", thrownBy("node", "UND_ERR_SOCKET"), { ask: "begin" }, { sendings: [undefined, false], told: [SENT_AGAIN] }],
@@ -285,6 +282,42 @@ describe("client", () => {
     const client = createClient({ server: ORIGIN, token: TOKEN, fetch: async () => response });
 
     expect(await client.send(TICKET, new Uint8Array(6))).toEqual({ ok: false, failure } as never);
+  });
+
+  // Drift: another place's answer is read by its status alone. A 400 or a 412 taken for a failure ends a publish the finish could mend by sending the file again, read anew.
+  // A 403 or a 5xx taken for the file sent would finish with nothing stored, and a ticket the place takes no more would never be renewed.
+  test.each<[string, Response, unknown]>([
+    ["took", new Response("<ok/>", { status: 200 }), { ok: true, value: undefined }],
+    ["took with nothing said", new Response(null, { status: 204 }), { ok: true, value: undefined }],
+    ["would not take, as other bytes than the ticket binds or fewer than its length", new Response("<Error/>", { status: 400 }), { ok: true, value: undefined }],
+    ["got no length for", new Response("<Error/>", { status: 411 }), { ok: true, value: undefined }],
+    ["holds already", new Response("<Error/>", { status: 412 }), { ok: true, value: undefined }],
+    ["takes the ticket of no more", new Response("<Error/>", { status: 403 }), { ok: false, failure: { kind: "unexpected", status: 403 } }],
+    ["failed on", new Response("<Error/>", { status: 500 }), { ok: false, failure: { kind: "unexpected", status: 500 } }],
+    ["is asked too often for, with a wait", new Response("<Error/>", { status: 429, headers: { "Retry-After": "3" } }), { ok: false, failure: { kind: "unexpected", status: 429, retryAfter: 3 } }],
+  ])("a file another place %s is read by its status alone, and nothing of what the place wrote is kept", async (_what, response, called) => {
+    const client = createClient({ server: ORIGIN, token: TOKEN, fetch: async () => response });
+
+    expect<unknown>(await client.send(ELSEWHERE, new Uint8Array(6))).toEqual(called);
+  });
+
+  // Drift: `fetch` breaks a request off when its body is not as long as the header says, and throws, Bun and Node under codes of their own.
+  // Read as a request that got no answer, a file that changed since it was read is sent four times over, and the publish ends as an install out of reach.
+  test.each([
+    ["Node's", "the install's own route", thrownBy("node", "UND_ERR_REQ_CONTENT_LENGTH_MISMATCH"), TICKET],
+    ["Node's", "another place", thrownBy("node", "UND_ERR_REQ_CONTENT_LENGTH_MISMATCH"), ELSEWHERE],
+    ["Bun's", "the install's own route", thrownBy("bun-body", "ERR_HTTP_CONTENT_LENGTH_MISMATCH"), TICKET],
+    ["Bun's", "another place", thrownBy("bun-body", "ERR_HTTP_CONTENT_LENGTH_MISMATCH"), ELSEWHERE],
+  ])("a file whose request %s fetch breaks off as not as long as its ticket says, to %s, is read as sent, for the finish to tell whether it arrived", async (_runtime, _where, error, ticket) => {
+    let sendings = 0;
+    const refusing: Fetch = async () => {
+      sendings += 1;
+
+      throw error;
+    };
+    const client = createClient({ server: ORIGIN, token: TOKEN, fetch: refusing });
+
+    expect<unknown>([await client.send(ticket, new Uint8Array(7)), sendings]).toEqual([{ ok: true, value: undefined }, 1]);
   });
 
   // Drift: a ticket may name any address. A token sent along to a place that is not the install would hand the login to whoever a ticket points at.

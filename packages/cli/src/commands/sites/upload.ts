@@ -80,7 +80,7 @@ export interface UploadFile {
 
 /** What an upload is sent with besides its files. */
 export interface Sending<File> {
-  /** Called once for each file the install took. */
+  /** Called once a file, on its first sending the client reads as sent, never again for one resent after a finish found it missing. Where a progress line is shown, the call writes it anew, over the line of any wait before it. */
   readonly arrived: (file: File) => void;
 
   /** Where every wait is waited out and told: on the progress line when there is one, else in a line on stderr. After its stop no file is sent again. */
@@ -208,9 +208,17 @@ class Pace {
     return this.#stopped === undefined;
   }
 
-  /** Take the line of a wait off the terminal, where one was told. */
+  /** Note that the progress line was written anew, so the line of a wait is gone with it. */
+  overwritten(): void {
+    this.#told = false;
+  }
+
+  /** Take the line of a wait off the terminal, where one is on it: told there, and not written over since. */
   clear(): void {
-    if (this.#told) this.#io.screen.rest();
+    if (!this.#told) return;
+
+    this.#io.screen.rest();
+    this.#told = false;
   }
 }
 
@@ -259,10 +267,10 @@ async function sendOnce(client: Client, tickets: TicketBook, file: UploadFile): 
 
     const body = await file.open();
     const sent = await client.send(ticket.value, body);
-    if (sent.ok) return sent;
-
     // A request that broke off leaves the file open; a stream the request still holds refuses the cancel, and closes with the request.
     await body.cancel().catch(() => undefined);
+    if (sent.ok) return sent;
+
     if (!isRefusedTicket(sent.failure) || !tickets.refused(ticket.value)) return sent;
   }
 }
@@ -293,15 +301,19 @@ async function sendFile(client: Client, file: UploadFile, lanes: Lanes): Promise
   return undefined;
 }
 
-/** Send files, four at a time. The first file that cannot be sent stops the rest from starting; the answer is that file's failure, or `stopped` when the person stopped the command. */
-async function sendFiles<File extends UploadFile>(client: Client, files: readonly File[], sending: Lanes & { readonly arrived: (file: File) => void }): Promise<Failure | undefined> {
+/**
+ * Send files, four at a time. The first file that cannot be sent stops the rest from starting; the answer is that file's failure, or `stopped` when the person stopped the command.
+ *
+ * @param arrived - told each file once it is sent
+ */
+async function sendFiles<File extends UploadFile>(client: Client, files: readonly File[], lanes: Lanes, arrived: (file: File) => void): Promise<Failure | undefined> {
   let failure: Failure | undefined;
-  sending.tickets.expect(files.map((file) => file.path));
+  lanes.tickets.expect(files.map((file) => file.path));
 
   const send = async (file: File): Promise<typeof pMapStop | undefined> => {
     if (failure !== undefined) return pMapStop;
 
-    const failed = await sendFile(client, file, sending);
+    const failed = await sendFile(client, file, lanes);
 
     if (failed !== undefined) {
       failure ??= failed;
@@ -309,10 +321,10 @@ async function sendFiles<File extends UploadFile>(client: Client, files: readonl
       return undefined;
     }
 
-    sending.tickets.arrived(file.path);
+    lanes.tickets.arrived(file.path);
     // A file that arrives during a rest is told after it, so the line that says why nothing moves stays.
-    await sending.pace.ready();
-    sending.arrived(file);
+    await lanes.pace.ready();
+    arrived(file);
 
     return undefined;
   };
@@ -320,8 +332,8 @@ async function sendFiles<File extends UploadFile>(client: Client, files: readonl
   await pMap(files, send, { concurrency: UPLOADS_AT_ONCE });
 
   // A stop ends the upload whatever else a lane met, so it is the failure told.
-  const stopped = await sending.pace.ready();
-  if (stopped !== undefined || sending.stopped.aborted) return { kind: "stopped" };
+  const stopped = await lanes.pace.ready();
+  if (stopped !== undefined || lanes.stopped.aborted) return { kind: "stopped" };
 
   return failure;
 }
@@ -381,10 +393,10 @@ export async function giveUpUpload(session: Pick<Session, "client" | "afterStop"
 
 /**
  * Send the files of a begun upload and finish it.
- *
  * Each file goes to the address its ticket names, with the ticket's headers. A file the begun upload answered no ticket for has one asked for, a hundred files a call, as the files go.
  * A ticket that another place than the install refuses is asked for anew once; refused again, the upload says so in one line and sends every file through the install.
  * Four files go at once; one the install fails on or does not answer is sent again after a pause it tells, up to three times more. While the install lacks files, it is asked which, sent those, and finished again, three times at most.
+ * A file that changed since it was read is among those, when another place than the install would not take it or `fetch` broke the request off for its length: it goes again, read anew.
  * An answer of "too many requests" to any call here counts as none of those: the upload rests as long as the answer asks, says so, and makes the call again, up to six rests a call.
  * The answer after the sixth rest is the failure. Once the person stops the command, during a rest or a call, the failure is `stopped` and no call is made after it.
  * @returns the install's answer to the finish, or the first failure; the upload is then still there to be given up
@@ -398,10 +410,15 @@ export async function sendUpload<File extends UploadFile>(client: Client, begun:
 
     return asked.ok ? { ok: true, value: asked.value.tickets } : asked;
   };
-  const sending = { arrived: on.arrived, pace, stopped: on.io.stopped, tickets: new TicketBook(begun.tickets, askTickets, () => on.io.screen.aside("note", THROUGH_INSTALL)) };
+  const lanes = { pace, stopped: on.io.stopped, tickets: new TicketBook(begun.tickets, askTickets, () => on.io.screen.aside("note", THROUGH_INSTALL)) };
   const finish = (): Promise<Called<Published>> => unhurried(pace, () => finishUpload(client, upload));
+  // A file told arrived has the progress line written anew, over the line of any wait before it.
+  const told = (file: File): void => {
+    on.arrived(file);
+    pace.overwritten();
+  };
 
-  const unsent = await sendFiles(client, files, sending);
+  const unsent = await sendFiles(client, files, lanes, told);
   if (unsent !== undefined) return { ok: false, failure: unsent };
 
   let finished = await finish();
@@ -410,14 +427,13 @@ export async function sendUpload<File extends UploadFile>(client: Client, begun:
     const shown = await unhurried(pace, () => client.call(SHOWN_UPLOAD, (api) => api.uploads[":upload"].$get({ param: { upload } })));
     if (!shown.ok) return shown;
 
+    // Every file was told arrived before the first finish, so one sent again is told no second time.
     const lacking = new Set(shown.value.missing);
-    const failure = await sendFiles(
-      client,
-      files.filter((file) => lacking.has(file.path)),
-      sending,
-    );
+    const failure = await sendFiles(client, files.filter((file) => lacking.has(file.path)), lanes, () => undefined);
     if (failure !== undefined) return { ok: false, failure };
 
+    // No telling wrote over the line of a wait on their way, so it is taken off once they are all through, and not as each arrives: another lane's retry pause may still be on.
+    pace.clear();
     finished = await finish();
   }
 

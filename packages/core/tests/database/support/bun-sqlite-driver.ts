@@ -4,7 +4,7 @@ import { Database as Sqlite } from "bun:sqlite";
 
 import type { SqlDriver, Statement, StatementResult } from "../../../src/database/driver";
 
-/** A fresh, empty in-memory database behind core's driver interface. */
+/** A fresh, empty in-memory database behind core's driver interface. Every batch runs under bun's plain BEGIN, which is DEFERRED already, so the read-only mark would change nothing for the one connection in memory and is not read. */
 export class BunSqliteDriver implements SqlDriver {
   readonly #sqlite: Sqlite;
 

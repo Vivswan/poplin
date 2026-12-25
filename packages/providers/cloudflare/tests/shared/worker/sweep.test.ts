@@ -26,7 +26,7 @@ import { ADMIN, api, ask, BINDINGS, cloudflareOf, countedBindings, done, freePla
 import { publish, refusingDatabase, send, sendFile, shortPages, sweep, tokenOf, type World, wait, world } from "./support/install";
 import { OWN_KEY, ownRelease } from "./support/own-release";
 
-/** The most database and bucket calls one scheduled invocation may make, the start of its instance included: 50 to the database, which is all D1 answers on the Free plan, and 250 to the bucket. */
+/** The most database and bucket calls one scheduled invocation may make, the start of its instance included: 50 to the database and 250 to the bucket, poplin's own lines, together under the 1,000 the Free plan answers one invocation. */
 const INVOCATION_CALLS = 300;
 
 /** The milliseconds of one UTC day. */
@@ -114,11 +114,12 @@ function behindFetch(store: Install["store"]): { readonly outside: Install["stor
   };
   const outside: Install["store"] = {
     budget: declared.budget,
+    keyBytes: declared.keyBytes,
     head: (key) => counted(() => store.head(key)),
     read: (key, options) => counted(() => store.read(key, options)),
     write: (key, body, options) => counted(() => store.write(key, body, options)),
     delete: (key) => counted(() => store.delete(key)),
-    deleteMany: (keys) => counted(() => store.deleteMany(keys)),
+    deleteMany: (keys, foreign) => counted(() => store.deleteMany(keys, foreign)),
     list: (options) => counted(() => store.list({ ...options, limit: 1 })),
   };
 
@@ -843,7 +844,8 @@ describe("the scheduled run", () => {
   });
 
   // Drift: a site's row can go while its files stay, when the removal is cut off; nothing but the scheduled run ever comes back for them, and it must do so inside its budget.
-  test("files a removed site left in the bucket are gone after the next scheduled runs, each inside its call budget, and the files of other sites stay", async () => {
+  // A person may also have written into the site's folder past the store, a console's folder marker or a badly joined path: the folder is the install's, so those go with it.
+  test("files a removed site left in the bucket, and the keys written into its folder past the store, are gone after the next scheduled runs, each inside its call budget, and the files of other sites stay", async () => {
     const tally = { calls: 0 };
     const token = await tokenOf(w, "publisher");
     await publish(instance(w), token, { name: "kept" }, [page("<p>kept</p>")]);
@@ -853,6 +855,8 @@ describe("the scheduled run", () => {
     if (row === undefined) throw new Error("the test's site is not there");
 
     await database.deleteSite(row.id, { as: "person", by: OWNER, at: w.clock.now });
+    await BINDINGS.SITES.put(`${row.folder}/v1/`, new Uint8Array(0));
+    await BINDINGS.SITES.put(`${row.folder}/v1//stray.txt`, "stray");
     const before = [(await keysUnder("")).length, (await database.listLeftovers({ limit: 10 })).folders.length];
     const runs: number[] = [];
 
@@ -863,7 +867,7 @@ describe("the scheduled run", () => {
       runs.push(tally.calls);
     }
 
-    expect(before).toEqual([2, 1]);
+    expect(before).toEqual([4, 1]);
     expect([(await keysUnder("")).length, await database.listLeftovers({ limit: 10 }), await states()]).toEqual([1, { folders: [] }, { live: 1, trash: 0 }]);
     expect([Math.min(...runs) > 0, Math.max(...runs) <= INVOCATION_CALLS]).toEqual([true, true]);
   });
@@ -955,9 +959,10 @@ describe("the scheduled run", () => {
     expect([await states(), (await keysUnder("")).length, tally.calls <= INVOCATION_CALLS]).toEqual([{ live: 0, trash: 6 }, 76, true]);
   });
 
-  // Drift: Cloudflare may start a new instance for every cron run, and D1 answers a Free invocation 50 queries. A run that walked the sites to find the due ones spent them on the rest, and an expired site waited a run for every fifty live ones before it.
+  // Drift: Cloudflare may start a new instance for every cron run, and a run is held to 50 queries, its start included.
+  // A run that walked the sites to find the due ones spent them on the rest, and an expired site waited a run for every fifty live ones before it.
   // A run takes fifteen due sites, and the next one, whatever instance makes it, finds the rest as the first ones still due.
-  test("thirty expired sites behind sixty newer live ones reach the trash in two runs, fifteen in the first, each run a new instance that D1 refuses a fifty-first query", async () => {
+  test("thirty expired sites behind sixty newer live ones reach the trash in two runs, fifteen in the first, each run a new instance whose database refuses a fifty-first query, as the run's own line allows for", async () => {
     const tally = { calls: 0 };
     await ask(instance(w), `${ADMIN}/api/whoami`);
     const install = await installOf(w);

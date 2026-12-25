@@ -261,7 +261,8 @@ describe("an instance's first request", () => {
     expect(opened.status).toBe(200);
   });
 
-  // Drift: Cloudflare starts a new instance whenever it likes, and every start is paid out of the 50 queries of the request that met it. A start that asked whether the ledger exists, then for its steps, then for the settings, then for the key, cost four.
+  // Drift: Cloudflare starts a new instance whenever it likes, and every start is paid out of the queries of the request that met it, 40 by poplin's own line.
+  // A start that asked whether the ledger exists, then for its steps, then for the settings, then for the key, cost four.
   test("an instance that starts on a set-up install asks the database two questions: the steps it is stamped with, and the settings with the key", async () => {
     await ask(instance(w), `${ADMIN}/api/whoami`);
     const tally = { calls: 0 };
@@ -1011,7 +1012,8 @@ describe("the admin hostname", () => {
     expect([answered.status, answered.headers.get("Location"), answered.headers.get("Set-Cookie")]).toEqual([200, null, null]);
   });
 
-  // Drift: D1 answers one invocation 50 queries, a batch being one. Reads that left their batch would cost every request of the dashboard a query more each, unseen until a long request ran out of them.
+  // Drift: a request is held to 40 queries, a batch being one, under the 1,000 calls the Free plan answers one invocation.
+  // Reads that left their batch would cost every request of the dashboard a query more each, unseen until a long request ran out of them.
   test("a request of the dashboard on a warm instance asks the database as few questions as its row says, the read of the users among them", async () => {
     const tally = { calls: 0 };
     const worker = instance(w);
@@ -1116,12 +1118,12 @@ describe("the audit log as a file", () => {
     ]);
   });
 
-  // Drift: a reading that named its sites and its tokens by lookups of a hundred ids each would take 47 queries for such a file, and 51 as an instance's first request: one more than the Free plan gives, so the download would break off.
+  // Drift: a reading that named its sites and its tokens by lookups of a hundred ids each would take 47 queries for such a file, and 51 as an instance's first request: past the 40 a request budgets, with nothing to end it but the plan.
   // The rows are pinned where no start is counted: an entry and its token's row, each read once.
   test.each([
     ["an instance that answered before", true, { calls: 4, read: 2 * FILE_ENTRIES + 4 }],
     ["a new instance, its start counted with the file", false, { calls: 6 }],
-  ])("a file of 2,000 entries, each about its own site that is gone and by its own token, is read by %s in the queries of any other file, far under the Free plan's 50", async (_which, warm, cost) => {
+  ])("a file of 2,000 entries, each about its own site that is gone and by its own token, is read by %s in the queries of any other file, far under the 40 a request budgets", async (_which, warm, cost) => {
     const session = await logIn(instance(w), w);
     const counted = "WITH RECURSIVE counted(entry) AS (SELECT 1 UNION ALL SELECT entry + 1 FROM counted WHERE entry < ?)";
     await BINDINGS.DB.batch([
@@ -1151,7 +1153,8 @@ describe("the audit log as a file", () => {
 });
 
 describe("a copy of a site", () => {
-  // Drift: the Free plan ends a request past 50 queries of the database, 2 of them made by a request that starts an instance, and bounds the bucket apart. A copy that counts its own calls alone passes 50 on a new instance.
+  // Drift: a request is held to 44 queries of the database, 2 of them made by a request that starts an instance, and to 250 calls to the bucket, under the 1,000 the Free plan answers one invocation for both together.
+  // A copy that counts its own calls alone passes 44 on a new instance.
   test.each([
     ["api", 130, 2, { database: [8, 10], bucket: [225, 225] }],
     ["api", 1_001, 10, { database: [8, 10], bucket: [228, 228] }],

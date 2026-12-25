@@ -2,18 +2,19 @@
 //
 //   a bend            when
 //   failed            a request of a row or of a burst answered neither what it should nor the refusal it may
-//   crosses, nears    one request asks the database 50 queries or more, or 40 or more
+//   crosses, nears    one request asks the database and the bucket 1,000 calls or more together, which the plan counts as one, or the database 40 queries or more
 //   a day             a request anyone may send: fewer than 100,000 of it fit the day's rows read or written. A request of the owner's: fewer than 1,000
 //                     a scheduled run: the 96 of a day use a tenth of either or more
 //   grows             a cost that should stay flat is larger at the largest size than at the one before it
 //   slow              one request took 10 ms or more by the clock, on average over its row, the local database and bucket included: about, and no measure of processing time
 
+import { CLOUDFLARE_FREE } from "../src/shared/limits/cloudflare-free";
 import type { Axis } from "./profiles";
 
-/** What the provider's free plan gives: the queries and the processing time of one request, and the requests, the rows, and the scheduled runs of one day. */
-const FREE_PLAN = { queries: 50, ms: 10, requests: 100_000, read: 5_000_000, written: 100_000, runs: 96 } as const;
+/** What the provider's free plan gives: the calls to its services and the processing time of one request, and the requests, the rows, and the scheduled runs of one day. */
+const FREE_PLAN = { calls: CLOUDFLARE_FREE.serviceCallsAnInvocation.most, ms: 10, requests: CLOUDFLARE_FREE.requestsADay.most, read: CLOUDFLARE_FREE.rowsReadADay.most, written: CLOUDFLARE_FREE.rowsWrittenADay.most, runs: 96 } as const;
 
-/** The queries of one request from which it nears the plan's 50: the most the budget of a request lets one spend. */
+/** The queries of one request from which it nears the plan's calls: the most the budget of a request lets one spend. */
 const NEAR_QUERIES = 40;
 
 /** How many of one request of the owner's a day must have room for: under it, the request is a bend. */
@@ -137,10 +138,14 @@ function bendsOfLine(line: LoadLine): Pick<Bend, "kind" | "what" | "fits">[] {
   const failed = line.row.failed + line.burst.failed;
   if (failed > 0) bends.push({ kind: "failed", what: `${failed} of ${line.row.asked + line.burst.asked} requests failed, ${line.row.failed} in a row and ${line.burst.failed} of a burst; the first answered ${line.failure}` });
 
-  // A row whose requests ask more on average than the first one did holds a request that asked at least as much.
+  // A row whose requests ask more on average than the first one did holds a request that asked at least as much. The plan counts the database's queries and the bucket's calls together.
+  const calls = Math.ceil(Math.max(line.once.queries + line.once.bucket, line.row.mean.queries + line.row.mean.bucket));
   const queries = Math.ceil(Math.max(line.once.queries, line.row.mean.queries));
-  if (queries >= FREE_PLAN.queries) bends.push({ kind: "crosses", what: `${queries} queries in one request: the plan answers ${FREE_PLAN.queries}` });
-  else if (queries >= NEAR_QUERIES) bends.push({ kind: "nears", what: `${queries} queries in one request: ${FREE_PLAN.queries - queries} under the plan's ${FREE_PLAN.queries}` });
+  if (calls >= FREE_PLAN.calls) bends.push({ kind: "crosses", what: `${shown(calls)} calls to the database and the bucket in one request: the plan answers ${shown(FREE_PLAN.calls)}` });
+  else if (queries >= NEAR_QUERIES) {
+    const room = `with the bucket's calls, ${shown(FREE_PLAN.calls - calls)} under the plan's ${shown(FREE_PLAN.calls)}`;
+    bends.push({ kind: "nears", what: `${shown(queries)} queries in one request, ${NEAR_QUERIES} being the budget of one: ${room}` });
+  }
 
   const day = dayBend(line);
   if (day !== undefined) bends.push(day);
@@ -233,7 +238,7 @@ export interface Unfinished {
  */
 export function loadReport(profile: string, lines: readonly LoadLine[], unfinished: readonly Unfinished[] = []): string {
   const bends = bendsOf(lines).map((bend, at) => `| ${at + 1} | ${bend.kind} | ${bend.scenario} | ${shown(bend.size)} ${bend.axis} | ${bend.what} |`);
-  const limits = `One request: ${FREE_PLAN.queries} database queries, ${FREE_PLAN.ms} ms of processing. One day: ${shown(FREE_PLAN.requests)} requests, ${shown(FREE_PLAN.read)} rows read, ${shown(FREE_PLAN.written)} rows written.`;
+  const limits = `One request: ${shown(FREE_PLAN.calls)} calls to the database and the bucket, ${FREE_PLAN.ms} ms of processing. One day: ${shown(FREE_PLAN.requests)} requests, ${shown(FREE_PLAN.read)} rows read, ${shown(FREE_PLAN.written)} rows written.`;
 
   return [
     `# Load test: the ${profile} run`,

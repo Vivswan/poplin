@@ -4,7 +4,7 @@
 //   read        GET with Range; an etag given is looked at first, by a HEAD, since a 304 would carry no type, size, or hash; a 416 is followed by one HEAD for the same reason
 //   write       PUT, the declared hash as the signed payload hash, so the bucket itself refuses bytes of another hash and nothing is buffered to check them here
 //   delete      DELETE
-//   deleteMany  POST ?delete, a thousand keys a call, with no answer for the keys removed
+//   deleteMany  POST ?delete, a thousand keys a call, with no answer for the keys removed; a foreign key XML cannot carry is refused after the rest went
 //   list        GET ?list-type=2, with the keys URL-encoded so the XML carries any of them
 //
 // The bucket lists at most 1000 keys a call and takes a key of up to 1024 bytes: core's list limit and its longest key stay inside both.
@@ -20,17 +20,19 @@ import {
   checkListOptions,
   checkWriteOptions,
   type Etag,
+  type ForeignKey,
   HashMismatch,
   type HeadResult,
   isSha256,
   type ListCursor,
   type ListOptions,
   type ListPage,
-  listedKey,
+  MAX_KEY_BYTES,
   type ObjectInfo,
   type ObjectKey,
   type ObjectStore,
   OUTSIDE_STORE_BUDGET,
+  readListed,
   type ReadOptions,
   type ReadResult,
   resolveRange,
@@ -50,6 +52,9 @@ const DIGITS = /^\d+$/;
 
 /** The most keys one batch removal takes. */
 const DELETE_BATCH = 1000;
+
+/** A character outside XML 1.0's own set (www.w3.org/TR/xml/#charsets), which no document names, escaped or not: a batch removal cannot name a key that holds one. Only a foreign key can. */
+const XML_LEAVES_OUT = /[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/u;
 
 /** The type HTTP gives bytes of unknown type; it stands in for an object stored without one. */
 const UNTYPED = "application/octet-stream";
@@ -273,7 +278,7 @@ function readHeaders(range: ByteRange | undefined): Record<string, string> {
 }
 
 /** The document of a batch removal: every key, and no answer asked for the ones removed. */
-function deleteDocument(keys: readonly ObjectKey[]): string {
+function deleteDocument(keys: readonly string[]): string {
   const objects = keys.map((key) => `<Object><Key>${escapeXml(key)}</Key></Object>`).join("");
 
   return `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="${NAMESPACE}"><Quiet>true</Quiet>${objects}</Delete>`;
@@ -304,7 +309,7 @@ async function requireNoSuchKey(response: Response): Promise<void> {
 }
 
 /**
- * An `ObjectStore` on a bucket behind the S3 API. The bucket is this store's alone: a listing rejects on a key the key rules refuse.
+ * An `ObjectStore` on a bucket behind the S3 API. A key written past the store, which the key rules refuse, is listed as foreign and goes with its folder.
  *
  * An etag is the bucket's own: for an object put in one piece, a hash of the bytes, which a rewrite of the same bytes keeps; a bucket that encrypts with its own keys may give every write a new one.
  *
@@ -312,6 +317,8 @@ async function requireNoSuchKey(response: Response): Promise<void> {
  */
 export class S3Store implements ObjectStore {
   readonly budget = OUTSIDE_STORE_BUDGET;
+
+  readonly keyBytes = MAX_KEY_BYTES;
 
   readonly #place: S3Place;
 
@@ -397,7 +404,7 @@ export class S3Store implements ObjectStore {
   }
 
   /** Remove up to a thousand keys in one call. */
-  async #deleteBatch(keys: readonly ObjectKey[]): Promise<void> {
+  async #deleteBatch(keys: readonly string[]): Promise<void> {
     const body = new TextEncoder().encode(deleteDocument(keys));
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
     // The bucket takes a batch removal only with the MD5 of its document. The Workers runtime's digest has MD5 and Node's and bun's do not, so the library serves wherever core runs.
@@ -527,12 +534,17 @@ export class S3Store implements ObjectStore {
   }
 
   /**
-   * Remove any number of objects, a thousand per call. Keys that hold none are skipped.
+   * Remove any number of objects, under keys of the store and under foreign keys alike, a thousand per call. Keys that hold none are skipped.
    *
-   * @throws {Error} the bucket kept some of the keys, which the failure names; the calls before may have removed theirs
+   * @throws {Error} the bucket kept some of the keys, which the failure names; the calls before may have removed theirs.
+   *   Or a foreign key holds a character XML leaves out, so no batch removal can name it: every other key went first, and the failure names the ones that stay
    */
-  async deleteMany(keys: readonly ObjectKey[]): Promise<void> {
-    for (let at = 0; at < keys.length; at += DELETE_BATCH) await this.#deleteBatch(keys.slice(at, at + DELETE_BATCH));
+  async deleteMany(keys: readonly ObjectKey[], foreign: readonly ForeignKey[]): Promise<void> {
+    const unnamed = foreign.filter((key) => XML_LEAVES_OUT.test(key));
+    const all = [...keys, ...foreign.filter((key) => !XML_LEAVES_OUT.test(key))];
+    for (let at = 0; at < all.length; at += DELETE_BATCH) await this.#deleteBatch(all.slice(at, at + DELETE_BATCH));
+
+    if (unnamed.length > 0) throw new Error(`a batch removal cannot name ${unnamed.length} foreign keys, which hold a character XML leaves out: ${unnamed.map((key) => JSON.stringify(key)).join(", ")}`);
   }
 
   /**
@@ -542,7 +554,6 @@ export class S3Store implements ObjectStore {
    *
    * @throws {RangeError} `limit` is not a whole number from 1 to `MAX_LIST_LIMIT`
    * @throws {TypeError} `prefix` holds a lone surrogate or is not in NFC
-   * @throws {Error} the bucket holds a key the key rules refuse, other than a folder's marker, a zero-byte object whose key ends in `/`
    */
   async list(options: ListOptions): Promise<ListPage> {
     const limit = checkListOptions(options);
@@ -555,16 +566,10 @@ export class S3Store implements ObjectStore {
     if (!response.ok) throw failure(await refusalOf(response));
 
     const listing = readListing(await response.text());
-    // A folder made in a bucket's console is an empty object whose key ends in `/`, the folder's own marker; no key of the store ends that way, so a listing leaves every such empty object out.
-    // One with bytes in it is no marker: it goes to the key rules like any key, which refuse it, so the listing throws rather than forget it.
-    const objects = listing.entries.flatMap((entry) => {
-      const raw = decodeListed(entry.key);
-
-      return raw.endsWith(FOLDER_END) && entry.size === 0 ? [] : [{ key: listedKey(raw), size: entry.size, etag: unquoted(entry.etag) }];
-    });
+    const read = readListed(listing.entries.map((entry) => ({ key: decodeListed(entry.key), size: entry.size, etag: unquoted(entry.etag) })));
     const folders = listing.folders.map(decodeListed);
-    if (listing.next === undefined) return { objects, folders, more: false };
+    if (listing.next === undefined) return { ...read, folders, more: false };
 
-    return { objects, folders, more: true, cursor: listing.next as ListCursor };
+    return { ...read, folders, more: true, cursor: listing.next as ListCursor };
   }
 }

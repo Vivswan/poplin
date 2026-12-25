@@ -88,8 +88,8 @@ function progressOn(io: Io, plan: PublishPlan): Progress {
 
   return {
     arrived: (file) => {
-      files = Math.min(files + 1, total);
-      bytes = Math.min(bytes + file.size, plan.bytes);
+      files += 1;
+      bytes += file.size;
       io.screen.working(`${heading}: ${files}/${countText(total, "file")}, ${showBytes(bytes)} of ${showBytes(plan.bytes)}`);
     },
     end: (live) => io.screen.rest(live ? heading : undefined),

@@ -28,9 +28,18 @@ function line(changes: Partial<LoadLine> & { readonly cost?: Partial<Cost> } = {
 describe("the bends of a load run", () => {
   test.for<readonly [name: string, lines: readonly LoadLine[], bends: readonly string[]]>([
     ["a cheap request that fails nowhere is no bend", [line()], []],
-    ["50 queries cross the plan", [line({ cost: { queries: 50 } })], ["crosses: 50 queries in one request: the plan answers 50"]],
-    ["40 queries near it", [line({ cost: { queries: 40 } })], ["nears: 40 queries in one request: 10 under the plan's 50"]],
-    ["a row that asks more than the first request did crosses it too", [line({ row: { asked: 3, failed: 0, refused: 0, mean: { ...CHEAP, queries: 50.3 } } })], ["crosses: 51 queries in one request: the plan answers 50"]],
+    ["1,000 calls to the database and the bucket together cross the plan", [line({ cost: { queries: 999 } })], ["crosses: 1,000 calls to the database and the bucket in one request: the plan answers 1,000"]],
+    ["the bucket's calls count with the queries: 998 and 2 cross it", [line({ cost: { queries: 998, bucket: 2 } })], ["crosses: 1,000 calls to the database and the bucket in one request: the plan answers 1,000"]],
+    [
+      "40 queries near it",
+      [line({ cost: { queries: 40 } })],
+      ["nears: 40 queries in one request, 40 being the budget of one: with the bucket's calls, 959 under the plan's 1,000"],
+    ],
+    [
+      "a row that asks more than the first request did crosses it too",
+      [line({ row: { asked: 3, failed: 0, refused: 0, mean: { ...CHEAP, queries: 1000.3 } } })],
+      ["crosses: 1,002 calls to the database and the bucket in one request: the plan answers 1,000"],
+    ],
     ["an owner's request of which 1,000 a day fit is none", [line({ cost: { read: 5000 } })], []],
     ["an owner's request of which fewer fit is one", [line({ cost: { read: 5001 } })], ["a day: 5,001 rows read a request: 999 a day use up the day's 5,000,000 rows read"]],
     [
@@ -59,7 +68,7 @@ describe("the bends of a load run", () => {
       line({ scenario: "graph", size: 100, cost: { read: 37_383 } }),
       line({ scenario: "graph", size: 1000, cost: { read: 37_383 } }),
       line({ scenario: "search", cost: { read: 500_000 } }),
-      line({ scenario: "sweep", cost: { queries: 51 } }),
+      line({ scenario: "sweep", cost: { queries: 1001 } }),
       line({ scenario: "publish", row: { asked: 3, failed: 1, refused: 0, mean: CHEAP }, failure: "503: spent" }),
     ];
 

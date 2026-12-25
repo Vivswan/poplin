@@ -6,7 +6,7 @@ import { type Actor, mayReachSite } from "../../auth/scopes";
 import { COUNT, MOMENT, POSITIVE } from "../../records/fields";
 import { type ManifestFile, UPLOAD_ID, UPLOAD_STATE, type Upload } from "../../records/upload";
 import { contentsOf, type VersionContents } from "../../records/version-contents";
-import { type CallBudget, MAX_LIST_LIMIT, type ObjectStore } from "../../storage/storage";
+import { type CallBudget, MAX_KEY_BYTES, MAX_LIST_LIMIT, type ObjectStore } from "../../storage/storage";
 import { TICKET, TICKETS_PER_CALL, type Ticket, type Tickets } from "../../storage/tickets";
 import { fileKey, removeFiles, sitePrefix, versionPrefix } from "../sites/files";
 import type { Install } from "../records";
@@ -88,28 +88,28 @@ function uploadPrefix(upload: Placed): string {
 }
 
 /**
- * The key of one file an upload declares, built by `fileKey` alone.
+ * The key of one file an upload declares, built by `fileKey` alone. The path passed the store's bound as the upload began, under the widest prefix a site can have, so the key rule alone measures it here.
  *
  * @param path - the path as the manifest names it: a path in the upload's version, or for an import `v<number>/<path>`
  * @returns the key, or why the path is none; an import's path that names no version is `empty`
  */
 export function uploadKey(upload: Placed, path: string): ReturnType<typeof fileKey> {
-  if (upload.plan.kind !== "import") return fileKey(upload.folder, upload.number, path);
+  if (upload.plan.kind !== "import") return fileKey(upload.folder, upload.number, path, MAX_KEY_BYTES);
 
   const [, number, rest] = IMPORTED_PATH.exec(path) ?? [];
   if (number === undefined || rest === undefined) return { ok: false, refusal: "empty" };
 
-  return fileKey(upload.folder, Number(number), rest);
+  return fileKey(upload.folder, Number(number), rest, MAX_KEY_BYTES);
 }
 
 /**
  * Ask for the tickets of some files of an upload.
  *
  * @param files - files the upload's manifest names
- * @returns one ticket a file, in their order, none living past the upload's own end
+ * @returns one ticket a file, in their order, none living past the upload's own end; `undefined` when the upload ends too soon for any ticket to be signed
  * @throws {Error} a file's path is no key of the upload, which no manifest holds
  */
-export function ticketsOf(tickets: Tickets, upload: Upload, files: readonly ManifestFile[]): Promise<readonly Ticket[]> {
+export function ticketsOf(tickets: Tickets, upload: Upload, files: readonly ManifestFile[]): Promise<readonly Ticket[] | undefined> {
   const ticketed = files.map((file) => {
     const key = uploadKey(upload, file.path);
     if (!key.ok) throw new Error(`${JSON.stringify(file.path)} is no key of upload ${upload.id}: ${key.refusal}`);
@@ -130,7 +130,9 @@ export async function begunUpload(install: Pick<Install, "tickets">, upload: Upl
   const begun = { ok: true, upload: uploadObject(upload) } as const;
   if (install.tickets === undefined || manifest.length > TICKETS_PER_CALL) return begun;
 
-  return { ...begun, tickets: [...(await ticketsOf(install.tickets, upload, manifest))] };
+  const tickets = await ticketsOf(install.tickets, upload, manifest);
+
+  return tickets === undefined ? begun : { ...begun, tickets: [...tickets] };
 }
 
 /**

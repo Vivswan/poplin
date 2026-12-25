@@ -48,12 +48,6 @@ async function filesOf(world: World, folder: string): Promise<Record<string, str
   return held;
 }
 
-async function folderOf(world: World, id: string): Promise<string> {
-  const site = await world.install.database.getSite(id as never);
-
-  return site?.folder ?? "";
-}
-
 describe("duplicateSite", () => {
   // Drift: a copy that kept the source's access, public name, or expiry would publish a draft by accident, or vanish with the source's date.
   test("a copy of a public site that expires is private, holds no public name and no expiry, and has its own id, folder, and address with the live version's files", async () => {
@@ -72,7 +66,7 @@ describe("duplicateSite", () => {
       site: { name: "report", access: "private", public_name: null, title: "Q3 sales (copy)", embeddable: false, expires: "never", live_version: 1, files: 5, created: true },
     });
     expect([copied.site.id === source, copied.site.url, named.site.label]).toEqual([false, `https://report--${copied.site.id}-p-poplin.example.com`, `report-draft--${named.site.id}`]);
-    expect(await filesOf(world, await folderOf(world, copied.site.id))).toEqual(await filesOf(world, `${await folderOf(world, source)}/v2`).then((files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [`v1/${path}`, text]))));
+    expect(await filesOf(world, await world.folderOf(copied.site.id))).toEqual(await filesOf(world, `${await world.folderOf(source)}/v2`).then((files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [`v1/${path}`, text]))));
     expect(await getSite(world.install, OWNER, source)).toEqual(before);
     expect([(await world.install.database.getSite(copied.site.id))?.owner, (await world.install.database.getSite(named.site.id))?.owner]).toEqual([OWNER.holder, ADMIN.holder]);
     expect(await world.audit()).toEqual(["create", "publish", "create", "duplicate", "create", "duplicate"]);
@@ -100,10 +94,13 @@ describe("duplicateSite", () => {
   });
 
   // Drift: a site too large for one request is copied over several; a copy listed or served before its last file would be a broken site with a working address.
-  test("a copy of more files than one call copies is no site until the call that copies the last file, and each call goes on from the upload the one before answered", async () => {
+  // A console's marker written into the source's version, or into the copy's folder while it is an upload, is no file of either: a listing that stopped on it would end the copy.
+  test("a copy of more files than one call copies is no site until the call that copies the last file, each call going on from the upload the one before answered, past the markers a console left in either folder", async () => {
     const world = await makeWorld();
     const source = await made(world, OWNER, "report");
     await publishSite(world.install, OWNER, { site: source, files: MANY });
+    const folder = await world.folderOf(source);
+    world.putRaw(`${folder}/v2/`);
     const seen: unknown[] = [];
     let upload: string | undefined;
 
@@ -114,6 +111,8 @@ describe("duplicateSite", () => {
       const listed = await listSites(world.install, ADMIN);
       seen.push([step.site?.live_version ?? null, step.copy.copied, listed.ok ? listed.sites.length : -1]);
       upload = step.copy.upload;
+      const copying = (await world.keys()).find((key) => !key.startsWith(`${folder}/`))?.split("/")[0];
+      if (copying !== undefined) world.putRaw(`${copying}/v1/`);
     }
 
     expect(seen).toEqual([[null, 112, 1], [null, 224, 1], [1, 300, 2]]);

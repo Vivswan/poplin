@@ -12,15 +12,22 @@ import { DAY, makeWorld, NOW, OWNER, PAGE_SHA256, STRANGER, type World } from ".
 /** An upload id no upload has. */
 const NO_UPLOAD = "0000000000000000";
 
-/** A stand-in for whatever hands out an install's tickets: each ticket shows the key, the size and the hash it was asked with, so a test reads what the action passed on. */
-const SHOWN: Tickets = {
-  async issue(upload, files) {
-    return files.map(({ file, key }) => ({ path: file.path, url: `https://files.example.com/${key}`, method: "PUT" as const, headers: { "Content-Length": String(file.size), Hash: file.sha256 }, expires: upload.expires }));
-  },
-};
+/**
+ * A stand-in for whatever hands out an install's tickets: each ticket shows the key, the size and the hash it was asked with, so a test reads what the action passed on.
+ * Like the bucket's signer, it signs nothing for an upload that ends inside the second the ask falls in.
+ */
+function shown(clock: { readonly now: number }): Tickets {
+  return {
+    async issue(upload, files) {
+      if (upload.expires - Math.floor(clock.now / 1000) * 1000 < 1000) return undefined;
+
+      return files.map(({ file, key }) => ({ path: file.path, url: `https://files.example.com/${key}`, method: "PUT" as const, headers: { "Content-Length": String(file.size), Hash: file.sha256 }, expires: upload.expires }));
+    },
+  };
+}
 
 function ticketed(world: World): Install {
-  return { ...world.install, tickets: SHOWN };
+  return { ...world.install, tickets: shown(world.clock) };
 }
 
 /** The paths of a publish of so many pages of four bytes, `index.html` first. */
@@ -83,17 +90,20 @@ describe("the tickets of an upload", () => {
     expect([calls, store.map((spy) => spy.mock.calls.length)]).toEqual([["getUploadFiles"], before]);
   });
 
-  // Drift: a ticket is leave to write one file. One handed to another publisher, for a path nobody declared, or for an upload that is over would be leave to write what no publish holds.
-  test("no ticket is handed out for an upload that is not there, another publisher's, finished, given up or run out, nor when one path of the call is not the manifest's", async () => {
+  // Drift: a ticket is leave to write one file. One handed to another publisher, for a path nobody declared, or for an upload that is over, or as good as over, would be leave to write what no publish holds.
+  test("no ticket for an upload that is not there, another publisher's, finished, given up, run out or ending inside the second asked in, nor for a path the manifest lacks; one asked in the second before gets them", async () => {
     const world = await makeWorld();
     const install = ticketed(world);
     const [open, live, dropped] = [await begun(install, 3), await begun(install, 1), await begun(install, 2)];
+    world.clock.now = NOW + 500;
+    const ending = await begun(install, 4);
+    world.clock.now = NOW;
     await uploadFile(install, OWNER, { upload: live.upload.id, path: "index.html", body: new Blob(["page"]).stream() });
     await finishPublish(install, OWNER, live.upload.id);
     await abandonPublish(install, OWNER, dropped.upload.id);
     const ask = (actor: typeof OWNER, upload: string, paths: readonly string[]): ReturnType<typeof issueTickets> => issueTickets(install, actor, { upload, paths });
 
-    const refused = [
+    const asked = [
       await ask(OWNER, "no id", ["index.html"]),
       await ask(OWNER, NO_UPLOAD, ["index.html"]),
       await ask(STRANGER, open.upload.id, ["index.html"]),
@@ -101,15 +111,19 @@ describe("the tickets of an upload", () => {
       await ask(OWNER, live.upload.id, ["index.html"]),
       await ask(OWNER, dropped.upload.id, ["index.html"]),
     ];
+    world.clock.now = NOW + DAY - 1;
+    asked.push(await ask(OWNER, ending.upload.id, ["index.html"]));
     world.clock.now = NOW + DAY;
-    refused.push(await ask(OWNER, open.upload.id, ["index.html"]));
+    asked.push(await ask(OWNER, ending.upload.id, ["index.html"]), await ask(OWNER, open.upload.id, ["index.html"]));
 
-    expect(refused.map((answer) => (answer.ok ? "tickets" : `${answer.code} ${answer.about}`))).toEqual([
+    expect(asked.map((answer) => (answer.ok ? "tickets" : `${answer.code} ${answer.about}`))).toEqual([
       "bad_argument upload",
       "not_found upload",
       "not_found upload",
       "not_found path",
       "upload_finished upload",
+      "not_found upload",
+      "tickets",
       "not_found upload",
       "not_found upload",
     ]);

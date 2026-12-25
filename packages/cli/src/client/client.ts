@@ -55,8 +55,11 @@ const NEVER_LEFT_PAUSE_MS = 1000;
 /** The line told when a request that never left is tried once more. */
 const TRIED_AGAIN = `No connection to the install: retrying once in ${NEVER_LEFT_PAUSE_MS / 1000} s`;
 
-/** The status another place than the install answers a file it stored nothing of, because its ticket writes once and something is there, or because the bytes are not the ones the ticket binds. */
-const NOT_WRITTEN = 412;
+/** The statuses another place answers a file it holds already (412, by a ticket that writes once) or stored nothing of (400 for other bytes than the ticket binds, 411 for no length). The finish of the upload tells which. */
+const HELD_OR_NOT_STORED: ReadonlySet<number> = new Set([400, 411, 412]);
+
+/** The codes of a request `fetch` broke off because its body was not as long as the `Content-Length` header says: Bun names it on the error, Node on the error's `cause`. Bytes may have left first; whether the place kept a file, the finish tells. */
+const LENGTH_MISMATCH_CODES: ReadonlySet<unknown> = new Set(["ERR_HTTP_CONTENT_LENGTH_MISMATCH", "UND_ERR_REQ_CONTENT_LENGTH_MISMATCH"]);
 
 /** The platform's `fetch`, or a stand-in for it. */
 export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
@@ -119,17 +122,20 @@ type ApiCalls = ReturnType<typeof hc<Api>>["api"];
 /** What is read of an answer here: its status, its headers, and its body. */
 type Raw = Pick<Response, "status" | "headers" | "body">;
 
+/** What the sending of a file by its ticket came to: the answer, or `length-mismatch` for a request `fetch` broke off because the body was not as long as the ticket says. */
+type Sent = Raw | "length-mismatch";
+
 /** The answer of a route whose done request answers JSON of one form. */
 type Answering<Done> = Promise<Raw & { json(): Promise<Done | ApiError> }>;
 
 /**
  * A client of one install. None of its three calls throws.
- *
  * `call` sends the one request `ask` makes of the routes, and answers the route's answer, checked against `form`, or the failure. A form the route's answer does not fit does not compile.
- *
  * `send` sends the bytes of one file of an upload to the address its ticket names, by the ticket's method and with its headers. A ticket that names a path is sent to that path of the install.
  * The token goes with them only to the install's own origin. Any answer in the 200s is the file taken; any other answer of the install is read as `call` reads a refusal.
- * Another place's answer is never read: 412 is a file the place holds already or would not take, which the finish of the upload tells apart, and any other status is `unexpected` with that status, of which 403 is a ticket the place takes no more.
+ * Another place's answer is never read: a 400, a 411, or a 412 is a file the place holds already or would not take, which the finish of the upload tells apart.
+ * Any other status is `unexpected` with that status, of which 403 is a ticket the place takes no more.
+ * A request `fetch` breaks off because the body is not as long as its ticket says is read the same on either route: whether the file arrived, the finish of the upload tells.
  * `download` asks for one stored file of one version of a site. Its bytes are not read here: the caller reads the stream to its end or cancels it, and a read that breaks off throws there.
  */
 export interface Client {
@@ -238,15 +244,26 @@ function codeOf(error: unknown): unknown {
 /**
  * Read the answer of another place than the install to a file sent by its ticket, by its status alone: what the place writes is its own, and is not passed on.
  *
- * A 412 is taken as the file sent: the place tells a file it holds already from bytes it would not take by no status, and the install says which as the upload is finished.
+ * A 400, a 411, and a 412 are taken as the file sent: the place holds the file already, or stored nothing of it, and the install says which as the upload is finished.
  */
 async function readElsewhere(response: Raw): Promise<Called<undefined>> {
   const { status } = response;
   await response.body?.cancel().catch(() => undefined);
 
-  if ((status >= OK && status < REDIRECT) || status === NOT_WRITTEN) return { ok: true, value: undefined };
+  if ((status >= OK && status < REDIRECT) || HELD_OR_NOT_STORED.has(status)) return { ok: true, value: undefined };
 
   return failed({ kind: "unexpected", status, ...waitOf(response) });
+}
+
+/**
+ * Read what the sending of a file by its ticket came to: the install's answer as `readSent` reads it, another place's as `readElsewhere` does.
+ *
+ * A request broken off for its length is taken as the file sent on either route: whether the file arrived, the finish of the upload tells, and one it finds missing goes again, read anew.
+ */
+function readPut(sent: Sent, own: boolean, address: string): Promise<Called<undefined>> {
+  if (sent === "length-mismatch") return Promise.resolve({ ok: true, value: undefined });
+
+  return own ? readSent(sent, address) : readElsewhere(sent);
 }
 
 /** The media type a header holds percent-encoded; `undefined` for a header that is absent or is no such text. */
@@ -323,10 +340,10 @@ export function createClient(options: ClientOptions): Client {
     return pRetry(attempt, { retries: 1, minTimeout: 0, signal, shouldRetry: again });
   };
 
-  const ask = async <Done>(
+  const ask = async <Done, Answer = Raw>(
     patienceMs: number,
-    send: (api: ApiCalls, signal: AbortSignal) => Promise<Raw>,
-    read: (response: Raw) => Promise<Called<Done>>,
+    send: (api: ApiCalls, signal: AbortSignal) => Promise<Answer>,
+    read: (answer: Answer) => Promise<Called<Done>>,
     again?: "repeatable",
     address: string = options.server,
   ): Promise<Called<Done>> => {
@@ -358,11 +375,19 @@ export function createClient(options: ClientOptions): Client {
     const place = new URL(ticket.url, options.server);
     // The token is for the install alone: a ticket that names another place is sent with its own headers and nothing of the login.
     const own = place.origin === new URL(options.server).origin;
-    const sent = own && options.token !== undefined ? { ...ticket.headers, Authorization: `Bearer ${options.token}` } : ticket.headers;
-    // A stream is sent as it is read, which the request must say.
-    const put = (signal: AbortSignal): Promise<Raw> => options.fetch(place.href, { method: ticket.method, headers: sent, body, duplex: "half", redirect: "manual", signal } as RequestInit);
+    const headers = own && options.token !== undefined ? { ...ticket.headers, Authorization: `Bearer ${options.token}` } : ticket.headers;
+    const put = async (signal: AbortSignal): Promise<Sent> => {
+      try {
+        // A stream is sent as it is read, which the request must say.
+        return await options.fetch(place.href, { method: ticket.method, headers, body, duplex: "half", redirect: "manual", signal } as RequestInit);
+      } catch (error) {
+        if (!LENGTH_MISMATCH_CODES.has(codeOf(error))) throw error;
 
-    return ask(FILE_TIMEOUT_MS, (_api, signal) => put(signal), own ? (response) => readSent(response, place.origin) : readElsewhere, undefined, place.origin);
+        return "length-mismatch";
+      }
+    };
+
+    return ask(FILE_TIMEOUT_MS, (_api, signal) => put(signal), (sent) => readPut(sent, own, place.origin), undefined, place.origin);
   };
 
   const download: Client["download"] = ({ site, version, path }) => {

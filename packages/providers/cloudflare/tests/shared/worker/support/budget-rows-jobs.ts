@@ -176,8 +176,8 @@ export const JOBS_ROWS: readonly BudgetRow[] = [
   },
   {
     group: BACKGROUND,
-    name: "a job's step: giving up a copy whose round failed five times",
-    // The step after the last retry: the copy's files, 113 of them, are listed and removed, and the problem is noted.
+    name: "a job's step: giving up a copy whose round failed at all six attempts",
+    // The step after the last attempt: the copy's files, 113 of them, are listed and removed, and the problem is noted.
     arrange: async (stage) => {
       const { job } = await begunCopy(stage);
 

@@ -22,7 +22,7 @@ import { type ManifestFile, mintUploadId, parseUploadId, UPLOAD_ID, type Upload,
 import { dayOf } from "../../records/views";
 import { type CallBudget, MAX_LIST_LIMIT, type ObjectStore, REMOVAL_CALLS_PER_PAGE } from "../../storage/storage";
 import { abandonPublish } from "../publish/abandon-publish";
-import { checkCount, checkManifest, refuseFull, roomUnder, type UploadLimits } from "../publish/begin-publish";
+import { checkCount, checkManifest, publishRules, refuseFull, roomUnder, type UploadLimits } from "../publish/begin-publish";
 import { cutTitle, defaultExpiry, MAX_TITLE_LENGTH } from "./changes";
 import { fileKey, versionPrefix } from "./files";
 import { finishPublish, PUBLISHED_SITE } from "../publish/finish-publish";
@@ -195,7 +195,7 @@ async function beginCopy(
   // A publish that went live since the site was read may be removing this version: a listing that is not the whole version is no source.
   if (manifest.length !== live?.files) return refuse("no_such_version");
 
-  const listed = checkManifest(manifest, { ...UNBOUNDED, perPublish: settings.max_files_per_publish });
+  const listed = checkManifest(manifest, { ...UNBOUNDED, perPublish: settings.max_files_per_publish }, publishRules(install.store));
   if (!listed.ok) return listed;
 
   if (listed.bytes !== live.bytes) return refuse("no_such_version");
@@ -261,7 +261,7 @@ function failBatch(batch: Batch, failure: unknown): void {
 /** Copy one file of the source's version to the copy's folder, with the media type and the hash the source holds. A source that no longer holds it ends the batch, and so does a write the store did not keep. */
 async function copyFile(install: Install, upload: CopyUpload, path: string, batch: Batch): Promise<void> {
   const { from: source } = upload.plan;
-  const from = fileKey(source.folder, source.number, path);
+  const from = fileKey(source.folder, source.number, path, install.store.keyBytes);
   const to = uploadKey(upload, path);
   if (!from.ok || !to.ok) throw new Error("a path of the copied version is no key of its upload");
 

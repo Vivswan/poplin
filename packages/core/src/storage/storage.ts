@@ -8,8 +8,8 @@ import { compareUint8Arrays, uint8ArrayToBase64 } from "uint8array-extras";
 /** The most objects one `list` call may ask for: no store is asked for a longer page. */
 export const MAX_LIST_LIMIT = 1000;
 
-/** The longest key, in UTF-8 bytes: a length every store accepts. */
-const MAX_KEY_BYTES = 1024;
+/** The longest key a bucket takes, in UTF-8 bytes: the `keyBytes` of a store no folder takes a share of. A store's own bound is its `keyBytes`. */
+export const MAX_KEY_BYTES = 1024;
 
 /** What one page of a removal costs the store: a `list` and a `deleteMany`. Whatever reserves calls for a removal counts by it. */
 export const REMOVAL_CALLS_PER_PAGE = 2;
@@ -57,6 +57,7 @@ export const HOST_STORE_BUDGET: CallBudget = { pool: "host", request: 250, run: 
 export const OUTSIDE_STORE_BUDGET: CallBudget = { pool: "outside", request: 40, run: 40, removalPages: 3 };
 
 declare const objectKeyBrand: unique symbol;
+declare const foreignKeyBrand: unique symbol;
 declare const etagBrand: unique symbol;
 declare const listCursorBrand: unique symbol;
 
@@ -71,6 +72,13 @@ declare const listCursorBrand: unique symbol;
  * Whatever puts a key in a URL percent-encodes each segment, so no other escape can change the path.
  */
 export type ObjectKey = string & { readonly [objectKeyBrand]: true };
+
+/**
+ * A key a bucket lists that the key rules refuse: one written past the store, by a console or another tool. Only a listing makes one, and only `deleteMany` takes one, so the folder it sits in can still be emptied.
+ *
+ * A console's folder is one: an empty object whose key ends in `/`, which the rules refuse as an empty segment.
+ */
+export type ForeignKey = string & { readonly [foreignKeyBrand]: true };
 
 /**
  * A store's name for the bytes of one object, unquoted. Only a store makes one.
@@ -88,8 +96,15 @@ type KeyRefusal = "empty" | "too-long" | "bad-character" | "noncharacter" | "not
 /** A parsed key, or the first rule the string breaks. */
 export type CheckedKey = { readonly ok: true; readonly key: ObjectKey } | { readonly ok: false; readonly refusal: KeyRefusal };
 
+/** What a bucket says of one object it lists, under the key as the bucket holds it: what a store reads the objects and the foreign keys of a page from. */
+export interface ListedObject {
+  readonly key: string;
+  readonly size: number;
+  readonly etag: Etag;
+}
+
 /** What a listing tells about an object: enough to count its bytes and to delete it. */
-export interface ObjectSummary {
+interface ObjectSummary {
   /** The whole key, never the part after a listing prefix. */
   readonly key: ObjectKey;
 
@@ -175,7 +190,7 @@ export interface ListOptions {
 /**
  * One page of a listing.
  *
- * Order: `objects` ascend by the UTF-8 bytes of their keys, which is code point order, within a page and from one page to the next. `folders` ascend the same way.
+ * Order: `objects` ascend by the UTF-8 bytes of their keys, which is code point order, within a page and from one page to the next. `foreign` and `folders` ascend the same way, each among themselves.
  *
  * A page may hold fewer objects than the limit, even none, while more remain: only `more` says whether to go on.
  *
@@ -185,12 +200,22 @@ export type ListPage = {
   /** The objects of the page, each by its whole key, in UTF-8 byte order. */
   readonly objects: readonly ObjectSummary[];
 
+  /** The keys under the prefix the key rules refuse, written past the store. A shallow listing folds one inside a folder into that folder, as it folds an object. */
+  readonly foreign: readonly ForeignKey[];
+
   /** The folders of a shallow listing, each as the prefix of every key in it, its last `/` included. Empty for any other listing. */
   readonly folders: readonly string[];
 } & ({ readonly more: false } | { readonly more: true; readonly cursor: ListCursor });
 
 /** One row of a listing answered from memory: an object, or a folder of a shallow listing. `last` is the last key the row stands for, which the following page goes on after. */
-type HeldRow = { readonly last: string } & ({ readonly object: ObjectSummary } | { readonly folder: string });
+type HeldRow = { readonly last: string } & ({ readonly object: ListedObject } | { readonly folder: string });
+
+/** One page of what a store holds in memory, as a bucket answers it: the objects of the page under the keys as held, the folders of a shallow listing, and the cursor of the page after it, `undefined` on the last. */
+export interface HeldPage {
+  readonly listed: readonly ListedObject[];
+  readonly folders: readonly string[];
+  readonly next: ListCursor | undefined;
+}
 
 /**
  * The most calls a store may be asked in one piece of work, as the store declares it from what its host allows. Whatever pages its calls reads its bound here, and nowhere else.
@@ -221,6 +246,9 @@ export interface ObjectStore {
   /** The most calls the store takes from one request, one run, and one removal. */
   readonly budget: CallBudget;
 
+  /** The longest key, in UTF-8 bytes: `MAX_KEY_BYTES` at a bucket, less its folder's prefix under `withPrefix`. Whatever measures a path against the store reads its bound here, and nowhere else. */
+  readonly keyBytes: number;
+
   /** Read what the store keeps about an object, without its bytes. */
   head(key: ObjectKey): Promise<HeadResult>;
 
@@ -239,11 +267,11 @@ export interface ObjectStore {
   /** Remove an object. A key that holds none is not an error. */
   delete(key: ObjectKey): Promise<void>;
 
-  /** Remove any number of objects. Keys that hold none are skipped, and a rejection may leave some removed. */
-  deleteMany(keys: readonly ObjectKey[]): Promise<void>;
+  /** Remove any number of objects: ones under keys of the store, and ones under foreign keys a listing named. Keys that hold none are skipped, and a rejection may leave some removed. */
+  deleteMany(keys: readonly ObjectKey[], foreign: readonly ForeignKey[]): Promise<void>;
 
   /**
-   * List one page of the keys that start with a prefix.
+   * List one page of the keys that start with a prefix. A key the key rules refuse is a foreign key of the page, never an object of it.
    *
    * @throws {RangeError} `limit` is not a whole number from 1 to `MAX_LIST_LIMIT`
    * @throws {TypeError} `prefix` holds a lone surrogate or is not in NFC
@@ -279,15 +307,33 @@ function requireWellFormed(text: string, what: string): void {
 }
 
 /**
+ * Measure a text as every store measures a key.
+ *
+ * @returns how many bytes the text takes in UTF-8
+ */
+export function byteLength(text: string): number {
+  return UTF8.encode(text).length;
+}
+
+/**
+ * Decide whether a text fits in so many UTF-8 bytes. A text short enough to fit however its characters encode is not encoded to be measured.
+ *
+ * @returns `true` when `byteLength(text)` is at most `bytes`
+ */
+export function fitsBytes(text: string, bytes: number): boolean {
+  return text.length * MAX_BYTES_PER_UNIT <= bytes || byteLength(text) <= bytes;
+}
+
+/**
  * Decide whether a string is an object key. This is the one place the key rules are enforced.
  *
+ * @param keyBytes - the most bytes the key may have: the store's `keyBytes` for a key new to one store, or `MAX_KEY_BYTES`, the key rule alone, when left out
  * @returns the key, or the first rule it breaks
  */
-export function parseObjectKey(raw: string): CheckedKey {
+export function parseObjectKey(raw: string, keyBytes: number = MAX_KEY_BYTES): CheckedKey {
   if (raw.length === 0) return { ok: false, refusal: "empty" };
 
-  // A key this short fits however its characters encode, so only a longer one is encoded to be measured.
-  if (raw.length * MAX_BYTES_PER_UNIT > MAX_KEY_BYTES && UTF8.encode(raw).length > MAX_KEY_BYTES) return { ok: false, refusal: "too-long" };
+  if (!fitsBytes(raw, keyBytes)) return { ok: false, refusal: "too-long" };
 
   if (UNSTORABLE_CHARACTER.test(raw)) return { ok: false, refusal: "bad-character" };
 
@@ -303,15 +349,21 @@ export function parseObjectKey(raw: string): CheckedKey {
 }
 
 /**
- * Read a key a bucket lists as a key of the store. A bucket the store did not write to alone may hold one the key rules refuse, which no key of the product can name.
+ * Read the objects a bucket listed as the objects and the foreign keys of a page: a key the rules refuse, which no key of the product can name, is foreign. This is the one place a listed key is judged.
  *
- * @throws {Error} the key rules refuse the key
+ * @param listed - what the bucket listed, in its order, which each answer keeps
  */
-export function listedKey(raw: string): ObjectKey {
-  const parsed = parseObjectKey(raw);
-  if (!parsed.ok) throw new Error(`the bucket holds a key this store could not have written (${parsed.refusal}): ${JSON.stringify(raw)}`);
+export function readListed(listed: Iterable<ListedObject>): Pick<ListPage, "objects" | "foreign"> {
+  const objects: ObjectSummary[] = [];
+  const foreign: ForeignKey[] = [];
 
-  return parsed.key;
+  for (const { key, size, etag } of listed) {
+    const parsed = parseObjectKey(key);
+    if (parsed.ok) objects.push({ key: parsed.key, size, etag });
+    else foreign.push(key as ForeignKey);
+  }
+
+  return { objects, foreign };
 }
 
 /**
@@ -442,7 +494,7 @@ function compareKeys(left: string, right: string): number {
 }
 
 /** Fold sorted objects into the rows of one level under a prefix: an object right under it is a row, and the objects of one folder, which stand together, are one. */
-function levelRows(sorted: readonly ObjectSummary[], prefix: string): HeldRow[] {
+function levelRows(sorted: readonly ListedObject[], prefix: string): HeldRow[] {
   const rows: HeldRow[] = [];
 
   for (const object of sorted) {
@@ -463,37 +515,52 @@ function levelRows(sorted: readonly ObjectSummary[], prefix: string): HeldRow[] 
 }
 
 /**
- * Answer a listing from everything a store holds in memory. Every implementation that holds its objects there lists by it, so each pages a level alike.
+ * Page everything a store holds in memory as a bucket would, before its keys are judged. A bucket in memory answers by it, so that it lists a key written past the store as a bucket does.
  *
  * A cursor is the last key its page stands for: the key of its last object, or the last key in its last folder.
  *
- * @param held - what the store keeps about each object, in any order; an object may hold more than its summary, and its summary alone is answered
+ * @param held - what the store keeps about each object, in any order; an object may hold more than its listing, and its listing alone is answered
  * @returns the page, always as full as the limit allows
  * @throws {TypeError} `checkListOptions` refused the prefix
  * @throws {RangeError} `checkListOptions` refused the limit
  */
-export function listHeld(held: Iterable<ObjectSummary>, options: ListOptions): ListPage {
+export function pageHeld(held: Iterable<ListedObject>, options: ListOptions): HeldPage {
   const limit = checkListOptions(options);
   const { prefix, cursor } = options;
-  const listed = [...held].filter(({ key }) => key.startsWith(prefix) && (cursor === undefined || compareKeys(key, cursor) > 0));
-  listed.sort((left, right) => compareKeys(left.key, right.key));
+  const sorted = [...held].filter(({ key }) => key.startsWith(prefix) && (cursor === undefined || compareKeys(key, cursor) > 0));
+  sorted.sort((left, right) => compareKeys(left.key, right.key));
 
-  const rows: readonly HeldRow[] = options.shallow === true ? levelRows(listed, prefix) : listed.map((object) => ({ last: object.key, object }));
+  const rows: readonly HeldRow[] = options.shallow === true ? levelRows(sorted, prefix) : sorted.map((object) => ({ last: object.key, object }));
   const page = rows.slice(0, limit);
-  const objects = page.flatMap((row) => ("object" in row ? [{ key: row.object.key, size: row.object.size, etag: row.object.etag }] : []));
+  const listed = page.flatMap((row) => ("object" in row ? [{ key: row.object.key, size: row.object.size, etag: row.object.etag }] : []));
   const folders = page.flatMap((row) => ("folder" in row ? [row.folder] : []));
   const last = page.at(-1);
-  if (last === undefined || rows.length <= limit) return { objects, folders, more: false };
+  if (last === undefined || rows.length <= limit) return { listed, folders, next: undefined };
 
-  return { objects, folders, more: true, cursor: last.last as ListCursor };
+  return { listed, folders, next: last.last as ListCursor };
 }
 
 /**
- * Remove the objects under a folder, a page at a time, for at most `maxPages` pages. A page costs two store calls: one `list` and one `deleteMany`.
+ * Answer a listing from everything a store holds in memory: the page `pageHeld` gives, its keys read by `readListed`. Every implementation that holds its objects there lists by it, so each pages a level alike.
+ *
+ * @param held - what the store keeps about each object, in any order, as `pageHeld` takes it
+ * @throws {TypeError} `checkListOptions` refused the prefix
+ * @throws {RangeError} `checkListOptions` refused the limit
+ */
+export function listHeld(held: Iterable<ListedObject>, options: ListOptions): ListPage {
+  const page = pageHeld(held, options);
+  const read = readListed(page.listed);
+  if (page.next === undefined) return { ...read, folders: page.folders, more: false };
+
+  return { ...read, folders: page.folders, more: true, cursor: page.next };
+}
+
+/**
+ * Remove everything under a folder, foreign keys included, a page at a time, for at most `maxPages` pages. A page costs two store calls: one `list` and one `deleteMany`.
  *
  * @param prefix - the folder, ending in `/`, so that `blog/` never reaches into `blog2/`
  * @param maxPages - the most pages to walk, a whole number from 1
- * @returns how many objects the pages held, and whether the page limit stopped the walk with objects left; a caller calls again, in a later request, while `more` is true
+ * @returns how many keys the pages held, objects and foreign keys together, and whether the page limit stopped the walk with keys left; a caller calls again, in a later request, while `more` is true
  * @throws {TypeError} `prefix` does not end in `/`, or `list` refuses it
  * @throws {RangeError} `maxPages` is not a whole number from 1
  */
@@ -506,8 +573,11 @@ export async function deletePrefix(store: ObjectStore, prefix: string, maxPages:
   let page = await store.list({ prefix });
 
   for (let walked = 1; ; walked += 1) {
-    await store.deleteMany(page.objects.map((object) => object.key));
-    removed += page.objects.length;
+    await store.deleteMany(
+      page.objects.map((object) => object.key),
+      page.foreign,
+    );
+    removed += page.objects.length + page.foreign.length;
 
     if (!page.more) return { removed, more: false };
 

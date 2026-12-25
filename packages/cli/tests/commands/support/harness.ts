@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { type ApiInstall, type LayoutInput, answered, ORIGIN, openApi } from "../../../../app/tests/api/support/install";
+import type { ObjectKey } from "../../../../core/src/storage/storage";
 import type { Io } from "../../../src/commands/records";
 import { run } from "../../../src/commands/run";
 import { plainScreen } from "../../../src/local/screen";
@@ -228,4 +229,28 @@ export async function published(bench: Bench, name: string, pages: Readonly<Reco
   const made = jsonOf(await bench.run(`${folderOf(name, pages)} ${flags} --json`));
 
   return (made.site as { label: string }).label;
+}
+
+/**
+ * Lose stored files at the first finish, as a store that dropped them after their upload would: the install then finds them missing, and the command sends them again.
+ *
+ * @param endings - the ends of the lost files' keys, such as their names
+ */
+export function loseAtFirstFinish(bench: Bench, ...endings: string[]): void {
+  let dropped = false;
+
+  bench.hook = async (request) => {
+    if (dropped || request.method !== "POST" || !request.url.endsWith("/finish")) return undefined;
+
+    dropped = true;
+    const keys = await bench.install.keys();
+    for (const ending of endings) {
+      const key = keys.find((stored) => stored.endsWith(ending));
+      if (key === undefined) throw new Error(`no stored key ends with ${JSON.stringify(ending)}`);
+
+      await bench.install.store.delete(key as ObjectKey);
+    }
+
+    return undefined;
+  };
 }

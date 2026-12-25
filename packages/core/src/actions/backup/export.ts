@@ -52,8 +52,8 @@ export const EXPORTED_SITES = v.object({ format: v.number(), sites: v.pipe(v.arr
 /** What the export of one site answers, by the keys a client reads of the site. */
 export const EXPORTED_SITE = v.object({ format: v.number(), site: STORED_SITE });
 
-/** What a page of one version's files answers: each file's path and length, and what `cursor` takes to get the following page. */
-export const EXPORTED_FILES = v.object({ files: v.pipe(v.array(v.object({ path: v.string(), size: COUNT })), v.readonly()), next: v.optional(v.string()) });
+/** What a page of one version's files answers: each file's path and length, how many objects under keys no publish writes the page leaves out, and what `cursor` takes to get the following page. */
+export const EXPORTED_FILES = v.object({ files: v.pipe(v.array(v.object({ path: v.string(), size: COUNT })), v.readonly()), foreign: COUNT, next: v.optional(v.string()) });
 
 /** Each member of a union without one key, so a field only some members have stays with them. */
 type Without<Value, Key extends PropertyKey> = Value extends unknown ? Omit<Value, Key> : never;
@@ -161,7 +161,7 @@ export async function exportSite(
  * List one page of the files one kept version of a site holds, from the store: one listing a call.
  *
  * @param request - `site` is a reference to the site and `version` one of its kept versions; `limit` is 1 to 1000; `cursor` is the `next` of the page before, of the same site and version
- * @returns each file's path in the version and its length, or `no_such_version` for a version the site does not keep
+ * @returns each file's path in the version and its length, with a count of the objects under keys no publish writes, which a backup cannot hold, or `no_such_version` for a version the site does not keep
  * @throws {Error} the store failed, or refused the cursor
  */
 export async function exportFiles(
@@ -183,9 +183,9 @@ export async function exportFiles(
   const paging = cursor === undefined ? {} : { cursor: cursor as ListCursor };
   const page = await install.store.list({ prefix, limit, ...paging });
   const files = page.objects.map((object) => ({ path: object.key.slice(prefix.length), size: object.size }));
-  if (!page.more) return { ok: true, files };
+  if (!page.more) return { ok: true, files, foreign: page.foreign.length };
 
-  return { ok: true, files, next: page.cursor };
+  return { ok: true, files, foreign: page.foreign.length, next: page.cursor };
 }
 
 /**
@@ -205,7 +205,7 @@ export async function exportFile(
   const reached = await reachVersion(install, actor, request);
   if (!reached.ok) return reached;
 
-  const key = fileKey(reached.site.folder, request.version, request.path);
+  const key = fileKey(reached.site.folder, request.version, request.path, install.store.keyBytes);
   if (!key.ok) return refuse("not_found", "path");
 
   const read = await install.store.read(key.key);

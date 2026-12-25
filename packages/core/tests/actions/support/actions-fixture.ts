@@ -8,8 +8,10 @@ import type { TokenId } from "../../../src/auth/tokens";
 import { publishSite } from "../../../src/actions/publish/publish";
 import { signedBy } from "../../../src/actions/access/reach";
 import type { Install } from "../../../src/actions/records";
+import type { SqlDriver } from "../../../src/database/driver";
 import { openDatabase } from "../../../src/database/open";
 import { defaultSettings, type SettingValues } from "../../../src/records/settings";
+import type { SiteId } from "../../../src/sites/ids";
 import { MemoryStore } from "../../../src/storage/memory";
 import { sha256Of } from "../../../src/storage/storage";
 import { BunSqliteDriver } from "../../database/support/bun-sqlite-driver";
@@ -41,7 +43,10 @@ interface Faults {
   failRemoval?: boolean;
 }
 
-/** One install, with what a test reads back from it: `written` is how many rows the database has inserted, changed, and removed since it was opened. */
+/**
+ * One install, with what a test reads back from it: `written` is how many rows the database has inserted, changed, and removed since it was opened.
+ * `putRaw` stores an empty object under any key, as a console or another tool writes into the bucket past the store, and `folderOf` is the folder a site's files sit under, by the site's id.
+ */
 export interface World {
   readonly install: Install;
   readonly faults: Faults;
@@ -49,6 +54,8 @@ export interface World {
   readonly keys: () => Promise<string[]>;
   readonly audit: () => Promise<unknown[]>;
   readonly written: () => Promise<number>;
+  readonly putRaw: (key: string) => void;
+  readonly folderOf: (id: string) => Promise<string>;
 }
 
 /** What an action answered as a dry run, how many rows that dry run wrote, and what the run after it answered. */
@@ -88,18 +95,21 @@ function breakStore(store: MemoryStore, faults: Faults): MemoryStore["list"] {
     return write(...parameters);
   });
   const deleteMany = store.deleteMany.bind(store);
-  spyOn(store, "deleteMany").mockImplementation((keys) => {
+  spyOn(store, "deleteMany").mockImplementation((keys, foreign) => {
     if (faults.failRemoval === true) return Promise.reject(new Error("the store is down"));
 
-    return deleteMany(keys);
+    return deleteMany(keys, foreign);
   });
 
   return list;
 }
 
-/** A fresh install with the default settings, `overrides` laid over them. */
-export async function makeWorld(overrides: Partial<SettingValues> = {}): Promise<World> {
-  const driver = new BunSqliteDriver();
+/**
+ * A fresh install with the default settings, `overrides` laid over them.
+ *
+ * @param driver - the database's driver, bun's in memory unless a case needs another; `written` counts on bun's one connection, and throws under any other driver
+ */
+export async function makeWorld(overrides: Partial<SettingValues> = {}, driver: SqlDriver = new BunSqliteDriver()): Promise<World> {
   const opened = await openDatabase(driver, NOW);
   if (opened.kind !== "open") throw new Error(`the fixture database did not open: ${opened.kind}`);
 
@@ -123,9 +133,20 @@ export async function makeWorld(overrides: Partial<SettingValues> = {}): Promise
     faults,
     clock,
     keys: async () => (await list({ prefix: "" })).objects.map((object) => object.key),
+    putRaw: (key) => store.putRaw(key, new Uint8Array(0)),
+    folderOf: async (id) => {
+      const site = await opened.database.getSite(id as SiteId);
+      if (site === undefined) throw new Error(`the fixture holds no site ${id}`);
+
+      return site.folder;
+    },
     // The first entry is the settings of the new install.
     audit: async () => (await driver.batch([{ sql: "SELECT action FROM audit WHERE seq > 1 ORDER BY seq", params: [] }]))[0]?.rows.map((row) => row.action) ?? [],
-    written: async () => Number((await driver.batch([{ sql: "SELECT total_changes() AS rows", params: [] }]))[0]?.rows[0]?.rows),
+    written: async () => {
+      if (!(driver instanceof BunSqliteDriver)) throw new Error("the rows written are counted on bun's one connection alone");
+
+      return Number((await driver.batch([{ sql: "SELECT total_changes() AS rows", params: [] }]))[0]?.rows[0]?.rows);
+    },
   };
 }
 

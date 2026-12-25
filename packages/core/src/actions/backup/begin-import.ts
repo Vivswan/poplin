@@ -7,12 +7,13 @@ import { parsePublicName } from "../../names/names";
 import { POSITIVE } from "../../records/fields";
 import { mintSiteFolder, type Site, siteFromRow, siteToRow } from "../../records/site";
 import { MANIFEST_FILE, type ManifestFile, mintUploadId, type Upload, type UploadPlan } from "../../records/upload";
-import { checkManifest, ENTRY_PAGE, refuseFull, roomUnder, type UploadLimits } from "../publish/begin-publish";
+import type { ObjectStore } from "../../storage/storage";
+import { checkManifest, ENTRY_PAGE, publishRules, refuseFull, roomUnder, type UploadLimits } from "../publish/begin-publish";
 import { PAGE_TITLE_TEXT, TITLE_TEXT } from "../sites/changes";
 import { BACKUP_FORMAT, type ExportedSite } from "./export";
 import { enterInstall } from "../access/reach";
 import { type Install, type Refused, refuse } from "../records";
-import { type BegunUpload, begunUpload, uploadKey } from "../publish/uploads";
+import { type BegunUpload, begunUpload } from "../publish/uploads";
 
 /** An import bounded by nothing but the install's own limits. */
 const UNBOUNDED: UploadLimits = { fileBytes: Number.MAX_SAFE_INTEGER, files: Number.MAX_SAFE_INTEGER };
@@ -87,15 +88,23 @@ function readSite(sent: v.InferOutput<typeof SENT_SITE>, folder: Site["folder"])
 }
 
 /**
- * Check the declared files: each sits under a version the site keeps, every version has its entry page, and each version's files are as many and as long as its record says.
+ * Check the declared files: each sits under a version the site keeps, at a path a publish into the store takes, every version has its entry page, and each version's files are as many and as long as its record says.
  *
  * One version may declare as many files as one publish; all of them together are bounded as one upload's manifest is, and by `max_files_per_publish`.
+ *
+ * @param store - where the files go, whose `keyBytes` bounds a path as it bounds a publish's: no path is stored that a later publish or copy of the site would refuse
  */
-function checkFiles(placed: Placed & { readonly site: Site }, files: readonly ManifestFile[], bounds: Parameters<typeof checkManifest>[1]): { readonly ok: true } | Refused<"bad_argument" | "bad_path" | "no_index" | "too_large"> {
-  const { versions } = placed.site;
+function checkFiles(
+  site: Site,
+  files: readonly ManifestFile[],
+  bounds: Parameters<typeof checkManifest>[1],
+  store: Pick<ObjectStore, "keyBytes">,
+): { readonly ok: true } | Refused<"bad_argument" | "bad_path" | "no_index" | "too_large"> {
+  const { versions } = site;
   const prefixes = versions.map((version) => `v${version.number}/`);
+  const rules = publishRules(store);
   const listed = checkManifest(files, { ...bounds, files: UNBOUNDED.files }, {
-    isStorable: (path) => prefixes.some((prefix) => path.startsWith(prefix)) && uploadKey(placed, path).ok,
+    isStorable: (path) => prefixes.some((prefix) => path.startsWith(prefix) && rules.isStorable(path.slice(prefix.length))),
     entries: prefixes.map((prefix) => `${prefix}${ENTRY_PAGE}`),
   });
   if (!listed.ok) return listed;
@@ -155,7 +164,7 @@ export async function beginImport(
 
   const { files } = asked.output;
   const placed: Placed = { folder, number: 1, plan: { kind: "import", site: read.row } };
-  const checked = checkFiles({ ...placed, site: read.site }, files, { ...limits, perPublish: entered.settings.max_files_per_publish });
+  const checked = checkFiles(read.site, files, { ...limits, perPublish: entered.settings.max_files_per_publish }, install.store);
   if (!checked.ok) return checked;
 
   const conflict = await findConflict(install, read.site);

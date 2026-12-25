@@ -22,6 +22,7 @@
     "live:converge": "bun scripts/live/converge.ts",
     "live:suite": "bun scripts/live/suite.ts",
     "live:reset": "bun scripts/live/reset.ts",
+    "live:retry-probe": "bun scripts/live/retry-probe.ts",
     "live:upgrade-builds": "bun migrations/older-build.ts",
     "live:upgrade": "bun migrations/upgrade.ts"
   },

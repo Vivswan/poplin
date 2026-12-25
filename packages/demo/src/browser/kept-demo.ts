@@ -7,9 +7,9 @@ import type { SqlJsStatic } from "sql.js";
 import type { ClientFiles } from "../../../app/src/console/shell";
 import { insidePath } from "../preview/addresses/base";
 import { createPreview } from "../preview/preview";
+import { MemoryStore, type SavedStore } from "../../../core/src/storage/memory";
 import type { RealSites } from "../preview/world/real-sites";
 import type { Samples } from "../preview/world/seed";
-import { KeptStore, type SavedStore } from "./kept-store";
 import { SqlJsDriver } from "./sqljs-driver";
 
 /** The installs the demo opens, at its start and again at every reset: the seeded one, then the one that holds nothing. */
@@ -75,7 +75,7 @@ interface KeptDemo {
 /** What one install is opened over, as lists a reset begins anew. */
 interface Held {
   readonly databases: SqlJsDriver[];
-  readonly stores: KeptStore[];
+  readonly stores: MemoryStore[];
 }
 
 /** The databases of the installs before the last reset. A request that began before that reset may still read them, so they are closed at the reset after it. */
@@ -133,7 +133,7 @@ export async function openKeptDemo(host: KeptHost): Promise<KeptDemo> {
     secrets: saved?.secrets,
     real: host.real,
     openDriver,
-    openStore: () => held(now.stores, new KeptStore(left.stores.shift())),
+    openStore: () => held(now.stores, new MemoryStore(left.stores.shift())),
   });
 
   return {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,10 +6,30 @@ import { isDeepStrictEqual } from "node:util";
 
 import { answered, type LayoutInput, ORIGIN } from "../../../../app/tests/api/support/install";
 import { planPublish } from "../../../src/commands/sites/publish";
-import { type Bench, cleanUp, folderOf, jsonOf, openBench, stateOf } from "../support/harness";
+import { type Bench, cleanUp, folderOf, jsonOf, loseAtFirstFinish, openBench, type Ran, stateOf } from "../support/harness";
 
 /** The pages of the fixture site. The test install takes files of at most 64 bytes. */
 const PAGES = { "index.html": "<title>Field notes</title><h1>notes</h1>", "css/site.css": "body{}", ".env": "KEY=1" };
+
+/** The progress line once both files of the fixture site were told arrived. */
+const ALL_SENT = "Publishing notes: 2/2 files, 46 B of 46 B";
+
+/** The line of a rest the install asked a second for, as the progress line shows it. */
+const RESTING = "Rate limited by the install: resuming in 1 s (Ctrl-C cancels)";
+
+/** The line of the first retry pause of the fixture's stylesheet, with each pause stretched by half, as the progress line shows it. */
+const RETRYING = "Retrying css/site.css in 2 s, attempt 2 of 4 (Ctrl-C cancels)";
+
+/** A file that meets a rest or a retry pause: the files the first finish lost, the request the fault answers, and what the progress line shows at the end of the pause, as the second finish begins, and at the end. */
+interface Paused {
+  readonly lost: readonly string[];
+  readonly meets: (bench: Bench, request: Request) => boolean;
+  readonly answer: () => Response;
+  readonly waits: readonly number[];
+  readonly during: string;
+  readonly atFinish: string;
+  readonly tail: readonly string[];
+}
 
 /** The SHA-256 of a text's bytes in base64, by the runtime's own hash. */
 function hashOf(text: string): string {
@@ -31,6 +51,11 @@ async function publishedLabel(bench: Bench, folder: string): Promise<string> {
   const made = jsonOf(await bench.run(`${folder} --json`));
 
   return (made.site as { label: string }).label;
+}
+
+/** Whether a request sends a file again after the first finish: a PUT once a finish was sent. */
+function isResend(bench: Bench, request: Request): boolean {
+  return request.method === "PUT" && bench.sent.some((line) => line.endsWith("/finish"));
 }
 
 afterEach(cleanUp);
@@ -138,26 +163,19 @@ describe("publish", () => {
     expect(await stateOf(bench)).toEqual(before);
   });
 
-  test("a publish the install says lacks a file sends that file again and finishes: without this a file lost after its upload fails every later finish", async () => {
+  // Drift: a file sent again after the finish found it missing was told arrived once more; only a clamp kept the progress line's count at the total.
+  test("a publish the install says lacks a file sends that file again and finishes, and the progress counts the file once: without this a file lost after its upload fails every later finish", async () => {
     const bench = await openBench();
     const folder = folderOf("notes", PAGES);
-    let dropped = false;
+    loseAtFirstFinish(bench, "site.css");
 
-    bench.hook = async (request) => {
-      if (dropped || request.method !== "POST" || !request.url.endsWith("/finish")) return undefined;
-
-      dropped = true;
-      const key = (await bench.install.keys()).find((stored) => stored.endsWith("site.css")) ?? "";
-      await bench.install.store.delete(key as never);
-
-      return undefined;
-    };
-
-    const made = await bench.run(folder);
+    const made = await bench.run(folder, { terminal: { asks: false, progress: true } });
+    const counted = made.status.filter((line) => line.startsWith("Publishing notes:"));
 
     expect(made.code).toBe(0);
     expect(bench.sent.map((line) => line.split(" ")[0]).join(" ")).toBe("GET POST PUT PUT POST GET PUT POST");
     expect((await bench.install.keys()).length).toBe(2);
+    expect([counted.length, counted.at(-1)]).toEqual([2, "Publishing notes: 2/2 files, 46 B of 46 B"]);
   });
 
   // Drift: a 5xx on a file is sent again up to three times, which is right for a fault and a flood for an install whose database is spent until midnight UTC.
@@ -452,6 +470,68 @@ describe("publish", () => {
     const made = await bench.run(folder, { terminal: { asks: false, progress: true } });
 
     expect([made.code, shown, made.status[2]]).toEqual([0, [["Publishing notes", "Rate limited by the install: resuming in 4 s (Ctrl-C cancels)"]], "Publishing notes: 1/2 files, 14 B of 17 B"]);
+  });
+
+  // Drift: the next file told arrived writes the count over the line of a rest. The files sent again after a finish found them missing are told to no one, so the line of a wait on their way would stay on the terminal through the finish.
+  // Taken off as each of them arrives, one lane would blank the retry pause another lane is still in: a rest is shared and waited out by every lane, a retry pause is one lane's own.
+  test.each<[string, Paused]>([
+    [
+      "a rest on the file sent again after the finish lost it is taken off the terminal once the file is through, before the finish",
+      { lost: ["site.css"], meets: isResend, answer: () => tooMany({ "Retry-After": "1" }), waits: [1000], during: RESTING, atFinish: "", tail: [ALL_SENT, RESTING, "", ""] },
+    ],
+    [
+      "a rest in the first pass has the count written over it, and the file sent again after the finish leaves that count on the terminal",
+      { lost: ["site.css"], meets: (_bench, request) => request.method === "PUT", answer: () => tooMany({ "Retry-After": "1" }), waits: [1000], during: RESTING, atFinish: ALL_SENT, tail: [ALL_SENT, ""] },
+    ],
+    [
+      "a retry pause of one of two files sent again stays on the terminal while the other arrives, and is taken off once both are through, before the finish",
+      {
+        lost: ["site.css", "index.html"],
+        meets: (bench, request) => isResend(bench, request) && request.url.includes("site.css"),
+        answer: () => new Response("<html>bad gateway</html>", { status: 502 }),
+        waits: [1500],
+        during: RETRYING,
+        atFinish: "",
+        tail: [RETRYING, "", ""],
+      },
+    ],
+  ])("%s", async (_name, row) => {
+    const bench = await openBench();
+    const folder = folderOf("notes", PAGES);
+    loseAtFirstFinish(bench, ...row.lost);
+    const lose = bench.hook;
+    const during: (string | undefined)[] = [];
+    const atFinish: (string | undefined)[] = [];
+    let live: Ran | undefined;
+    let met = false;
+    let finishes = 0;
+    bench.hook = (request) => {
+      if (!met && row.meets(bench, request)) {
+        met = true;
+
+        return row.answer();
+      }
+
+      if (request.method === "POST" && request.url.endsWith("/finish")) finishes += 1;
+
+      if (finishes === 2 && request.url.endsWith("/finish")) atFinish.push(live?.status.at(-1));
+
+      return lose?.(request);
+    };
+    // The pause ends only once the other lane's file has arrived; what the line shows then is kept, as is what it shows as the second finish begins.
+    bench.paused = (ran) =>
+      new Promise((resolve) => {
+        setTimeout(() => {
+          live = ran;
+          during.push(ran.status.at(-1));
+          resolve(undefined);
+        }, 20);
+      });
+    using _half = spyOn(Math, "random").mockReturnValue(0.5);
+
+    const made = await bench.run(folder, { terminal: { asks: false, progress: true } });
+
+    expect([made.code, made.waits, during, atFinish, made.status.slice(-row.tail.length)]).toEqual([0, [...row.waits], [row.during], [row.atFinish], [...row.tail]]);
   });
 
   // Drift: a zone that never lets up, or a person who stops the command, must end the upload; a rest with no bound would hang a script for good.

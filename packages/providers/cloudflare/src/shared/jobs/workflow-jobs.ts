@@ -14,35 +14,99 @@ import { ENDED, instanceIdOf } from "./workflow-rounds";
 const ID_TAKEN = 10405;
 
 /**
- * Start the instance of one round of a job. An id Cloudflare holds an instance under already is a round that was started: a step run twice, and a second start, start nothing more.
+ * Ask Cloudflare for the instance of one round of a job.
+ *
+ * A call whose answer was lost may have made the instance all the same. One that is found is started, and the step that started it ends: no instance waits to start the round again behind the one that runs it.
+ *
+ * @returns what `createBatch` answered, or `found` for a call that threw and whose instance Cloudflare holds
+ * @throws {Error} the call failed, and no instance is found
+ */
+async function created(binding: Workflow<Job>, job: Job, id: string): Promise<WorkflowBatchCreateResult | "found"> {
+  try {
+    return await binding.createBatch({ instances: [{ id, params: job }] });
+  } catch (error) {
+    if (await binding.get(id).then(() => true, () => false)) return "found";
+
+    throw error;
+  }
+}
+
+/**
+ * Start the instance of one round of a job. An id Cloudflare holds an instance under already is a round that was started: a step run twice, a second start, and a start whose answer was lost start nothing more.
  *
  * @throws {Error} Cloudflare did not take the instance, or answered neither an instance nor an error
  */
 export async function startRound(binding: Workflow<Job>, job: Job, round: number): Promise<void> {
-  const { created, errors } = await binding.createBatch({ instances: [{ id: instanceIdOf(job, round), params: job }] });
+  const answered = await created(binding, job, instanceIdOf(job, round));
+  if (answered === "found") return;
+
+  const { created: instances, errors } = answered;
   const refused = errors.find((error) => error.code !== ID_TAKEN);
   if (refused !== undefined) throw new Error(`poplin: round ${round} of a job was not started (${refused.code})`);
 
-  if (created.length === 0 && errors.length === 0) throw new Error(`poplin: round ${round} of a job was neither started nor found`);
+  if (instances.length === 0 && errors.length === 0) throw new Error(`poplin: round ${round} of a job was neither started nor found`);
 }
 
 /**
- * Walk a job's chain from the first round to the id Cloudflare holds no instance under, and end every instance that has not ended.
+ * Read the instance of one round of a job.
  *
- * During a handoff two instances may run, the one starting the next and the next itself, so the walk ends at the chain's end and not at the first that runs.
- * An instance that ends between the reading and the ending refuses `terminate`, and the walk goes on past it.
+ * @returns the instance, or `undefined` where Cloudflare holds none under the round's id, or refused the reading
+ */
+function instanceOf(binding: Workflow<Job>, job: Job, round: number): Promise<WorkflowInstance | undefined> {
+  return binding.get(instanceIdOf(job, round)).catch(() => undefined);
+}
+
+/**
+ * Find the last round of a job's chain: Cloudflare holds an instance under the id of every round up to it, and under no later one.
  *
- * @throws {Error} Cloudflare refused a reading
+ * The round read doubles until one is missing, then halves between the last held and the first missing: a chain of three instances takes four readings, and no chain more than nineteen.
+ *
+ * @returns the last round, 0 for a job with no instance, and the instances read on the way, by round
+ */
+async function lastRound(binding: Workflow<Job>, job: Job): Promise<{ readonly last: number; readonly read: ReadonlyMap<number, WorkflowInstance> }> {
+  const read = new Map<number, WorkflowInstance>();
+  const held = async (round: number): Promise<boolean> => {
+    const instance = await instanceOf(binding, job, round);
+    if (instance !== undefined) read.set(round, instance);
+
+    return instance !== undefined;
+  };
+
+  let last = 0;
+  let missing = mostRounds() + 1;
+  for (let round = 1; round < missing; round *= 2) {
+    if (await held(round)) last = round;
+    else missing = round;
+  }
+
+  while (missing - last > 1) {
+    const middle = Math.floor((last + missing) / 2);
+    if (await held(middle)) last = middle;
+    else missing = middle;
+  }
+
+  return { last, read };
+}
+
+/**
+ * End every instance of a job's chain that has not ended, from the chain's end back to the first that has.
+ *
+ * An instance starts the next round's only in its last step, and a start whose answer was lost ends that step once the instance is found, so the instances that have not ended are the chain's last:
+ * in a handoff two, the one starting the next and the next itself. An instance that ends between the reading and the ending refuses `terminate`, and the walk goes on past it.
+ *
+ * @throws {Error} Cloudflare refused the reading of an instance's status
  */
 async function endRunning(binding: Workflow<Job>, job: Job): Promise<void> {
-  const most = mostRounds();
+  const { last, read } = await lastRound(binding, job);
 
-  for (let round = 1; round <= most; round += 1) {
-    const instance = await binding.get(instanceIdOf(job, round)).catch(() => undefined);
+  for (let round = last; round >= 1; round -= 1) {
+    const instance = read.get(round) ?? (await instanceOf(binding, job, round));
     if (instance === undefined) return;
 
     const { status } = await instance.status();
-    if (!ENDED.has(status)) await instance.terminate().catch(() => undefined);
+    if (ENDED.has(status)) return;
+
+    await instance.terminate().catch(() => undefined);
   }
 }
 
