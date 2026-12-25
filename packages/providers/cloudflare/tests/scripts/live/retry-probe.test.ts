@@ -116,28 +116,69 @@ function stepOf(name: string, attempts: readonly InstanceGetResponse.UnionMember
 describe("the verdict of the retry probe", () => {
   test.each<readonly [what: string, steps: readonly StepRun[], kind: Verdict["kind"], line: string]>([
     [
-      "a later attempt that ended past the count, after a first that failed visibly otherwise: shared, naming the step and the attempt",
+      "a limit error at the earliest crossing, attempt 4, after a first attempt that failed visibly otherwise: shared, naming the step and the attempt",
+      [step("round 2", OTHER, FAILED, FAILED, PAST_COUNT, WELL)],
+      "shared",
+      'Verdict: shared. Attempt 4 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    [
+      "D1's own words for the count read the same, and an attempt after the earliest crossing counts too",
+      [step("round 2", OTHER, FAILED, FAILED, FAILED, D1_PAST_COUNT, WELL)],
+      "shared",
+      'Verdict: shared. Attempt 5 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    [
+      "a limit error on attempt 2 comes before any crossing was possible, two full rounds staying under the limit on one count: open, and the line says so",
       [step("round 2", OTHER, PAST_COUNT, WELL)],
-      "shared",
-      'Verdict: shared. Attempt 2 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 3, steps run more than once: 1, the most attempts of one: 3, later attempts that failed with no visible limit error: 0, " +
+        `steps whose later attempt ended past the count before 4 rounds could have spent one count, which no fewer full rounds bring to 1,000: 1. ${WOULD}`,
     ],
     [
-      "D1's own words for the count read the same",
+      "a step whose first limit error came before the crossing had a round too large on its own: limit errors at the crossing after it answer open all the same",
+      [step("round 2", OTHER, PAST_COUNT, PAST_COUNT, PAST_COUNT)],
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 4, steps run more than once: 1, the most attempts of one: 4, later attempts that failed with no visible limit error: 0, " +
+        `steps whose later attempt ended past the count before 4 rounds could have spent one count, which no fewer full rounds bring to 1,000: 1. ${WOULD}`,
+    ],
+    [
+      "a limit error on attempt 3 comes before any crossing was possible too",
       [step("round 2", OTHER, FAILED, D1_PAST_COUNT, WELL)],
-      "shared",
-      'Verdict: shared. Attempt 3 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 4, steps run more than once: 1, the most attempts of one: 4, later attempts that failed with no visible limit error: 1, " +
+        `steps whose later attempt ended past the count before 4 rounds could have spent one count, which no fewer full rounds bring to 1,000: 1. ${WOULD}`,
     ],
     [
-      "a first attempt that failed because the Worker did not start, said in words of its own, is a cause shown: a later attempt past the count answers shared",
-      [step("round 2", NOT_STARTED, PAST_COUNT)],
-      "shared",
-      'Verdict: shared. Attempt 2 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+      "a first attempt that failed before its round opened spent no calls: a limit error on attempt 4 after it comes with three rounds' calls at most, and answers open",
+      [step("round 2", NOT_STARTED, FAILED, FAILED, PAST_COUNT)],
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 4, steps run more than once: 1, the most attempts of one: 4, later attempts that failed with no visible limit error: 2, " +
+        `steps whose later attempt ended past the count before 4 rounds could have spent one count, which no fewer full rounds bring to 1,000: 1. ${WOULD}`,
     ],
     [
-      "an engine's error ending in a parenthesis is no fault of the Worker's: a cause shown, and a later attempt past the count answers shared",
-      [step("round 2", TIMED_OUT, PAST_COUNT)],
+      "the same first attempt, a cause shown, with the limit error on attempt 5, the fourth round's: shared, the attempt named by its own number",
+      [step("round 2", NOT_STARTED, FAILED, FAILED, FAILED, PAST_COUNT)],
       "shared",
-      'Verdict: shared. Attempt 2 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+      'Verdict: shared. Attempt 5 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    [
+      "a first attempt of hidden cause before a limit error at the crossing still answers open: the guard on the first attempt holds past the crossing rule",
+      [step("round 2", FAILED, FAILED, FAILED, PAST_COUNT)],
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 4, steps run more than once: 1, the most attempts of one: 4, later attempts that failed with no visible limit error: 2, " +
+        `steps whose later attempt ended past the count after a first attempt of hidden cause: 1. ${WOULD}`,
+    ],
+    [
+      "a first attempt past the count before a limit error at the crossing still answers open",
+      [step("round 2", PAST_COUNT, FAILED, FAILED, PAST_COUNT)],
+      "open",
+      `Verdict: open. Steps read: 1, attempts: 4, steps run more than once: 1, the most attempts of one: 4, later attempts that failed with no visible limit error: 2. ${WOULD}`,
+    ],
+    [
+      "an engine's error ending in a parenthesis is no fault of the Worker's: a cause shown, and an attempt past the count at the crossing answers shared",
+      [step("round 2", TIMED_OUT, FAILED, FAILED, PAST_COUNT)],
+      "shared",
+      'Verdict: shared. Attempt 4 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
     ],
     [
       "D1's own limit error comes through the fault as its prefix alone, which names no cause: hidden, so a later attempt past the count answers open",
