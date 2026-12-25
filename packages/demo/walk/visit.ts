@@ -117,12 +117,16 @@ export function foldOf(panel: Locator, name: (typeof FOLDS)[number]): Locator {
   return panel.getByRole("button", { name: new RegExp(`^${name}`) });
 }
 
-/** Open a fold of a site's panel. One that is open stays open. */
+/**
+ * Files is opened on a site that holds files.
+ * Its tree can move the next heading between the pointer's down and up.
+ */
 export async function openFold(panel: Locator, name: (typeof FOLDS)[number]): Promise<void> {
   const heading = foldOf(panel, name);
   if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.click();
 
   await expect(heading).toHaveAttribute("aria-expanded", "true");
+  if (name === "Files") await expect(panel.getByRole("tree", { name: "Files", exact: true })).toBeVisible();
 }
 
 /** The line that says a change was done or refused, by its words. */
