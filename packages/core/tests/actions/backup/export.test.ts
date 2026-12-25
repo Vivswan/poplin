@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import { deleteSite } from "../../../src/actions/sites/delete";
 import { exportFile, exportFiles, exportSettings, exportSite, exportSites } from "../../../src/actions/backup/export";
 import { publishSite } from "../../../src/actions/publish/publish";
 import { rollbackSite } from "../../../src/actions/sites/rollback";
+import { withPrefix } from "../../../src/storage/prefixed";
 import { ADMIN, file, made, makeWorld, OWNER, pages, STRANGER, type World } from "../support/actions-fixture";
 
 /** A site that keeps three versions and is live at its second; answers its id. */
@@ -115,5 +116,22 @@ describe("exportFile", () => {
     const site = await manual(world);
 
     expect(await text(await exportFile(world.install, ADMIN, { site, ...asked }))).toEqual(answer);
+  });
+
+  // Drift: an install on a bucket of the user's own keeps its files under a folder, which takes its share of the longest key; a path measured against the bare key rule alone would reach the store
+  // as a key the folder takes past its bound, and the download would fail instead of finding nothing.
+  test("under a folder of the bucket, a path whose key the folder takes past the store's bound is not found and nothing is read, where the longest path a publish takes there is read", async () => {
+    const world = await makeWorld();
+    const install = { ...world.install, store: withPrefix(world.install.store, "installs/one/") };
+    // A key is the site's folder, `/v1/`, and the path: 20 bytes before it, so 1004 fill the bare 1024 and pass the 1011 the folder leaves. A publish measures under the widest prefix, 35 bytes, and takes 976.
+    const [longest, past] = ["a".repeat(976), "a".repeat(1004)];
+    const published = await publishSite(install, OWNER, { name: "long", files: [file("index.html", "home"), file(longest, "the longest file")] });
+    if (!published.ok) throw new Error(`the fixture site was refused: ${published.code}`);
+
+    const reads = spyOn(world.install.store, "read");
+    const site = published.site.id;
+    const answers = [await text(await exportFile(install, ADMIN, { site, version: 1, path: past })), await text(await exportFile(install, ADMIN, { site, version: 1, path: longest }))];
+
+    expect([...answers, reads.mock.calls.length]).toEqual([{ ok: false, code: "not_found", about: "path" }, ["the longest file", 16, "text/html"], 1]);
   });
 });

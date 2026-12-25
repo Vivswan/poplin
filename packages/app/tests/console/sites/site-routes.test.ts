@@ -107,7 +107,7 @@ test("a site in the trash is deleted for good with its files, signed by the admi
   const site = await opened.base.publish("guide", "private");
   const label = `${site.name}--${site.id}`;
   const { store } = opened.base.install;
-  const key = fileKey(site.folder, 1, "index.html");
+  const key = fileKey(site.folder, 1, "index.html", store.keyBytes);
   if (!key.ok) throw new Error("the test's own file has no key");
 
   await store.write(key.key, new TextEncoder().encode("<p>guide</p>"), { contentType: "text/html" });

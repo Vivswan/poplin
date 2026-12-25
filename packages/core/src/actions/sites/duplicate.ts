@@ -261,7 +261,7 @@ function failBatch(batch: Batch, failure: unknown): void {
 /** Copy one file of the source's version to the copy's folder, with the media type and the hash the source holds. A source that no longer holds it ends the batch, and so does a write the store did not keep. */
 async function copyFile(install: Install, upload: CopyUpload, path: string, batch: Batch): Promise<void> {
   const { from: source } = upload.plan;
-  const from = fileKey(source.folder, source.number, path);
+  const from = fileKey(source.folder, source.number, path, install.store.keyBytes);
   const to = uploadKey(upload, path);
   if (!from.ok || !to.ok) throw new Error("a path of the copied version is no key of its upload");
 

@@ -6,7 +6,7 @@ import * as v from "valibot";
 import type { Actor } from "../../auth/scopes";
 import { POSITIVE } from "../../records/fields";
 import type { SiteFolder } from "../../records/site";
-import { type CheckedKey, deletePrefix, type ListCursor, MAX_KEY_BYTES, MAX_LIST_LIMIT, type ObjectStore, parseObjectKey, sha256Of } from "../../storage/storage";
+import { type CheckedKey, deletePrefix, type ListCursor, MAX_LIST_LIMIT, type ObjectStore, parseObjectKey, sha256Of } from "../../storage/storage";
 import { reachSite } from "../access/reach";
 import { type Install, type Refused, refuse } from "../records";
 
@@ -79,10 +79,10 @@ function keyUnder(prefix: string, path: string, keyBytes: number): CheckedFileKe
  * The key of one file of one version: `<folder>/v<number>/<path>`. This is the one place the key form is built.
  *
  * @param path - where the file sits in the site: segments joined by `/`, with none before the first
- * @param keyBytes - the longest key the store takes, `store.keyBytes`, for a file new to it; the key rule alone, `MAX_KEY_BYTES`, when left out
+ * @param keyBytes - the longest key the store takes, `store.keyBytes`, for a path the store has not judged yet; the key rule alone, `MAX_KEY_BYTES`, for one an upload's manifest passed under the widest prefix
  * @returns the key, or why the path is none: a backslash in it, or the key rule it breaks
  */
-export function fileKey(folder: SiteFolder, number: number, path: string, keyBytes: number = MAX_KEY_BYTES): CheckedFileKey {
+export function fileKey(folder: SiteFolder, number: number, path: string, keyBytes: number): CheckedFileKey {
   return keyUnder(versionPrefix(folder, number), path, keyBytes);
 }
 
@@ -112,12 +112,13 @@ export function sitePrefix(folder: SiteFolder): string {
  *
  * @param top - the version's own prefix
  * @param folder - the folder's path in the version; empty for the version's top
+ * @param keyBytes - the longest key the store takes, `store.keyBytes`; the separator's byte is kept out of the key's share, so the prefix fits a key, as a console's marker for the folder is one
  * @returns the prefix, or `undefined` for a path no file can lie under
  */
-function folderPrefix(top: string, folder: string): string | undefined {
+function folderPrefix(top: string, folder: string, keyBytes: number): string | undefined {
   if (folder === "") return top;
 
-  const key = keyUnder(top, folder, MAX_KEY_BYTES);
+  const key = keyUnder(top, folder, keyBytes - SEPARATOR.length);
 
   return key.ok ? `${key.key}${SEPARATOR}` : undefined;
 }
@@ -158,7 +159,7 @@ export async function listFolder(
   if (kept === undefined) return refuse("no_such_version");
 
   const top = versionPrefix(reached.site.folder, version);
-  const prefix = folderPrefix(top, folder);
+  const prefix = folderPrefix(top, folder, install.store.keyBytes);
   if (prefix === undefined) return refuse("bad_argument", "folder");
 
   const mark = await listingMark(prefix);

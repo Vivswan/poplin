@@ -153,6 +153,7 @@ export async function openInstall(addresses: SiteAddresses = ADDRESSES): Promise
   };
 
   const store: Serving["store"] = {
+    keyBytes: memory.keyBytes,
     head: async (objectKey) => {
       keys.push(objectKey);
 

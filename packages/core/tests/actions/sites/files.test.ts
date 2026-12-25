@@ -6,8 +6,8 @@ import { checkFilePath, fileKey, listFolder, removeFiles } from "../../../src/ac
 import type { SiteFolder } from "../../../src/records/site";
 import { MemoryStore } from "../../../src/storage/memory";
 import { withPrefix } from "../../../src/storage/prefixed";
-import type { ListPage, ObjectKey } from "../../../src/storage/storage";
-import { ADMIN, file, makeWorld, OWNER, PAGE_SHA256, STRANGER, type World } from "../support/actions-fixture";
+import { type ListPage, MAX_KEY_BYTES, type ObjectKey } from "../../../src/storage/storage";
+import { ADMIN, file, made, makeWorld, OWNER, PAGE_SHA256, STRANGER, type World } from "../support/actions-fixture";
 
 const FOLDER = "0123456789abcdef" as SiteFolder;
 
@@ -29,7 +29,7 @@ describe("fileKey", () => {
     ["a\uffff.html", { ok: false, refusal: "noncharacter" }],
     [`${"x".repeat(1024)}.html`, { ok: false, refusal: "too-long" }],
   ])("the path %j of version 2 is %j", (path, checked) => {
-    expect<unknown>(fileKey(FOLDER, 2, path)).toEqual(checked);
+    expect<unknown>(fileKey(FOLDER, 2, path, MAX_KEY_BYTES)).toEqual(checked);
   });
 });
 
@@ -191,6 +191,27 @@ describe("listFolder", () => {
     const lists = spyOn(world.install.store, "list");
 
     expect<unknown>([await listFolder(world.install, actor, { site, ...asked }), lists.mock.calls.length]).toEqual([refusal, 0]);
+  });
+
+  // Drift: a folder's prefix is its key and a slash, measured against the store's own bound; one measured without the slash's byte, or against the bare key rule, would go to the bucket's listing past its bound and come back empty.
+  // A prefix that fills the bound exactly still holds a console's marker, and is listed.
+  test.each([
+    ["no folder", "", 1003],
+    ["the folder installs/one/", "installs/one/", 990],
+  ])("under %s, a folder path whose prefix is a byte past the store's bound is refused and nothing is listed, where one whose prefix fills the bound lists the marker a console left there", async (_where, prefix, room) => {
+    const world = await makeWorld();
+    const install = { ...world.install, store: withPrefix(world.install.store, prefix) };
+    const site = await made(world, OWNER, "report");
+    // The site's folder and `/v1/` take 20 bytes, the slash one: 1003 fill the bare 1024, and 990 the 1011 the folder leaves.
+    const [filling, past] = ["a".repeat(room), "a".repeat(room + 1)];
+    world.putRaw(`${prefix}${await world.folderOf(site)}/v1/${filling}/`);
+    const lists = spyOn(world.install.store, "list");
+
+    expect<unknown>([await listFolder(install, OWNER, { site, version: 1, folder: past }), await listFolder(install, OWNER, { site, version: 1, folder: filling }), lists.mock.calls.length]).toEqual([
+      { ok: false, code: "bad_argument", about: "folder" },
+      { ok: true, folders: [], files: [], foreign: 1, total: 2 },
+      1,
+    ]);
   });
 
   // Drift: the dashboard keeps a folder's pages while it stays open; the `next` of one folder's page, or of one version's, taken for another's would be read on at a place that listing never held: rows left out, or listed twice.

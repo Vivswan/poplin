@@ -61,17 +61,18 @@ function candidates(path: string, contents: VersionContents): string[] {
  *
  * @param pathname - the path of the request's URL, still percent-encoded; it is decoded once, segment by segment
  * @param contents - what the live version is known to hold, which says whether a path without an extension names a file as it stands
+ * @param keyBytes - the longest key the store the files sit in takes, `store.keyBytes`
  * @returns at most two keys of the site's live version, and three only for a version whose files without an extension are not kept, each one core's `fileKey` builds;
- * none when the path is no file path: a bad escape, a slash inside a segment, or no key that passes, as with a backslash, which `fileKey` refuses
+ * none when the path is no file path: a bad escape, a slash inside a segment, or no key that passes, as with a backslash or a key past the store's bound, which `fileKey` refuses
  */
-export function fileKeys(site: Pick<Site, "folder" | "live_version">, pathname: string, contents: VersionContents): readonly ObjectKey[] {
+export function fileKeys(site: Pick<Site, "folder" | "live_version">, pathname: string, contents: VersionContents, keyBytes: number): readonly ObjectKey[] {
   const path = decodePath(pathname);
   if (path === undefined) return [];
 
   const keys: ObjectKey[] = [];
 
   for (const candidate of candidates(path, contents)) {
-    const parsed = fileKey(site.folder, site.live_version, candidate);
+    const parsed = fileKey(site.folder, site.live_version, candidate, keyBytes);
     if (parsed.ok) keys.push(parsed.key);
   }
 
