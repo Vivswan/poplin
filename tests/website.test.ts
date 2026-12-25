@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { type DisposableTempDir, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCommand } from "../packages/cli/src/commands/line/parse-command";
@@ -25,6 +25,8 @@ const COPIED: readonly (readonly [what: string, line: string])[] = [
 ];
 
 const WEBSITE = join(ROOT, "website");
+
+const BUILT = join(WEBSITE, "dist");
 
 const SITE = { PAGES_ORIGIN: "https://site.example.com", PAGES_BASE_PATH: "/poplin/" };
 
@@ -186,6 +188,13 @@ const CHANGELOGS: readonly {
   { what: "one version, in a build with no step that looks for digests", changelog: `# Changelog\n\n${FIRST_RELEASE}`, pins: undefined, named: {}, foot: "poplin", latest: { version: null }, read: null },
 ];
 
+/** A folder for one build, gone with its scope. Under the website's folder astro prerenders into it directly, so the rename that moves its assets into place never crosses a mount, as one into the OS temp folder can. */
+function siteFolder(): DisposableTempDir {
+  mkdirSync(BUILT, { recursive: true });
+
+  return mkdtempDisposableSync(join(BUILT, "poplin-website-"));
+}
+
 /** Builds the website into a folder, with the build settings it is given and no other. */
 function build(outDir: string, settings: Record<string, string | undefined>): void {
   const inherited = Object.entries(process.env).filter(([name]) => !BUILD_SETTINGS.includes(name));
@@ -272,7 +281,7 @@ describe("the built website", () => {
   test.each(BUILDS)(
     "holds no copy of the demo, and links to the running one first in the top bar and from the home page, at https addresses only, as a menu when given both, each row with its dashboard ($what): without this a page has a dead link, or no demo or login",
     ({ what, domain, noDomain, dashboard, dashboardNoDomain, bar, menu, scriptless, home }) => {
-      using site = mkdtempDisposableSync(join(tmpdir(), "poplin-website-"));
+      using site = siteFolder();
       build(site.path, { DEMO_URL: domain, DEMO_URL_NO_DOMAIN: noDomain, DASHBOARD_URL: dashboard, DASHBOARD_URL_NO_DOMAIN: dashboardNoDomain });
       const given = [domain, noDomain, dashboard, dashboardNoDomain].filter((value) => value !== undefined);
       const pages = PAGES.map((page) => readFileSync(join(site.path, page), "utf8"));
@@ -290,7 +299,7 @@ describe("the built website", () => {
   test.each(CHANGELOGS)(
     "names in releases.json every release whose digests and schema were found, and in latest.json and the footer the newest of those ($what): without this an install is told of a release with no attested built files, or of one never released",
     ({ what, changelog, pins, named, foot, latest, read }) => {
-      using site = mkdtempDisposableSync(join(tmpdir(), "poplin-website-"));
+      using site = siteFolder();
       using source = mkdtempDisposableSync(join(tmpdir(), "poplin-changelog-"));
       const file = join(source.path, "CHANGELOG.md");
       const pinsFile = join(source.path, "release-pins.json");
@@ -310,7 +319,7 @@ describe("the built website", () => {
   );
 
   test("links from under the first prompt to the folded part of Start: without this the link at the top leads nowhere, and the install is a scroll away again", () => {
-    using site = mkdtempDisposableSync(join(tmpdir(), "poplin-website-"));
+    using site = siteFolder();
     build(site.path, {});
     const home = readFileSync(join(site.path, "index.html"), "utf8");
 
