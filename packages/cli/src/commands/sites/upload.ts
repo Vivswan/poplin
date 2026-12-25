@@ -259,10 +259,10 @@ async function sendOnce(client: Client, tickets: TicketBook, file: UploadFile): 
 
     const body = await file.open();
     const sent = await client.send(ticket.value, body);
-    if (sent.ok) return sent;
-
     // A request that broke off leaves the file open; a stream the request still holds refuses the cancel, and closes with the request.
     await body.cancel().catch(() => undefined);
+    if (sent.ok) return sent;
+
     if (!isRefusedTicket(sent.failure) || !tickets.refused(ticket.value)) return sent;
   }
 }
@@ -381,10 +381,10 @@ export async function giveUpUpload(session: Pick<Session, "client" | "afterStop"
 
 /**
  * Send the files of a begun upload and finish it.
- *
  * Each file goes to the address its ticket names, with the ticket's headers. A file the begun upload answered no ticket for has one asked for, a hundred files a call, as the files go.
  * A ticket that another place than the install refuses is asked for anew once; refused again, the upload says so in one line and sends every file through the install.
  * Four files go at once; one the install fails on or does not answer is sent again after a pause it tells, up to three times more. While the install lacks files, it is asked which, sent those, and finished again, three times at most.
+ * A file that changed since it was read is among those, when another place than the install would not take it or `fetch` broke the request off for its length: it goes again, read anew.
  * An answer of "too many requests" to any call here counts as none of those: the upload rests as long as the answer asks, says so, and makes the call again, up to six rests a call.
  * The answer after the sixth rest is the failure. Once the person stops the command, during a rest or a call, the failure is `stopped` and no call is made after it.
  * @returns the install's answer to the finish, or the first failure; the upload is then still there to be given up
