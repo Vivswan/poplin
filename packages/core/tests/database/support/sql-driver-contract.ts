@@ -234,10 +234,12 @@ function theDriver(label: string, makeDriver: DriverFactory): void {
 
 function readMarks(label: string, makeDriver: DriverFactory): void {
   describe(`${label}: which batches are marked read-only`, () => {
-    // Drift: a read shown or answered that lost its mark would take the server's write lock on every screen. One on whose answer a branch performs or skips a write or a delete that gained the
-    // mark would read the rows before an open write. An authenticated request's token read gates writes no SQL rechecks, a site's details included: unmarked. Request counts stay marked:
-    // the limiter accepts cached, sampled counts.
-    test("the serving path, who-am-I, the schema's standing, and the screens read in marked batches; the token read, a read on whose answer a branch performs or skips a write or a delete, the sweep's, and a change are unmarked", async () => {
+    // Drift: a read shown or answered that lost its mark would take the server's write lock on every screen.
+    // One on whose answer a branch performs or skips a write or a delete that gained the mark would read the rows before an open write.
+    //   the token read       gates writes no SQL rechecks, a site's details included: unmarked
+    //   the ledger's reads   decide which steps run and whether the database is handed over: unmarked, so one beside an open upgrade waits for it
+    //   the request counts   marked: the limiter accepts cached, sampled counts
+    test("the serving path, who-am-I, and the screens read in marked batches; the token read, a read on whose answer a branch performs or skips a write or a delete, the sweep's, the schema's standing, and a change are unmarked", async () => {
       const driver = new RecordingDriver(await migrated(makeDriver));
       const database = new SqlDatabase(driver);
       await database.initSettings(SETTINGS, BY_ADA);
@@ -265,7 +267,6 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
         () => database.listNamedAudit({ limit: 10 }),
         () => database.countAudit({ most: 10 }),
         () => database.listProblems(TODAY),
-        () => readStanding(driver, STEPS),
       ];
 
       const begun = await begunSite(database, draft(REPORT));
@@ -290,6 +291,7 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
         () => database.hasLoggedIn(),
         () => database.getComputerLogin(login.id),
         () => database.getToken(token.id),
+        () => readStanding(driver, STEPS),
       ];
       const changes: (() => Promise<unknown>)[] = [
         () => database.changeAccess(site.id, { access: "unlisted" }, BY_ADA),
@@ -308,7 +310,7 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
 
       expect([marks, empty.batches.map((batch) => batch.readOnly)]).toEqual([
         [...reads.map(() => [true]), ...serializing.map(() => [false]), ...changes.map(() => [false])],
-        [true, true],
+        [false, false],
       ]);
     });
   });
