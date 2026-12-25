@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import type { Statement, StatementResult } from "../../../src/database/driver";
 import { LibsqlDriver, type LibsqlPlace } from "../../../src/database/libsql/driver";
 import { describeDatabase } from "../support/database-contract";
+import { begunSite, BY_ADA, DOCS, draft, REPORT, SETTINGS } from "../support/database-fixtures";
 import { closeFakes, type FakeLibsql, fakeLibsql } from "./support/fake-libsql";
 import { describeSqlDriver, sqlDatabaseOver } from "../support/sql-driver-contract";
 
@@ -137,6 +138,18 @@ describe("LibsqlDriver", () => {
     const writing = (stream: number): string[] => between(server, stream, "BEGIN IMMEDIATE", "COMMIT");
 
     expect([writing(2).includes(`3: ${count.sql}`), between(server, 5, count.sql, "COMMIT").includes(`6: ${count.sql}`), writing(7)]).toEqual([true, true, []]);
+  });
+
+  // Drift: the read of a site by its folder decides whether a file stored after its upload ran out is deleted. Marked, it would read the rows before an open publish, and a file of live
+  // version 1 would go. The case needs the publish to hold the write lock first: the fake runs pipelines in the order sent, where a server takes two requests in either order.
+  test("the read of a site by its folder, sent beside a publish of that folder, waits for the publish and sees the site", async () => {
+    const database = await sqlDatabaseOver(fresh)();
+    await database.initSettings(SETTINGS, BY_ADA);
+    const begun = await begunSite(database, draft(REPORT, "public", DOCS));
+
+    const [published, found] = await Promise.all([database.publishUploadAsSite(begun.id, begun.site, BY_ADA), database.getSiteByFolder(begun.site.folder)]);
+
+    expect([published.kind, found?.folder]).toEqual(["done", begun.site.folder]);
   });
 
   // Drift: no statement of core ends a transaction; one that did would leave the steps after it unrun with no failure named by any, and read as a batch that ran, it would answer rows never read.

@@ -234,8 +234,9 @@ function theDriver(label: string, makeDriver: DriverFactory): void {
 
 function readMarks(label: string, makeDriver: DriverFactory): void {
   describe(`${label}: which batches are marked read-only`, () => {
-    // Drift: a read that lost its mark would take a libSQL server's write lock on every page view or screen, and wait behind every publish. A change that gained the mark is refused by core before the driver is asked.
-    test("the serving path's lookups, the token read of every request, the reads of who-am-I and of the schema's standing, on an empty database too, and the dashboard's screens are read-only batches; a change and a count are not", async () => {
+    // Drift: a read that lost its mark would take a libSQL server's write lock on every page view or screen. A change that gained the mark is refused by core before the driver is asked.
+    // A read a path writes, copies, deletes, or begins an upload on, and the sweep's, stays unmarked: marked, it would read the rows before an open write, and the path would decide on them.
+    test("the serving path, the token read, who-am-I, the schema's standing, and the dashboard's screens read in marked batches; a read a path writes, copies, deletes, or begins an upload on, the sweep's, a change, and a count are unmarked", async () => {
       const driver = new RecordingDriver(await migrated(makeDriver));
       const database = new SqlDatabase(driver);
       await database.initSettings(SETTINGS, BY_ADA);
@@ -268,12 +269,29 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
         () => readStanding(driver, STEPS),
       ];
 
+      const begun = await begunSite(database, draft(REPORT));
+      const serializing: (() => Promise<unknown>)[] = [
+        () => database.getSite(site.id),
+        () => database.getSiteWithSettings(site.id),
+        () => database.getSiteByPublicName(DOCS),
+        () => database.findTaken(site.id, DOCS),
+        () => database.getSiteByFolder(site.folder),
+        () => database.getUpload(begun.id),
+        () => database.getUploadFile(begun.id, "index.html"),
+        () => database.getUploadFiles(begun.id, ["index.html"]),
+        () => database.listUploads({ before: NOW + 1, limit: 10 }),
+        () => database.listDueSites({ expiredBy: NOW }, 10),
+        () => database.listLeftovers({ limit: 10 }),
+        () => database.readSweepPlace(),
+        () => database.readSweepStart(),
+        () => database.readStorageWrites(TODAY),
+      ];
       const changes: (() => Promise<unknown>)[] = [
         () => database.changeAccess(site.id, { access: "unlisted" }, BY_ADA),
         () => database.addRequests({ day: TODAY, site: site.id, requests: 1, views: 1 }),
       ];
       const marks: boolean[][] = [];
-      for (const operation of [...reads, ...changes]) {
+      for (const operation of [...reads, ...serializing, ...changes]) {
         const before = driver.batches.length;
         await operation();
         marks.push(driver.batches.slice(before).map((batch) => batch.readOnly));
@@ -283,7 +301,10 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
       const empty = new RecordingDriver(await makeDriver());
       await readStanding(empty, STEPS);
 
-      expect([marks, empty.batches.map((batch) => batch.readOnly)]).toEqual([[...reads.map(() => [true]), ...changes.map(() => [false])], [true, true]]);
+      expect([marks, empty.batches.map((batch) => batch.readOnly)]).toEqual([
+        [...reads.map(() => [true]), ...serializing.map(() => [false]), ...changes.map(() => [false])],
+        [true, true],
+      ]);
     });
   });
 }
