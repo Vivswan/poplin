@@ -105,7 +105,9 @@ export class LibsqlDriver implements SqlDriver {
     if (statements.length === 0) return [];
 
     const pipeline: Pipeline = { baton: null, requests: [{ type: "batch", batch: { steps: stepsOf(statements) } }, { type: "close" }] };
-    const response = await this.#fetch(new Request(this.#pipeline, { method: "POST", headers: this.#headers, body: JSON.stringify(pipeline) }));
+    // Called through a local, so a platform `fetch` given as the option is called as a function, never as a method of this driver, which it would refuse.
+    const send = this.#fetch;
+    const response = await send(new Request(this.#pipeline, { method: "POST", headers: this.#headers, body: JSON.stringify(pipeline) }));
     if (!response.ok) throw new Error(`the database answered ${response.status}: ${await response.text()}`);
 
     const answer = readAnswer(await response.json());

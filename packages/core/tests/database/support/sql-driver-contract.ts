@@ -233,7 +233,8 @@ function migrations(label: string, makeDriver: DriverFactory): void {
       const outcomes = await Promise.all([migrate(driver, STEPS, NOW), migrate(driver, STEPS, NOW), migrate(driver, STEPS, NOW)]);
 
       expect(outcomes.map((outcome) => outcome.kind)).toEqual(["current", "current", "current"]);
-      expect(outcomes.flatMap((outcome) => (outcome.kind === "current" ? outcome.applied : []))).toEqual(STEPS.map((step) => step.description));
+      // Sorted: on a server that takes requests side by side, the runner that lost step 1 can win step 2, so the steps read in runner order are not in theirs.
+      expect(outcomes.flatMap((outcome) => (outcome.kind === "current" ? outcome.applied : [])).sort()).toEqual(STEPS.map((step) => step.description).sort());
       expect(await readStanding(driver, STEPS)).toEqual({ kind: "at", version: SCHEMA_VERSION });
     });
 
