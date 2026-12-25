@@ -80,10 +80,7 @@ export interface UploadFile {
 
 /** What an upload is sent with besides its files. */
 export interface Sending<File> {
-  /**
-   * Called once for each file, on the first sending of it the client reads as sent; whether the file arrived, the finish tells.
-   * One sent again after a finish found it missing is not told again. Where a progress line is shown, the call writes it anew, over the line of any wait before it.
-   */
+  /** Called once a file, on its first sending the client reads as sent, never again for one resent after a finish found it missing. Where a progress line is shown, the call writes it anew, over the line of any wait before it. */
   readonly arrived: (file: File) => void;
 
   /** Where every wait is waited out and told: on the progress line when there is one, else in a line on stderr. After its stop no file is sent again. */
