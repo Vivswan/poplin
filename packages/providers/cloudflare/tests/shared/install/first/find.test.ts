@@ -1326,7 +1326,7 @@ describe("an install whose records are in a database of the person's own", () =>
   });
 
   // Drift: the records are read with the database's token, which the Worker holds as a secret nobody reads back: the look of a repair asks for it, by the one hidden question, and a removal's only where it reads the records.
-  test("asks a repair of a whole install for the token where the line gave none, and a removal only where the files are in a bucket of the person's own; none where the line gave it, of a started install, or of an install", async () => {
+  test("asks a repair of a whole install for the token where the line gave none, a removal only where the files are in a bucket of the person's own, and an install at a whole Worker alone; none where the line gave it or of a started install", async () => {
     const whole = [...OWN_MARKS, UNDER_DOMAIN, IN_ACCOUNT, TOKEN_SECRET];
     // The question is the provider's own, hung on the look: the look is run as the provider runs it.
     const look = async (bindings: readonly Record<string, unknown>[], where: Where, work: Rights["work"]): Promise<Found<Where, Place>> => {
@@ -1350,7 +1350,24 @@ describe("an install whose records are in a database of the person's own", () =>
       await ask([...MARKS, UNDER_DOMAIN, IN_ACCOUNT], OWN_DB_UNTOKENED, "repair"),
       await ask([...OWN_MARKS, STARTED_FOR.domain], OWN_DB_UNTOKENED, "repair"),
       await ask([...OWN_MARKS.filter((mark) => mark.name !== "SITES"), OWN_STORAGE, STARTED_FOR.domain], { ...OWN_DB_UNTOKENED, storage: { kind: "s3", bucket: OWN_NAMED } }, "remove"),
-    ]).toEqual(["database_token: set POPLIN_DATABASE_TOKEN", "whole", "whole", "database_token: set POPLIN_DATABASE_TOKEN", "whole", "started", "database_token: set POPLIN_DATABASE_TOKEN"]);
+      // An install at a whole Worker: the command's check reads the records, as a repair does; at a started one the install asks for the token itself, and on the database poplin made nothing asks.
+      await ask(whole, OWN_DB_UNTOKENED, "install"),
+      await ask(whole, OWN_DB, "install"),
+      await ask([...OWN_MARKS, STARTED_FOR.domain], OWN_DB_UNTOKENED, "install"),
+      await ask([...MARKS, UNDER_DOMAIN, IN_ACCOUNT], DOMAIN, "install"),
+    ]).toEqual([
+      "database_token: set POPLIN_DATABASE_TOKEN",
+      "whole",
+      "whole",
+      "database_token: set POPLIN_DATABASE_TOKEN",
+      "whole",
+      "started",
+      "database_token: set POPLIN_DATABASE_TOKEN",
+      "database_token: set POPLIN_DATABASE_TOKEN",
+      "whole",
+      "started",
+      "whole",
+    ]);
     expect(answered?.ok ? answered.where.databaseToken : answered).toEqual({ value: TOKEN_GIVEN, from: "line" });
   });
 

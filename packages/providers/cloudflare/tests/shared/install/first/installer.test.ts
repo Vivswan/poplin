@@ -1,6 +1,7 @@
 // A whole install against an account at the fake API, a release published from the repository's own Worker configuration, and an install that answers.
 // Without these a dry run could promise what a run does not make, a first upload could lose a binding, a run that stopped could not be run again, or one kind of install could gain a piece the other lacks.
 
+import { dequal } from "dequal";
 import { afterAll, describe, expect, test } from "bun:test";
 import { type Login, parseLogin } from "@poplin/core/src/auth/logins";
 import { type Found, type Installed, type Installer, LAST_WORDS_MS, type Reach, type Read, type Run, type Startable, type Token, type TokenForm, type Unanswered } from "@poplin/core/src/install/installer";
@@ -1512,6 +1513,108 @@ describe("a new install whose records go to a database of the person's own", () 
       true,
       ["Account subdomain | make | another-name.workers.dev", `Database | leave | ${DATABASE_WORDS}`, `Database steps | make | ${DATABASE_WORDS}: schema 0 to ${OWN_SCHEMA}`, "Database token | make | DATABASE_TOKEN"],
       OWN_SCHEMA,
+    ]);
+  });
+
+  // Drift: the CLI brings the person's database to its own schema; a Worker whose code keeps a database at another schema, the newest release's on a new install or the standing Worker's on a resume, could not
+  // start on it afterwards, nor could one of D1 alone, whose DATABASE binding the install wrote before it started. Both are held against this code before anything is read or written.
+  test("a newest release of D1 alone, or at another schema than this CLI's, stops a new install before anything is made; a standing Worker's release does the same on a resume, by the website's pin and its own manifest", async () => {
+    const own = ownDatabase();
+    const block = (why: string): string => `Database steps | block | ${DATABASE_WORDS}: ${why}`;
+    const mismatch = (named: string, schema: number): string => block(`this CLI keeps a database at schema ${OWN_SCHEMA}, and ${named} keeps a database at schema ${schema}: run the install with the poplin of that release`);
+    const d1Only = (named: string, way: string): string => block(`${named} keeps its records in the database poplin makes alone: ${way}`);
+    const [removeAndRerun, newerRelease] = ["remove the Worker at Cloudflare, then run the install again", "a database of your own needs a newer release"];
+    const [newest, standing] = [`the newest release ${RELEASE}`, "the standing Worker's release 0.0.9"];
+    // A new install: the newest release's manifest says what its Worker reads and the schema it keeps; the run sends the database no statement beyond the look's, and the account stands as it was.
+    const uploading = async (meets: Parameters<typeof worldOf>[1]): Promise<readonly [string[], boolean, boolean]> => {
+      const account = fresh();
+      const looked = await worldOf(account, { ...own.meets, ...meets });
+      const found = await installer.find(KEY, ON_OWN_DATABASE.where, looked.reach, "install");
+      const [before, ran] = [structuredClone(account), own.fake.ran.length];
+      const said: string[] = [];
+      const done = await installer.install(startable(found), ON_OWN_DATABASE.where, LOGIN, APPLY, looked.reach, (row) => said.push(`${row.object} | ${row.state} | ${row.detail}`));
+
+      return [said, done.ok && done.ready, dequal(account, before) && own.fake.ran.length === ran];
+    };
+
+    expect([await uploading({ schema: OWN_SCHEMA + 1 }), await uploading({ d1Only: true })]).toEqual([
+      [[mismatch(newest, OWN_SCHEMA + 1)], false, true],
+      [[d1Only(newest, newerRelease)], false, true],
+    ]);
+
+    // A resume: the Worker stood from a run that stopped after its first upload, and its release is read from its own binding. At the newest release, the manifest the run checked says what its Worker reads;
+    // at an older one, the manifest of its own page does, checked against the website's digest, and nothing else of that release is fetched. The steps ran before the Worker stood, so the resume applies none.
+    // The way past a standing release of D1 alone is to remove the Worker and install again, unless that install would stop at once: on a newest release of D1 alone too, so the way is then a newer release, or
+    // on a newest release at another schema than this CLI's, so the way is then the install with that release's own poplin.
+    const account = fresh({ refuse: SCHEDULING, refuseAs: { status: 400, code: 10001 } });
+    const stopped = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+    delete account.refuse;
+    const atNewest = await installed(account, "domain", APPLY, { ...own.meets, d1Only: true }, ON_OWN_DATABASE.where);
+    const release = account.bindings.find((binding) => binding.name === "RELEASE");
+    if (release === undefined || release.type !== "plain_text") throw new Error("the test's Worker states no release");
+
+    release.text = "0.0.9";
+    const older = (page: "libsql" | "d1" | "changed" | "unread" | undefined, schema = OWN_SCHEMA): Parameters<typeof worldOf>[1] => ({ ...own.meets, older: { "0.0.9": page === undefined ? { schema } : { schema, page } } });
+    const behind = await installed(account, "domain", APPLY, older("libsql", OWN_SCHEMA - 1), ON_OWN_DATABASE.where);
+    const olderD1 = await installed(account, "domain", APPLY, older("d1"), ON_OWN_DATABASE.where);
+    const bothD1 = await installed(account, "domain", APPLY, { ...older("d1"), d1Only: true }, ON_OWN_DATABASE.where);
+    const newestAhead = await installed(account, "domain", APPLY, { ...older("d1"), schema: OWN_SCHEMA + 1 }, ON_OWN_DATABASE.where);
+    const changed = await installed(account, "domain", APPLY, older("changed"), ON_OWN_DATABASE.where);
+    const unread = await installed(account, "domain", APPLY, older("unread"), ON_OWN_DATABASE.where);
+    const silent = await installed(account, "domain", APPLY, older(undefined), ON_OWN_DATABASE.where);
+    const unlisted = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+    release.text = "not-a-version";
+    const malformed = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+    account.bindings = account.bindings.filter((binding) => binding.name !== "RELEASE");
+    const missing = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+    account.bindings = [...account.bindings, { name: "RELEASE", type: "plain_text", text: "0.0.9" }];
+    const goesOn = await installed(account, "domain", APPLY, older("libsql"), ON_OWN_DATABASE.where);
+    const ofOlder = goesOn.world.fetched.filter((address) => address.includes("/v0.0.9/")).map((address) => address.slice(address.lastIndexOf("/") + 1));
+
+    expect([stopped.done.ok && stopped.done.ready, behind.found.state, atNewest.said, behind.said, olderD1.said, bothD1.said, newestAhead.said, changed.said, unread.said]).toEqual([
+      false,
+      "started",
+      [d1Only(`the standing Worker's release ${RELEASE}`, newerRelease)],
+      [mismatch(standing, OWN_SCHEMA - 1)],
+      [d1Only(standing, removeAndRerun)],
+      [d1Only(standing, newerRelease)],
+      [d1Only(standing, `remove the Worker at Cloudflare, then run the install with the poplin of release ${RELEASE}`)],
+      [block(`${standing} has a manifest that is not the one the website published: ${removeAndRerun}`)],
+      [block(`${standing} has a manifest this poplin does not read: run the install with the poplin of that release`)],
+    ]);
+    expect([silent.said, !silent.done.ok && silent.done.why, unlisted.said, malformed.said, missing.said]).toEqual([
+      [],
+      "unreachable",
+      [block(`${standing} is one the website lists no schema for: ${removeAndRerun}`)],
+      [block(`the standing Worker states no release, so the schema its code keeps is unknown: ${removeAndRerun}`)],
+      [block(`the standing Worker states no release, so the schema its code keeps is unknown: ${removeAndRerun}`)],
+    ]);
+    expect([goesOn.done.ok && goesOn.done.ready, goesOn.done.ok && goesOn.done.release, ofOlder, goesOn.said.filter((row) => row.startsWith("Database"))]).toEqual([
+      true,
+      "0.0.9",
+      ["poplin-0.0.9-worker.json"],
+      [`Database | leave | ${DATABASE_WORDS}`, "Database token | make | DATABASE_TOKEN"],
+    ]);
+  });
+
+  // Drift: a yes to a leftover bucket of poplin's name beside an empty database of the person's own covered records written into the database before the run, which the look never showed: the run adopted a
+  // stranger's users on a yes given for the bucket.
+  test("a yes to a leftover bucket covers no records the look did not show: records written into the empty database before the run fail it, as they do without the yes", async () => {
+    const account = fresh({ buckets: [{ name: "poplin-sites" }] });
+    const own = ownDatabase();
+    const world = await worldOf(account, own.meets);
+    const found = await installer.find(KEY, ON_OWN_DATABASE.where, world.reach, "install");
+    await recordsIn(own);
+    const before = structuredClone(account);
+    const said: string[] = [];
+    const done = await installer.install(startable(found), ON_OWN_DATABASE.where, LOGIN, APPLY, world.reach, (row) => said.push(`${row.object} | ${row.state} | ${row.detail}`));
+
+    expect([found.state, found.state === "leftover" && found.words.includes(DATABASE_WORDS), said, done.ok && done.ready, account]).toEqual([
+      "leftover",
+      false,
+      [`Database | fail | ${DATABASE_WORDS} holds an earlier install's records. Rerun with --adopt to take them as they are, or give the install an empty database.`],
+      false,
+      before,
     ]);
   });
 

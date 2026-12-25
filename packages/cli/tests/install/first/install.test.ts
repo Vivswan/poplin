@@ -834,6 +834,30 @@ describe("the token", () => {
     expect(ran.code).toBe(0);
   });
 
+  // Drift: on a whole install whose records are in a database of the person's own, the look answered whole and the check after it ran without the token, so the run ended on `The repair check failed` with the
+  // provider's fallback words; the look's own question, hidden, is asked first, and the check runs with its answer.
+  test("a question the provider asks at a whole install is asked before the check of the install, hidden, and the check runs with its answer: without this the check fails for an answer only the person has", async () => {
+    const whole = { state: "whole", place: PLACE, version: "0.1.0", address: ADDRESS, newest: "0.1.0" } as const;
+    const question: Question<Where> = {
+      key: "database_token",
+      name: "database token",
+      ask: "Database token (hidden):",
+      give: "set POPLIN_DATABASE_TOKEN",
+      secret: true,
+      answer: (text) => (text === "" ? { ok: false, why: "refused", refused: "The input is empty" } : { ok: true, where: { kind: "none", alias: `with ${text}` } }),
+    };
+    const account = accountWith({ state: "choice", question }, whole);
+    const ran = await runLine("install stand-in --no-place --user you@example.com", account, { asks: true, env: HELD, typed: ["example-database-token"] });
+
+    expect([ran.asked, ran.code, ran.err[0], account.repairs.map((check) => check.where), ran.err.join("\n").includes("example-database-token")]).toEqual([
+      ["Database token (hidden): [secret]"],
+      1,
+      `poplin 0.1.0 is already installed at ${ADDRESS} and needs no repair. Nothing changed.`,
+      [{ kind: "none", alias: "with example-database-token" }],
+      false,
+    ]);
+  });
+
   test("a failure that quotes the token is printed without it, as lines and as JSON: without this a provider's error puts the token on the screen", async () => {
     const account = emptyAccount();
     account.crash = new Error(`the host refused ${TOKEN}`);

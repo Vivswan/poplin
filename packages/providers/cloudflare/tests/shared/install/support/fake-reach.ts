@@ -38,8 +38,11 @@ interface Meets {
   /** The schema the release states, on the website and in its manifest; this code's own when left out. */
   readonly schema?: number;
 
-  /** Older versions the website names beside the release, each with the schema it states. */
-  readonly older?: Readonly<Record<string, number>>;
+  /** Older versions the website names beside the release, each with the schema it states and what its page holds. */
+  readonly older?: Readonly<Record<string, Older>>;
+
+  /** Whether the release's manifest states no libSQL: a Worker of D1 alone. */
+  readonly d1Only?: true;
 
   /** A bucket of the person's own at the origins it answers at, the endpoint for the path addressing and the bucket's own host for the host addressing, answering every request sent to it; absent for a run whose files go to R2. */
   readonly bucket?: { readonly origins: readonly string[]; readonly fetch: (request: Request) => Promise<Response> };
@@ -51,6 +54,15 @@ interface Meets {
   readonly kept?: readonly string[];
 }
 
+/** An older release the website names: the schema it states, and what its page holds; a page absent answers nothing. */
+interface Older {
+  /** The schema it states, on the website and in its manifest. */
+  readonly schema: number;
+
+  /** A manifest at the digest the website names, stating libSQL or none; `changed` is one the digest does not name, and `unread` one without the part an upload states, which no install reads. */
+  readonly page?: "libsql" | "d1" | "changed" | "unread";
+}
+
 /** A stand-in world: the reach to hand a run, every call it sent to Cloudflare, every other address it asked, each wait it asked for, in milliseconds, none of which takes time, and the line of each wait that had one. */
 interface World {
   readonly reach: Reach;
@@ -60,14 +72,31 @@ interface World {
   readonly told: string[];
 }
 
-/** The files of the release, by the last part of the address each is fetched at. */
-async function published(meets: Pick<Meets, "schema" | "older" | "kept">): Promise<Readonly<Record<string, string | Uint8Array<ArrayBuffer>>>> {
+/** The digest of a manifest's text, as the website names it. */
+async function digestOf(manifest: string): Promise<string> {
+  return releaseDigest(new TextEncoder().encode(manifest));
+}
+
+/** An older release's pin, and its page's one file where it has one: the manifest, since no run takes an older release's built files. */
+async function olderPublished(version: string, older: Older): Promise<{ readonly pin: { readonly bundle: string; readonly schema: number }; readonly files: Readonly<Record<string, string>> }> {
+  if (older.page === undefined) return { pin: { bundle: "0".repeat(64), schema: older.schema }, files: {} };
+
+  const written = keeping(await bundleManifest({ version, schema: older.schema, config: CONFIG, files: BUILT }), [], older.page === "d1");
+  const manifest = older.page === "unread" ? JSON.stringify((({ deploy, ...portable }) => portable)(JSON.parse(written) as { readonly deploy: unknown })) : written;
+  const bundle = older.page === "changed" ? "0".repeat(64) : await digestOf(manifest);
+
+  return { pin: { bundle, schema: older.schema }, files: { [bundleAsset(version, MANIFEST_FILE)]: manifest } };
+}
+
+/** The files of the release and of the older releases' pages, by the last part of the address each is fetched at. */
+async function published(meets: Pick<Meets, "schema" | "older" | "kept" | "d1Only">): Promise<Readonly<Record<string, string | Uint8Array<ArrayBuffer>>>> {
   const schema = meets.schema ?? OWN_SCHEMA;
-  const manifest = keeping(await bundleManifest({ version: RELEASE, schema, config: CONFIG, files: BUILT }), meets.kept ?? []);
-  const older = Object.entries(meets.older ?? {}).map(([version, stated]) => [version, { bundle: "0".repeat(64), schema: stated }]);
-  const pins = { ...Object.fromEntries(older), [RELEASE]: { bundle: await releaseDigest(new TextEncoder().encode(manifest)), schema } };
+  const manifest = keeping(await bundleManifest({ version: RELEASE, schema, config: CONFIG, files: BUILT }), meets.kept ?? [], meets.d1Only === true);
+  const older = await Promise.all(Object.entries(meets.older ?? {}).map(async ([version, stated]) => [version, await olderPublished(version, stated)] as const));
+  const pins = { ...Object.fromEntries(older.map(([version, { pin }]) => [version, pin])), [RELEASE]: { bundle: await digestOf(manifest), schema } };
 
   return {
+    ...Object.assign({}, ...older.map(([, { files }]) => files)),
     "releases.json": JSON.stringify(pins),
     [bundleAsset(RELEASE, MANIFEST_FILE)]: manifest,
     [bundleAsset(RELEASE, MODULE_FILE)]: BUILT[MODULE_FILE],
@@ -75,13 +104,14 @@ async function published(meets: Pick<Meets, "schema" | "older" | "kept">): Promi
   };
 }
 
-/** The manifest with bindings kept beside its own, as a release of a newer poplin states them. */
-function keeping(manifest: string, kept: readonly string[]): string {
-  if (kept.length === 0) return manifest;
+/** The manifest with bindings kept beside its own, as a release of a newer poplin states them, and without the libsql key, as a release of D1 alone states nothing. */
+function keeping(manifest: string, kept: readonly string[], d1Only: boolean): string {
+  if (kept.length === 0 && !d1Only) return manifest;
 
-  const stated = JSON.parse(manifest) as { readonly deploy: { readonly bindings: readonly unknown[] } };
+  const { libsql, ...stated } = JSON.parse(manifest) as { readonly libsql: true; readonly deploy: { readonly bindings: readonly unknown[] } };
+  const bindings = [...stated.deploy.bindings, ...kept.map((name) => ({ name, kind: "kept" }))];
 
-  return JSON.stringify({ ...stated, deploy: { ...stated.deploy, bindings: [...stated.deploy.bindings, ...kept.map((name) => ({ name, kind: "kept" }))] } });
+  return JSON.stringify({ ...(d1Only ? {} : { libsql }), ...stated, deploy: { ...stated.deploy, bindings } });
 }
 
 /** What answers a request to the person's own bucket or database, where the address is under one of their origins; `undefined` for any other address. */

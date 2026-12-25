@@ -22,6 +22,8 @@ const BUNDLE: CheckedBundle = {
     ],
     crons: [],
   },
+  libsql: true,
+
   module: new TextEncoder().encode("export default {};\n"),
   map: undefined,
 };

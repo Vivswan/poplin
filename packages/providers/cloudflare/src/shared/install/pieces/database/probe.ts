@@ -1,7 +1,7 @@
 // The probe of a database of the person's own, at the install and at a repair: whether the server answers the token, whose the database is, whether the token writes, and the records as every reader of them takes them.
 //
-//   1  the names of its tables, in one read-only batch    missing: the address and the token hold
-//                                                         an empty database, an earlier install's records (the ledger of schema steps beside poplin's tables alone), or tables that are not poplin's
+//   1  its tables and views, in one read-only batch       missing: the address and the token hold
+//                                                         an empty database, an earlier install's records (the ledger of schema steps beside poplin's tables alone), or a table or a view that is not poplin's
 //   2  a write the server must take, where the database    a scratch table made inside one transaction that is rolled back whole, so nothing stays, not even the schema's version: a token that
 //      is empty or poplin's                                reads alone, as sqld and Turso issue, is refused before it is written onto the Worker, where the next write would fail
 //   3  the records                                        core's driver on the server, for the one reader of the ledger and the one runner of the steps the repair's settings module holds
@@ -22,8 +22,8 @@ import { isStamped } from "@poplin/core/src/database/open";
 import type { Reach } from "@poplin/core/src/install/installer";
 import type { Records, Untaken } from "../../upkeep/repair/settings";
 
-/** The one question that tells whose a database is: the names of its tables. */
-const TABLES = "SELECT name FROM sqlite_master WHERE type = 'table'";
+/** The one question that tells whose a database is: the names and kinds of its tables and views. Triggers and indexes go with their tables, poplin's own among a held database's, and are not read. */
+const TABLES = "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view')";
 
 /** How the names of the tables SQLite keeps for itself start, which it reserves. */
 const ENGINE_TABLE_START = "sqlite_";
@@ -203,12 +203,15 @@ async function unwrittenBy(driver: LibsqlDriver): Promise<string | undefined> {
 async function tablesWith(driver: SqlDriver): Promise<Tables> {
   try {
     const [answer] = await readBatch(driver, [{ sql: TABLES, params: [] }]);
-    const names = (answer?.rows ?? []).flatMap((row) => (typeof row.name === "string" ? [row.name] : []));
-    const own = names.filter((name) => !name.startsWith(ENGINE_TABLE_START) && !SERVER_TABLES.has(name));
+    const objects = (answer?.rows ?? []).flatMap((row) => (typeof row.name === "string" && typeof row.type === "string" ? [{ name: row.name, type: row.type }] : []));
+    // The engine's and the server's own names are tables; a view under one of them is somebody's all the same.
+    const own = objects.filter(({ name, type }) => type !== "table" || (!name.startsWith(ENGINE_TABLE_START) && !SERVER_TABLES.has(name)));
     if (own.length === 0) return { kind: "empty" };
 
-    // The ledger beside a table that is not poplin's is somebody's database that an install once wrote into, or a name taken for another use: no install writes beside it unasked.
-    return { kind: isStamped(names) && own.every((name) => OWN_TABLES.has(name)) ? "held" : "foreign" };
+    // The ledger beside a table that is not poplin's, or beside a view, which poplin makes none of, is somebody's database that an install once wrote into, or a name taken for another use: no install writes beside it unasked.
+    const poplins = isStamped(own.map(({ name }) => name)) && own.every(({ name, type }) => type === "table" && OWN_TABLES.has(name));
+
+    return { kind: poplins ? "held" : "foreign" };
   } catch (error) {
     return { kind: "unread", why: wordsOf(error) };
   }

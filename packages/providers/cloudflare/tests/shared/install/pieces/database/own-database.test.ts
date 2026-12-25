@@ -99,7 +99,14 @@ describe("the options", () => {
   test.each([
     ["a database that is neither", [["database", "postgres"]], {}, "--database takes d1 or libsql"],
     ["an address with the database the install makes", [["database-url", "https://my-database-example.turso.io"]], {}, "--database-url needs --database libsql"],
-    ["an address variable with the database the install makes", [["database", "d1"]], { POPLIN_DATABASE_URL: "https://my-database-example.turso.io" }, "POPLIN_DATABASE_URL needs --database libsql"],
+    ["an address variable with the database the install makes", [], { POPLIN_DATABASE_URL: "https://my-database-example.turso.io" }, "POPLIN_DATABASE_URL needs --database libsql"],
+    ["an address variable beside the database the line chose", [["database", "d1"]], { POPLIN_DATABASE_URL: "https://my-database-example.turso.io" }, "POPLIN_DATABASE_URL is set beside --database d1: unset it, or pass --database libsql"],
+    [
+      "an address variable beside a database variable that says d1",
+      [],
+      { POPLIN_DATABASE: "d1", POPLIN_DATABASE_URL: "https://my-database-example.turso.io" },
+      "POPLIN_DATABASE_URL is set beside POPLIN_DATABASE, which says d1: unset one of them, or set POPLIN_DATABASE to libsql",
+    ],
     ["libsql with nothing named", [["database", "libsql"]], {}, "--database libsql needs --database-url <url> (or POPLIN_DATABASE_URL)"],
     ["an address with a path", [LIBSQL[0], ["database-url", "https://my-database-example.turso.io/v3/pipeline"]], {}, ORIGIN_LINE],
     ["an address with two slashes at its end, a path", [LIBSQL[0], ["database-url", "https://my-database-example.turso.io//"]], {}, ORIGIN_LINE],
@@ -125,6 +132,14 @@ describe("the options", () => {
     ["a database that is neither", [["database", "postgres"], ["database-url", "https://my-database-example.turso.io"]], undefined],
   ] as const)("a refusal of %s keeps the address the rule takes, and the database the line said where none is", (_name, flags, kept) => {
     expect((answerOf(flags, {}) as { readonly kept?: unknown }).kept).toEqual(kept);
+  });
+
+  // Drift: an address left in the environment beside `--database d1` on the line turned the line that goes on to `--database libsql`, so the step after the refusal changed where the records go.
+  test("an address variable beside the database the line chose keeps that choice, and one beside no choice keeps the address it names", () => {
+    const env = { POPLIN_DATABASE_URL: "https://my-database-example.turso.io" };
+    const kept = (flags: readonly (readonly [string, string | true])[], more: Readonly<Record<string, string>> = {}): unknown => (answerOf(flags, { ...env, ...more }) as { readonly kept?: unknown }).kept;
+
+    expect([kept([["database", "d1"]]), kept([], { POPLIN_DATABASE: "d1" }), kept([])]).toEqual([{ kind: "d1" }, { kind: "d1" }, { kind: "libsql", named: { url: "https://my-database-example.turso.io" } }]);
   });
 });
 

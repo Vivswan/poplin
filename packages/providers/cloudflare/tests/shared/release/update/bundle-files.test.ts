@@ -45,7 +45,7 @@ describe("checkedBundle", () => {
     const { answer, asked } = await checked(manifest);
 
     expect<unknown>([answer, asked]).toEqual([
-      { ok: true, bundle: { version: "0.3.0", deploy: (JSON.parse(manifest) as { deploy: unknown }).deploy, module: MODULE, map: MAP } },
+      { ok: true, bundle: { libsql: true, version: "0.3.0", deploy: (JSON.parse(manifest) as { deploy: unknown }).deploy, module: MODULE, map: MAP } },
       ["poplin-0.3.0-worker.json", "poplin-0.3.0-worker.js", "poplin-0.3.0-worker.js.map"],
     ]);
   });
@@ -65,6 +65,15 @@ describe("checkedBundle", () => {
     const { answer, asked } = await checked(await stating(files));
 
     expect<unknown>([answer.ok && [answer.bundle.module, answer.bundle.map], asked]).toEqual([[MODULE, undefined], ["poplin-0.3.0-worker.json", "poplin-0.3.0-worker.js"]]);
+  });
+
+  // Drift: a Worker that reads a libSQL database of the person's own says so in its manifest, and one of D1 alone says nothing. A reader that took silence for either would stand a D1-only Worker on such a database, or refuse every release before the key.
+  test("a manifest that states no libSQL is a release of D1 alone, and one that states it as anything but true is refused", async () => {
+    const { libsql, ...silent } = JSON.parse(await bundleManifest({ version: "0.3.0", schema: 2, config: CONFIG, files: { [MODULE_FILE]: MODULE, [MAP_FILE]: MAP } })) as { libsql: unknown };
+    const [d1Only, denied] = await Promise.all([checked(JSON.stringify(silent)), checked(JSON.stringify({ ...silent, libsql: false }))]);
+
+    expect(d1Only.answer).toMatchObject({ ok: true, bundle: { libsql: false } });
+    expect<unknown>([libsql, denied.answer]).toEqual([true, { ok: false, why: "needs_hand" }]);
   });
 
   // Drift: a manifest whose digest matched is the project's own word. One this code cannot write an upload from must stop the update, never be guessed at.

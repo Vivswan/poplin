@@ -23,6 +23,7 @@ import { defaultSettings, type SettingValues } from "@poplin/core/src/records/se
 import { BaseSubdomain } from "cloudflare/resources/workers/scripts/subdomain";
 import { dequal } from "dequal";
 import { homepage } from "../../../../../../cli/package.json";
+import { releaseReads } from "../../release/update/bundle-files";
 import { newestRelease, type Release } from "../../release/update/newest-release";
 import { putCrons, putFirst, readCrons } from "../../release/update/upload";
 import { type AccountAddresses, parseAccountAddresses } from "../../../without-domain/address-layout";
@@ -134,6 +135,15 @@ const WORDS = {
   databaseHeld: "holds an earlier install's records. Rerun with --adopt to take them as they are, or give the install an empty database.",
   databaseForeign: "holds tables that are not poplin's: give the install an empty database",
   databaseUnread: "could not be read:",
+  d1Only: "keeps its records in the database poplin makes alone",
+  newerRelease: "a database of your own needs a newer release",
+  removeAndRerun: "remove the Worker at Cloudflare, then run the install again",
+  removeThenWith: "remove the Worker at Cloudflare, then run the install with the poplin of release",
+  unidentifiedRelease: "the standing Worker states no release, so the schema its code keeps is unknown",
+  unlistedRelease: "is one the website lists no schema for",
+  manifestUnread: "has a manifest this poplin does not read",
+  manifestChanged: "has a manifest that is not the one the website published",
+  schemaWay: "run the install with the poplin of that release",
   another: "its schema does not match this CLI, so no step ran",
   stepFailed: "failed and was rolled back",
   usersAfterSteps: "its users are read once its schema steps ran",
@@ -141,7 +151,7 @@ const WORDS = {
 } as const;
 
 /** What a run answers that could not start its work, or lost Cloudflare on the way. */
-const UNREACHABLE: Installed = { ok: false, why: "unreachable", words: "Cloudflare or the project website gave no valid response" };
+const UNREACHABLE = { ok: false, why: "unreachable", words: "Cloudflare or the project website gave no valid response" } as const satisfies Installed;
 
 /** What an install makes that no repair does, so that its token needs the permission for it; nothing where the files go to a bucket of the person's own. */
 const MADE_FIRST = ["R2 bucket"] as const;
@@ -948,13 +958,15 @@ function databasesRead(work: "install" | "repair" | "remove", where: Where): Dat
  *
  * @returns the question, where the Worker's records are in such a database, the work reads them, and the line gave no token; else `undefined`
  */
-function tokenAsked(work: "install" | "repair" | "remove"): NonNullable<Parameters<typeof findInstall>[3]["tokenQuestion"]> | undefined {
-  if (work === "install") return undefined;
+function tokenAsked(work: "install" | "repair" | "remove"): NonNullable<Parameters<typeof findInstall>[3]["tokenQuestion"]> {
+  return (where, stood, at) => {
+    if (stood.recorded?.kind !== "libsql" || where.databaseToken !== undefined) return undefined;
 
-  return (where, stood) => {
-    if (stood.recorded?.kind !== "libsql" || where.databaseToken !== undefined || (work === "remove" && stood.stored?.kind !== "s3")) return undefined;
+    // An install asks for the token itself, at a started Worker and a new one; at a whole one the command's check of the install reads the records, as a repair does. A removal reads the folders of a bucket of
+    // the person's own from the records, at a whole Worker and a started one; a repair reads them at a whole one.
+    const reads = work === "remove" ? stood.stored?.kind === "s3" : at === "whole";
 
-    return tokenQuestion((token) => ({ ok: true, where: { ...where, databaseToken: { value: token, from: "line" } } }));
+    return reads ? tokenQuestion((token) => ({ ok: true, where: { ...where, databaseToken: { value: token, from: "line" } } })) : undefined;
   };
 }
 
@@ -976,14 +988,27 @@ function heldDatabaseOf(where: Where, reach: Reach, work: "install" | "repair" |
 }
 
 /**
+ * What the look found: nothing; a started install, with the release its standing Worker states, where it states one; or a leftover a person said to take, with whether the look showed records in the person's database,
+ * since a yes to a leftover bucket alone covers none written since.
+ */
+type Taking = { readonly state: "none" } | { readonly state: "started"; readonly runs: string | undefined } | { readonly state: "adopted"; readonly recordsSeen: boolean };
+
+/** What the look found, as the run takes it. */
+function takingOf(found: Startable<Place, Where>): Taking {
+  if (found.state === "none") return { state: "none" };
+
+  return found.state === "started" ? { state: "started", runs: found.place.runs } : { state: "adopted", recordsSeen: found.place.recordsSeen };
+}
+
+/**
  * The row that fails the run on the database before anything is made: tables that are not poplin's, no answer, no write taken with the token, or records the look did not see; `undefined` for a database the run takes.
  *
- * Records written since the look are an earlier install's all the same: taken on a person's word alone, as the look takes them with `adopted`, or as a `started` run's own.
+ * Records written since the look are an earlier install's all the same: taken on a person's word alone, as the look takes them with `adopted` where it showed them, or as a `started` run's own.
  */
-function databaseRefusal(tables: Probed, name: string, state: Startable<Place, Where>["state"]): Row | undefined {
+function databaseRefusal(tables: Probed, name: string, taking: Taking): Row | undefined {
   if (tables.kind === "empty") return undefined;
 
-  if (tables.kind === "held") return state === "none" ? { object: "Database", state: "fail", detail: `${name} ${WORDS.databaseHeld}` } : undefined;
+  if (tables.kind === "held") return taking.state === "started" || (taking.state === "adopted" && taking.recordsSeen) ? undefined : { object: "Database", state: "fail", detail: `${name} ${WORDS.databaseHeld}` };
 
   return { object: "Database", state: "fail", detail: `${name}: ${tables.kind === "foreign" ? WORDS.databaseForeign : tables.why}` };
 }
@@ -1018,14 +1043,21 @@ interface Proven {
  * Read a database of the person's own and prove the token writes it, before anything at Cloudflare is written: a database that does not answer, holds tables that are not poplin's, takes no write, or holds records
  * the run may not take fails the run on its row, and nothing is made beside it. No row is told for one the run takes: its rows come with its steps, once the subdomain is settled.
  *
- * @param state - what the look found: `none`, `started` for the run's own records, or `adopted` for an earlier install's a person said to take
- * @returns the database, proven; `undefined` where its row stopped the run
+ * @param taking - what the look found, `none`, `started` for the run's own records, or `adopted` for a leftover a person said to take, whether the look showed records in this database, and the standing Worker's release
+ * @param release - the release this run uploads, whose website lists every release's schema
+ * @returns the database, proven; `undefined` where its row stopped the run; `unreachable` where the website's page for the standing Worker's release did not answer
  */
-async function ownDatabasePreflight(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, reach: Reach, state: Startable<Place, Where>["state"]): Promise<Proven | undefined> {
+async function ownDatabasePreflight(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, reach: Reach, taking: Taking, release: Release): Promise<Proven | undefined | "unreachable"> {
+  // The CLI brings the database to its own schema, which the Worker's code must read and reach: the release this run uploads, or the one a standing Worker keeps running, says both or the run stops.
+  const keeps = taking.state === "started" ? await standingKeeps(reach, release, taking.runs) : uploadKeeps(release);
+  if (keeps === "unreachable") return keeps;
+
+  if (!releaseAgreed(work, recording, keeps)) return undefined;
+
   const name = databaseText(recording.database);
   const place = databasePlaceOf(recording.database, recording.token);
   const tables = await writableOf(place, reach);
-  const refused = databaseRefusal(tables, name, state);
+  const refused = databaseRefusal(tables, name, taking);
   if (refused !== undefined) {
     note(work, refused);
 
@@ -1115,6 +1147,77 @@ function heldFolderOf(where: Where, reach: Reach, work: "install" | "repair" | "
   };
 }
 
+/**
+ * What the code the Worker runs, or will run, keeps: the release by name, the schema it keeps a database at, whether its Worker reads a database of the person's own, and the way past one that does not; or
+ * why none of that is known, which is the row that stops the run.
+ */
+type Keeps =
+  | { readonly read: true; readonly named: string; readonly schema: number; readonly libsql: boolean; readonly way: string }
+  | { readonly read: false; readonly why: string };
+
+/** What the release this run uploads keeps, by the manifest the run checked already. */
+function uploadKeeps(release: Release): Keeps {
+  return { read: true, named: `the newest release ${release.bundle.version}`, schema: release.schema, libsql: release.bundle.libsql, way: WORDS.newerRelease };
+}
+
+/**
+ * The way past a standing release the run cannot go on with: remove the Worker and install again, which uploads the newest release. Where the newest reads no such database either, that install would stop
+ * at once, so the way is a newer release; where it keeps a database at another schema than this CLI's, that install would stop on the schema, so the way is the install with the newest release's own poplin.
+ */
+function wayPast(release: Release): string {
+  if (!release.bundle.libsql) return WORDS.newerRelease;
+
+  return release.schema === OWN_SCHEMA ? WORDS.removeAndRerun : `${WORDS.removeThenWith} ${release.bundle.version}`;
+}
+
+/**
+ * What a standing Worker's release keeps: its schema by the website's pin for it, and whether its Worker reads a database of the person's own by its manifest, the one the run checked already where the
+ * standing release is the newest, else the one fetched from its own page and checked against the pin's digest. The Worker's own DATABASE binding proves nothing: the install writes it before the Worker starts.
+ *
+ * @param runs - the release the Worker's own binding states, as the look read it; `undefined` for a Worker that states none
+ * @returns what the release keeps, or why it is not known; `unreachable` where the page did not answer
+ */
+async function standingKeeps(reach: Reach, release: Release, runs: string | undefined): Promise<Keeps | "unreachable"> {
+  const way = wayPast(release);
+  if (runs === undefined) return { read: false, why: `${WORDS.unidentifiedRelease}: ${way}` };
+
+  const named = `the standing Worker's release ${runs}`;
+  const pin = Object.hasOwn(release.pins, runs) ? release.pins[runs] : undefined;
+  if (pin === undefined) return { read: false, why: `${named} ${WORDS.unlistedRelease}: ${way}` };
+
+  const known = { read: true, named, schema: pin.schema, way } as const;
+  if (runs === release.bundle.version) return { ...known, libsql: release.bundle.libsql };
+
+  const manifest = await releaseReads({ fetch: reach.fetch }, runs, pin);
+  if (manifest.ok) return { ...known, libsql: manifest.libsql };
+
+  if (manifest.why === "unreachable") return manifest.why;
+
+  return { read: false, why: manifest.why === "needs_hand" ? `${named} ${WORDS.manifestUnread}: ${WORDS.schemaWay}` : `${named} ${WORDS.manifestChanged}: ${way}` };
+}
+
+/**
+ * Whether the code the Worker runs, or will run, reads a database of the person's own, and keeps a database at this CLI's schema, which the run brings that database to. A release of D1 alone, one at
+ * another schema, or one whose code keeps nobody knows what, is the row that stops the run: the Worker could not start on the database after it.
+ */
+function releaseAgreed(work: Work, recording: Extract<Recording, { readonly kind: "libsql" }>, keeps: Keeps): boolean {
+  const name = databaseText(recording.database);
+  const blocked = (why: string): boolean => note(work, { object: "Database steps", state: "block", detail: `${name}: ${why}` });
+  if (!keeps.read) return blocked(keeps.why);
+
+  if (!keeps.libsql) return blocked(`${keeps.named} ${WORDS.d1Only}: ${keeps.way}`);
+
+  return keeps.schema === OWN_SCHEMA || blocked(`this CLI keeps a database at schema ${OWN_SCHEMA}, and ${keeps.named} keeps a database at schema ${keeps.schema}: ${WORDS.schemaWay}`);
+}
+
+/**
+ * The database poplin makes, read where one stood before the run, on an adopted leftover or a started install whose records go to it; `undefined` where the account has none to read, or the records go elsewhere.
+ * A database that is somebody else's stops the run before anything is made beside it, as `false`. One this run makes holds nothing to read.
+ */
+async function leftOf(work: Work, recording: Recording, state: Taking["state"]): Promise<Stood | undefined | false> {
+  return recording.kind === "d1" && state !== "none" ? stoodDatabase(work, state === "adopted") : undefined;
+}
+
 /** Where the files go, as the first upload and the finish are told: the person's bucket, or the one poplin makes. */
 function filesOf(storage: PlacedStorage): FirstMade["files"] {
   return storage.kind === "s3" ? { kind: "s3", storage: storage.bucket } : { kind: "r2", bucket: INSTALL_OBJECTS.bucket };
@@ -1124,27 +1227,29 @@ function filesOf(storage: PlacedStorage): FirstMade["files"] {
  * Make what the install's own repair cannot: the account's subdomain, the bucket, the database, and the Worker with its trigger and its address. Each stops the ones after it.
  *
  * @param where - the place of the run, which the question for another subdomain is asked at
- * @returns `false` once a piece stopped the run; the question for a subdomain where the one named is taken; else the settings a database that stood before the run holds, which the install is finished to, and where the files go
+ * @returns `false` once a piece stopped the run; the question for a subdomain where the one named is taken; the website unreachable; else the settings a database that stood before the run holds, which the
+ *   install is finished to, and where the files go
  */
 async function madeFirst(
   work: Work,
   ready: Ready,
   where: Where,
   login: Login,
-  stood: { readonly state: Startable<Place, Where>["state"]; readonly storing: Storing; readonly recording: Recording; readonly reach: Reach },
-): Promise<false | Unanswered<Where> | { readonly kept: SettingValues | undefined; readonly storage: PlacedStorage; readonly database: PlacedDatabase }> {
+  stood: { readonly taking: Taking; readonly storing: Storing; readonly recording: Recording; readonly reach: Reach },
+): Promise<false | Unanswered<Where> | typeof UNREACHABLE | { readonly kept: SettingValues | undefined; readonly storage: PlacedStorage; readonly database: PlacedDatabase }> {
   const { recording } = stood;
   const { free, target, release } = ready;
-  const standing = stood.state === "started";
-  const adopted = stood.state === "adopted";
-  // A database that is somebody else's stops the run before anything is made beside it. One this run makes holds nothing to read.
-  const left = recording.kind === "d1" && (adopted || standing) ? await stoodDatabase(work, adopted) : undefined;
+  const standing = stood.taking.state === "started";
+  const adopted = stood.taking.state === "adopted";
+  const left = await leftOf(work, recording, stood.taking.state);
   if (left === false) return false;
 
   // A database of the person's own is read and proven to take a write before anything at Cloudflare is written, so one that stops the run leaves the account as it was; its steps run once the subdomain is settled,
   // so the question for another name meets no records of this run's own.
-  const proven = recording.kind === "libsql" ? await ownDatabasePreflight(work, recording, stood.reach, stood.state) : "made";
+  const proven = recording.kind === "libsql" ? await ownDatabasePreflight(work, recording, stood.reach, stood.taking, release) : "made";
   if (proven === undefined) return false;
+
+  if (proven === "unreachable") return UNREACHABLE;
 
   const named = await freeAddressPiece(work, free, where);
   if (named !== true) return named;
@@ -1209,7 +1314,7 @@ async function install(found: Startable<Place, Where>, given: Where, login: Logi
   const standing = found.state === "started";
   // A Worker that stood before the run goes on running the release its code states: the run uploads none.
   const known = { release: standing ? found.place.runs : release.bundle.version, address };
-  const made = await madeFirst(work, ready, where, login, { state: found.state, storing, recording, reach });
+  const made = await madeFirst(work, ready, where, login, { taking: takingOf(found), storing, recording, reach });
   if (made === false) return done(work, known);
 
   if ("why" in made) return made;

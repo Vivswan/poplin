@@ -71,6 +71,8 @@ const WORDS = {
   local: `${ANSWERS.url.flag} names this machine, which the Worker cannot reach: name the server by a hostname the internet resolves`,
   scheme: `${ANSWERS.url.flag} takes an https address: the Worker sends the token with every request, and http would send it in clear`,
   needsLibsql: `needs ${ANSWERS.database.flag} libsql`,
+  besideD1: `is set beside ${ANSWERS.database.flag} d1: unset it, or pass ${ANSWERS.database.flag} libsql`,
+  besideD1Variable: `is set beside ${ANSWERS.database.variable}, which says d1: unset one of them, or set ${ANSWERS.database.variable} to libsql`,
   missing: `${ANSWERS.database.flag} libsql needs`,
   empty: "The input is empty",
   badToken: "The input holds a space or a character a token cannot",
@@ -208,6 +210,11 @@ export function readDatabaseAnswer(given: Given): DatabaseAnswer | RefusedDataba
   }
 
   if (url === undefined) return { kind: "d1" };
+
+  // A d1 said outright, on the line or in its variable, stands over an address the environment left: the line that goes on keeps d1, and the words say which to unset.
+  if (url.from === "variable" && saidOf(given, ANSWERS.database) !== undefined) {
+    return { refused: `${ANSWERS.url.variable} ${sourceOf(given, ANSWERS.database) === "line" ? WORDS.besideD1 : WORDS.besideD1Variable}`, kept: { kind: "d1" } };
+  }
 
   // An address its rule takes names a database of the person's own, which the line that goes on carries with the database it needs; one it refuses leaves the database as the line said.
   const by = url.from === "line" ? ANSWERS.url.flag : ANSWERS.url.variable;

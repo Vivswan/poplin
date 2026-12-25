@@ -1,6 +1,7 @@
 // The manifest of a release's built Worker: what the release run writes beside the built files, and attests with them.
 //
 //   version, schema, files   portable: which release it is, how many steps its database has been through, and each built file's digest and size
+//   libsql                   portable: `true` where its Worker reads a libSQL database of the person's own beside the one poplin makes; a release of D1 alone states nothing
 //   deploy                   Cloudflare's: what an upload of those files states beside them, read from the release's own wrangler.jsonc
 //
 // A binding to a thing the account holds, or to a value the install's own Worker carries, is `kept`: the bucket, the database, the Workflow, a variable.
@@ -79,6 +80,8 @@ export async function bundleManifest(built: Built): Promise<string> {
   const manifest = {
     version: built.version,
     schema: built.schema,
+    // This build's Worker reads a libSQL database of the person's own beside the one poplin makes; a release that does not states nothing.
+    libsql: true,
     files: { [MODULE_FILE]: await stated(built.files[MODULE_FILE]), [MAP_FILE]: await stated(built.files[MAP_FILE]) },
     deploy: {
       main_module: MODULE_FILE,

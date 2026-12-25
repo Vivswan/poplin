@@ -511,7 +511,7 @@ describe.each(BOTH)("the release an install runs, where Cloudflare tags no versi
         answer(account, { method: "PATCH", path: `/accounts/${ACCOUNT}/workers/scripts/poplin/settings`, key: `Bearer ${TOKEN}`, body: { settings: { bindings: [...kept, written] } } });
       }
     }
-    const dry = await repaired(behind, kind, { run: DRY, ...UPDATE }, KINDS[kind].where, { older: { [OLDER]: OWN_SCHEMA } });
+    const dry = await repaired(behind, kind, { run: DRY, ...UPDATE }, KINDS[kind].where, { older: { [OLDER]: { schema: OWN_SCHEMA } } });
 
     expect(current.versions.map((version) => (version.annotations as { readonly "workers/tag"?: string } | undefined)?.["workers/tag"])).toEqual([undefined, undefined, RELEASE, RELEASE]);
     expect([shown((await repaired(current, kind)).done)[0], shown(dry.done)[0]]).toEqual([`Worker | leave | poplin, runs ${RELEASE}`, `Worker | change | poplin: ${OLDER} to ${RELEASE}`]);
@@ -538,7 +538,7 @@ describe.each(BOTH)("a release the install is behind, which the line asks for wi
   test("a dry run names the change and sends none; the run sends one upload that keeps every binding by name, tags the version, and states the update, in the pinned calls; the run after it sends none", async () => {
     const account = await behindInstall(kind);
     const names = account.bindings.map((binding) => binding.name);
-    const meets = { older: { [OLDER]: OWN_SCHEMA } };
+    const meets = { older: { [OLDER]: { schema: OWN_SCHEMA } } };
     const dry = await repaired(account, kind, { run: DRY, ...UPDATE }, KINDS[kind].where, meets);
     const run = await repaired(account, kind, UPDATE, KINDS[kind].where, meets);
     const again = await repaired(account, kind, UPDATE, KINDS[kind].where, meets);
@@ -562,7 +562,7 @@ describe.each(BOTH)("a release the install is behind, which the line asks for wi
   test("an upload Cloudflare asks to wait for is sent once and waited for by nothing, so the release is not taken and the run is not ready", async () => {
     const account = await behindInstall(kind);
     Object.assign(account, { refuse: UPLOAD, refuseAs: { status: 429, code: 971 }, refuseTimes: 1, refuseAfter: 3 });
-    const run = await repaired(account, kind, UPDATE, KINDS[kind].where, { older: { [OLDER]: OWN_SCHEMA } });
+    const run = await repaired(account, kind, UPDATE, KINDS[kind].where, { older: { [OLDER]: { schema: OWN_SCHEMA } } });
 
     expect([run.changes, run.slept, account.refuseTimes, run.done.ok && run.done.ready]).toEqual([[UPLOAD], [], 0, false]);
   });

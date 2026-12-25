@@ -118,9 +118,19 @@ export type Chosen<Value> = { readonly value: Value; readonly from: "line" | "va
 
 /** What a token showed: the way to Cloudflare with it, the account the install is in or goes to, and in `runs` the release the code of its Worker states, where one stands and states one. It holds the token, so a place written as JSON writes nothing. */
 export interface Place {
+  /** The way to Cloudflare with the token. */
   readonly connection: Connection;
+
+  /** The account the install is in, or goes to. */
   readonly accountId: string;
+
+  /** The release the code of the install's Worker states, where one stands and states one. */
   readonly runs: string | undefined;
+
+  /** Whether the look saw an earlier install's records in a database of the person's own, so that a yes to the leftover covers them; a run adopts no records the look did not show. */
+  readonly recordsSeen: boolean;
+
+  /** Nothing: a place holds the token, and no JSON of a run carries it. */
   readonly toJSON: () => undefined;
 }
 
@@ -152,8 +162,8 @@ export interface Rights {
   /** Whether the look reads the account's databases: `needed` for every run but an install that keeps its records in a database of the person's own, which has none at Cloudflare, and is read as `none`. */
   readonly databases: Databases;
 
-  /** The question for the token of a database of the person's own, where the work reads its records, as a repair does and a removal with files in a bucket of theirs, and the line gave no token; absent for an install, which asks itself. */
-  readonly tokenQuestion?: (where: Where, stood: { readonly recorded: Recorded; readonly stored: Stored }) => Question<Where> | undefined;
+  /** The question for the token of a database of the person's own, where the work reads its records and the line gave no token: a repair's at a whole Worker, a removal's with files in a bucket of theirs, an install's check at a whole Worker alone. */
+  readonly tokenQuestion?: (where: Where, stood: { readonly recorded: Recorded; readonly stored: Stored }, at: "whole" | "started") => Question<Where> | undefined;
 
   /** The work the look is for: an install's line names where the files go, and a run that goes on with an unfinished install is held to its choice; a repair's and a removal's read it from the Worker, and a removal's next step takes no storage option. */
   readonly work: "install" | "repair" | "remove";
@@ -632,7 +642,9 @@ function withoutWorker(place: Place, notes: readonly Blocked[], held: Held): Fou
   const page = held.database ? pages.database : undefined;
   const address = page ?? (held.bucket ? pages.storage : undefined);
 
-  return address === undefined ? { state: "leftover", place, notes, words } : { state: "leftover", place, notes, words, address };
+  const seen: Place = { ...place, recordsSeen: held.records !== undefined };
+
+  return address === undefined ? { state: "leftover", place: seen, notes, words } : { state: "leftover", place: seen, notes, words, address };
 }
 
 /**
@@ -702,7 +714,7 @@ export async function findInstall(token: Token, where: Where, reach: Reach, righ
   const bindings = await readSettled(connection, { accountId, script: SCRIPT }, isOwn);
   if (!bindings.ok) return rights.lacks(bindings) ? { state: "blocked", blocked: [rightLacking(rights, "Worker variable", accountId)] } : refusedBy(bindings);
 
-  const place: Place = { connection, accountId, runs: bindings.value === undefined ? undefined : readRelease(bindings.value), toJSON: () => undefined };
+  const place: Place = { connection, accountId, runs: bindings.value === undefined ? undefined : readRelease(bindings.value), recordsSeen: false, toJSON: () => undefined };
   if (bindings.value === undefined) return standing(place, undefined, rights, { buckets: rights.buckets, databases: rights.databases });
 
   return atWorker(place, bindings.value, where, reach, rights);
@@ -727,19 +739,19 @@ async function atWorker(place: Place, bindings: readonly ListedBinding[], where:
   if (!isOwn(bindings)) return { state: "held", ...heldBy(bindings), where: at, address: worker };
 
   // The records of a database of the person's own are read with its token, which the Worker holds as a secret nobody reads back: the work that reads them asks for it before it goes on.
-  // A repair reads them of a whole install alone; a removal reads them of a started one too, once the place is the install's own.
-  const asked = (): FoundHere | undefined => {
-    const question = rights.tokenQuestion?.(where, { recorded, stored });
+  // An install's check of a whole install and a repair read them of a whole install alone; a removal reads them of a started one too, once the place is the install's own.
+  const asked = (at: "whole" | "started"): FoundHere | undefined => {
+    const question = rights.tokenQuestion?.(where, { recorded, stored }, at);
 
     return question === undefined ? undefined : { state: "choice", question };
   };
   const address = dashboardOf(bindings);
-  if (address !== undefined) return asked() ?? wholeAt(place, address, reach);
+  if (address !== undefined) return asked("whole") ?? wholeAt(place, address, reach);
 
   const other = elsewhere(at, where, { stored, recorded }, rights.work);
   if (other !== undefined) return { state: "refused", why: "other_place", ...other };
 
-  return (rights.work === "remove" ? asked() : undefined) ?? standing(place, at, rights, { buckets: bucketsOf(rights.buckets, stored), databases: databasesOf(rights.databases, recorded) });
+  return asked("started") ?? standing(place, at, rights, { buckets: bucketsOf(rights.buckets, stored), databases: databasesOf(rights.databases, recorded) });
 }
 
 /**

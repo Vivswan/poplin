@@ -131,19 +131,27 @@ describe("whether the token writes", () => {
   // database it asked about keeps its schema version and its pages, and an earlier install's rows; a committed probe moved the version on every look and dry run. Somebody else's database is never written into,
   // nor one holding the ledger beside a table that is not poplin's.
   test("an empty database and an earlier install's records take the scratch table and keep every mark they had; a database with a stranger's table, beside the ledger or alone, is not written into", async () => {
-    const [empty, held, foreign, mixed] = [server(), server(), server(), server()];
+    const [empty, held, foreign, mixed, viewed, serverNamed, schemaViewed] = [server(), server(), server(), server(), server(), server(), server()];
     await openDatabase(new LibsqlDriver(PLACE, { fetch: held.fetch }), 0);
     await openDatabase(new LibsqlDriver(PLACE, { fetch: mixed.fetch }), 0);
     await new LibsqlDriver(PLACE, { fetch: mixed.fetch }).batch([create("CREATE TABLE invoices (id INTEGER PRIMARY KEY)")]);
     await new LibsqlDriver(PLACE, { fetch: foreign.fetch }).batch([create("CREATE TABLE notes (id INTEGER PRIMARY KEY)")]);
+    // A view named as one of poplin's tables, which the first step would fail on; poplin makes no view, so any view is a stranger's: one under a server's own name too, and one beside poplin's tables.
+    await new LibsqlDriver(PLACE, { fetch: viewed.fetch }).batch([create("CREATE VIEW sites AS SELECT 1 AS id")]);
+    await new LibsqlDriver(PLACE, { fetch: serverNamed.fetch }).batch([create("CREATE VIEW _litestream_lock AS SELECT 1 AS id")]);
+    await openDatabase(new LibsqlDriver(PLACE, { fetch: schemaViewed.fetch }), 0);
+    await new LibsqlDriver(PLACE, { fetch: schemaViewed.fetch }).batch([create("CREATE VIEW extra AS SELECT 1 AS id")]);
     const before = await Promise.all([marks(empty.fetch), marks(held.fetch)]);
-    const probed = await Promise.all([writableOf(PLACE, reachOf(empty.fetch)), writableOf(PLACE, reachOf(held.fetch)), writableOf(PLACE, reachOf(foreign.fetch)), writableOf(PLACE, reachOf(mixed.fetch))]);
+    const probed = await Promise.all([empty, held, foreign, mixed, viewed, serverNamed, schemaViewed].map((one) => writableOf(PLACE, reachOf(one.fetch))));
 
-    expect([probed, await Promise.all([marks(empty.fetch), marks(held.fetch)]), written(empty).length, written(held).length, written(foreign), written(mixed), before[1]?.[3]]).toEqual([
-      [{ kind: "empty" }, { kind: "held" }, { kind: "foreign" }, { kind: "foreign" }],
+    const viewsWritten = [...written(viewed), ...written(serverNamed), ...written(schemaViewed)];
+
+    expect([probed, await Promise.all([marks(empty.fetch), marks(held.fetch)]), written(empty).length, written(held).length, written(foreign), written(mixed), viewsWritten, before[1]?.[3]]).toEqual([
+      [{ kind: "empty" }, { kind: "held" }, { kind: "foreign" }, { kind: "foreign" }, { kind: "foreign" }, { kind: "foreign" }, { kind: "foreign" }],
       before,
       1,
       1,
+      [],
       [],
       [],
       OWN_SCHEMA,
