@@ -1,5 +1,6 @@
 // Runs the tests inside workerd, with the bindings of the repository's wrangler.jsonc simulated locally and the variables of an install that is set up.
 
+import { availableParallelism } from "node:os";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { EXAMPLE_BINDINGS } from "./tests/shared/worker/support/example-bindings";
@@ -16,6 +17,15 @@ const TESTS = { worker: "tests/shared/{worker,storage,database,limits,jobs}/**/*
 /** How long one test may take, in milliseconds: a scenario of the full load fills an install of thousands of sites at each of its sizes. */
 const TEST_TIMEOUT_MS = { tests: 30_000, fullLoad: 1_800_000 } as const;
 
+// The files at once are held to CI's count: past it, the tests that time the store and the load slice miss their budgets on a machine with more cores.
+// The count is run mode's in watch mode too: every script here runs `vitest run`.
+
+/** The CPUs of CI's runner: GitHub's standard Linux runner for a public repository. */
+const CI_CPUS = 4;
+
+/** How many test files run at once: vitest's own run-mode count, held to CI's. */
+const FILES_AT_ONCE = Math.max(1, Math.min(availableParallelism(), CI_CPUS) - 1);
+
 export default defineConfig({
   plugins: [cloudflareTest({ wrangler: { configPath: "../../../wrangler.jsonc" }, miniflare: { bindings: EXAMPLE_BINDINGS } })],
 
@@ -25,6 +35,7 @@ export default defineConfig({
   test: {
     include: FULL_LOAD ? [TESTS.load] : [TESTS.worker, TESTS.load],
     testTimeout: FULL_LOAD ? TEST_TIMEOUT_MS.fullLoad : TEST_TIMEOUT_MS.tests,
+    maxWorkers: FILES_AT_ONCE,
     provide: { loadProfile: FULL_LOAD ? "full" : "slice" },
     reporters: ["default", new RuntimeLog(), new BudgetReport(), new LoadReport(FULL_LOAD ? "full" : "slice")],
     // The pool sends a file's cached imports as one message, and the Cloudflare SDK takes that past workerd's 32 MiB limit.
