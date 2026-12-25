@@ -2,7 +2,7 @@
 // The same suite runs on a real server when POPLIN_LIBSQL_URL names one and POPLIN_LIBSQL_DROP_ALL is 1, with POPLIN_LIBSQL_TOKEN beside them for a server that asks for a token.
 // Every case of it begins by dropping everything that database holds, so the second variable names it as the suite's alone: a URL by itself, or any other value there, runs nothing.
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 
 import { signedBy } from "../../../src/actions/access/reach";
 import { storeSettings } from "../../../src/actions/install/store-settings";
@@ -13,9 +13,11 @@ import { mintToken } from "../../../src/auth/tokens";
 import type { SqlDriver, Statement, StatementResult } from "../../../src/database/driver";
 import { LibsqlDriver, type LibsqlPlace } from "../../../src/database/libsql/driver";
 import { OWN_SCHEMA } from "../../../src/database/open";
+import { type Migrated, migrate } from "../../../src/migrations/migrate";
+import { STEPS } from "../../../src/migrations/registry";
 import { ADMIN, makeWorld } from "../../actions/support/actions-fixture";
 import { describeDatabase } from "../support/database-contract";
-import { begunSite, BY_ADA, DOCS, draft, REPORT, SETTINGS } from "../support/database-fixtures";
+import { begunSite, BY_ADA, DOCS, draft, NOW, REPORT, SETTINGS } from "../support/database-fixtures";
 import { closeFakes, type FakeLibsql, fakeLibsql } from "./support/fake-libsql";
 import { describeSqlDriver, sqlDatabaseOver } from "../support/sql-driver-contract";
 
@@ -30,6 +32,9 @@ const LIVE_DROP_ALL = process.env.POPLIN_LIBSQL_DROP_ALL === "1";
 
 /** The real server's place, with its token where it asks for one; absent unless a variable names the server and another gives its database up. */
 const LIVE: LibsqlPlace | undefined = LIVE_URL === "" || !LIVE_DROP_ALL ? undefined : { url: LIVE_URL, token: process.env.POPLIN_LIBSQL_TOKEN };
+
+/** How long one case of this file may take before a hang fails it, with room for a disk stall. */
+const CASE_BUDGET_MS = 30_000;
 
 /** What a database holds that a wipe drops: its views, then its tables, which take their indexes and triggers along. */
 const HELD = "SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type DESC, name";
@@ -76,6 +81,9 @@ async function emptied(place: LibsqlPlace): Promise<LibsqlDriver> {
   return driver;
 }
 
+// A stall of the disk can push any case on the fake's file past bun's default budget.
+// The budget of the file still leaves the job room to report a case that hangs.
+setDefaultTimeout(CASE_BUDGET_MS);
 describeDatabase("libSQL over HTTP", sqlDatabaseOver(fresh));
 describeSqlDriver("libSQL over HTTP", fresh);
 afterAll(closeFakes);
@@ -196,6 +204,33 @@ describe("LibsqlDriver", () => {
     await asking;
 
     expect([pressed, (await world.install.database.readUpdateCheck())?.news]).toEqual([{ ok: true, news: null }, null]);
+  });
+
+  // Drift: an older build whose read of the ledger ran marked beside a newer build's open step would answer current at the version before the step, for a database the step moved on.
+  // The wrapper sends the step before the earlier build starts, since the fake runs pipelines in the order sent and the read must meet the step open.
+  test("an older build whose read of the ledger meets a newer build's step open waits for the step, and answers that the database is newer", async () => {
+    const inner = fresh();
+    // The earlier build knows every step but the last, so the newer one has one step to apply whatever the registry holds.
+    const [older, newer] = [STEPS.slice(0, -1), STEPS];
+    await migrate(inner, older, NOW);
+    let read: Promise<Migrated> | undefined;
+    const stepping: SqlDriver = {
+      batch: (statements, options) => {
+        const sent = inner.batch(statements, options);
+        // The batch that applies a step holds its stamp, an INSERT, where a read of the ledger holds SELECT statements alone.
+        if (read === undefined && statements.some((statement) => statement.sql.startsWith("INSERT"))) read = migrate(inner, older, NOW);
+
+        return sent;
+      },
+    };
+
+    const upgraded = await migrate(stepping, newer, NOW);
+    if (read === undefined) throw new Error("the upgrade applied no step the wrapper matched");
+
+    expect([upgraded, await read]).toEqual([
+      { kind: "current", version: newer.length, applied: newer.slice(older.length).map((step) => step.description) },
+      { kind: "newer", stored: newer.length, current: older.length, message: `the database is at schema version ${newer.length} and this poplin knows up to ${older.length}: update poplin` },
+    ]);
   });
 
   // Drift: no statement of core ends a transaction; one that did would leave the steps after it unrun with no failure named by any, and read as a batch that ran, it would answer rows never read.

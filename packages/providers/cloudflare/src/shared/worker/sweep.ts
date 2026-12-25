@@ -11,19 +11,18 @@
 //   one step over sites   4: a listing of what is due, its 5 sites changed in one call, their folders forgotten in one, the count of bucket writes   150: 5 x 30 to the bucket   154
 //   one step, at most    12: over the uploads: a listing, 5 x (an upload given up, its record removed), and the count of bucket writes            150: 5 x 30 to the bucket   162
 //   a step over uploads   1 more: a copy nobody finished, noted as a problem                     0                      1
-//   a walk, nothing due   5: a listing each of the expired sites, the sat-out ones, the old      0                      5
-//                            uploads, and the leftovers, and the logins that ran out removed
+//   a walk, nothing due   5: a listing each of the expired sites, the sat-out ones, the old uploads, and the leftovers, and the logins that ran out removed   0   5
 //   one run, at most     40: the start, the answer, an update, the steps, the count and the place written                290
-//   one invocation       50: an instance that starts in it makes up to 10 before the run                                300
+//   one invocation       50: poplin's own line, the run's 40 and the 10 an instance starting in it makes before the run  300
 //
 // Cloudflare's Free plan answers one invocation 1,000 calls to its own services, D1's queries (a batch being one) and the bucket's calls together: the run's 300 stay well under.
 // A run with nothing due makes 6 queries, with a key or without, however many sites the install holds.
-// The settings are read once, at the start, and hold for the run. The walk's place is not written by a run whose walk began and ended in it. A run with nothing due writes no row, but the first run of a UTC day, which writes the one row of the answer.
+// A run writes no row but for what was due, the walk's place where the walk did not begin and end in it, and the one row of the day's first answer.
 // The call that ends a walk also removes the audit entries and the ended tokens of over 90 days ago: at most 125 rows a run, and none where nothing is that old.
 // An update is started on the day's first run alone, and only where core's rules let it: every other run, and every install with the switch off, makes no call for it.
-// A change of the users that did not reach Cloudflare is carried once a run, until it is settled. The setting of the logs keeps no mark: the run that begins a UTC day states it whole.
-// The guard rules and the alerts wait for a run a minute or more after their last try: it reads Cloudflare, writes what differs, and lets the mark go only where it wrote nothing. A run sets out to do so 16 minutes after the last try at the latest.
-// A run that listed the bucket adds its listings to the day's count in one row. It may list a thousand times a day beyond `max_storage_writes_per_day`, so no other work of a day keeps it from removing files.
+// A change of the users that did not reach Cloudflare is carried once a run, until it is settled.
+// The guard rules and the alerts wait for a run a minute or more after their last try, 16 minutes at the latest: it reads Cloudflare, writes what differs, and lets the mark go only where it wrote nothing.
+// A run may list the bucket a thousand times a day beyond `max_storage_writes_per_day`, so no other work of a day keeps it from removing files.
 
 import { startDueUpdate } from "@poplin/core/src/actions/update/auto-update";
 import { type Asking, checkForUpdate } from "@poplin/core/src/actions/update/check-update";

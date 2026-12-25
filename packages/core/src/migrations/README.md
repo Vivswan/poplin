@@ -72,7 +72,7 @@ A step with `by: "account token"` must carry `notice`: one sentence that tells t
 | --- | --- |
 | `tests/migrations/frozen-steps.test.ts` | a released file is frozen, and a new step goes into the file named for the last release |
 | `tests/layout.test.ts` | a file named for its version does not count toward the size of `steps/` |
-| `tests/migrations/steps/notices.test.ts` of the provider | every step of the list that needs an account token has its notice |
+| `packages/providers/cloudflare/tests/migrations/steps/notices.test.ts` | every step of the list that needs an account token has its notice |
 | the type of a step | `by` is there, and `notice` with `"account token"` |
 
 A provider's step may import code: `run` reaches Cloudflare through the provider's own client. The rule that a file of steps imports types alone is held for schema steps.
@@ -82,7 +82,8 @@ No code runs a provider step. Whoever writes the first one writes what runs it i
 ## A step never walks many rows
 
 ```text
-Cloudflare's free plan     one request: 50 database queries
+Cloudflare's free plan     one request: 1,000 calls to the database and the storage together
+poplin's own line          one request: 40 database queries
 ```
 
 A step that must touch many rows does not run inside a request. It runs as a background job, in pieces, and the step itself makes only what the job needs. No step of this kind exists.
