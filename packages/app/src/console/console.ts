@@ -29,7 +29,7 @@ import { secureHeaders } from "hono/secure-headers";
 import type { DomainPlug } from "./domain/records";
 import type { UsageHost } from "./usage/records";
 import type { FreeLimits } from "./settings/free-limits";
-import type { StorageFact } from "./settings/storage-fact";
+import type { DatabaseFact, StorageFact } from "./settings/storage-fact";
 import { hasContentType } from "../api/body";
 import { type CodeTries, takesCode } from "../limits/code-tries";
 import { refused, type Shared } from "./data";
@@ -110,6 +110,9 @@ interface ConsoleParts extends CodeTries {
   /** Where the install keeps every site's files, which the Settings screen shows in one row. Without it the screen has no such row. */
   readonly storage?: StorageFact;
 
+  /** Where the install keeps its records, which the Settings screen shows in one row. Without it the screen has no such row, and the Usage screen shows the database's lines. */
+  readonly database?: DatabaseFact;
+
   /** The host's side of the Usage screen: the free plan's limits no setting holds, the host's own pages of figures, and those figures where the host reads them. */
   readonly usage: UsageHost;
 
@@ -166,6 +169,7 @@ function admitted(parts: ConsoleParts): MiddlewareHandler<Shared> {
       context.set("host", {
         freeLimits: parts.freeLimits,
         storage: parts.storage,
+        database: parts.database,
         updating: { self: parts.update, counters: parts.counters },
         latest: parts.latest,
         version: parts.version,

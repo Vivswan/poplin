@@ -58,6 +58,9 @@ const ALERT_USERS: Row = { key: "alert_users", control: { kind: "users", options
 /** The bucket bound to the install, as the server states it. */
 const STORAGE = { kind: "provider-bucket", text: "the bucket bound to the install" } as const;
 
+/** The database bound to the install, the same way. */
+const DATABASE = { kind: "provider-database", text: "the database bound to the install" } as const;
+
 /** How the server of these tests answers. */
 interface Served {
   readonly refusedKey?: string;
@@ -68,6 +71,7 @@ interface Served {
   readonly carried?: readonly string[];
   readonly alerts?: boolean;
   readonly storage?: typeof STORAGE | null;
+  readonly database?: typeof DATABASE | null;
 }
 
 function rowOf(key: string, control: Row["control"], unit = ""): Row {
@@ -83,7 +87,7 @@ function rowOf(key: string, control: Row["control"], unit = ""): Row {
  * @param carried - the settings the install carries to the provider by itself after a save that holds them
  * @param alerts - whether the rows hold who gets the alerts, on an install that does not carry that choice by itself
  */
-function serve({ refusedKey, refusedKeys = [], holds = false, keyed = false, waits = {}, carried = [], alerts = false, storage = STORAGE }: Served = {}): void {
+function serve({ refusedKey, refusedKeys = [], holds = false, keyed = false, waits = {}, carried = [], alerts = false, storage = STORAGE, database = DATABASE }: Served = {}): void {
   globalThis.fetch = (async (input: Request | string | URL, init?: RequestInit) => {
     const { pathname } = new URL(input instanceof Request ? input.url : input, window.location.href);
     if (pathname === `${BOOT.base}/data/frame`) return Response.json({ ok: true, title: "poplin", update: null, starts: keyed, back: null, domainNote: null, recent: [], marks: { usage: null, domain: null, settings: null } });
@@ -100,7 +104,7 @@ function serve({ refusedKey, refusedKeys = [], holds = false, keyed = false, wai
         ...(alerts ? [ALERT_USERS] : []),
       ];
 
-      return Response.json({ ok: true, rows, storage });
+      return Response.json({ ok: true, rows, storage, database });
     }
 
     const { texts } = JSON.parse(String(init.body)) as { readonly texts: Record<string, string> };
@@ -189,7 +193,7 @@ afterAll(async () => {
 describe("the one page", () => {
   // Drift: a setting that arrives with no words would be named by its raw key, or stand under a heading nobody looks for it under; or the settings would be split over tabs again. A row without its key could not be found in `poplin config`.
   // Drift: the bucket or the version would stand under the settings of its block, away from the heading a person finds it under, or carry a key as if `poplin config` took it.
-  test("holds every setting once under the heading of its block, a setting with no words under the heading its key reads like, with a readable name and its key, and a keyless bucket and version first under Storage and Updates", async () => {
+  test("holds every setting once under the heading of its block, a setting with no words under the heading its key reads like, with a readable name and its key, and a keyless bucket, database, and version first under Storage and Updates", async () => {
     await drawn();
     const blocks = [...document.querySelectorAll("form section")].map((block) => [block.querySelector("h2")?.textContent, ...[...block.querySelectorAll("h3")].map((name) => name.textContent)]);
 
@@ -198,7 +202,7 @@ describe("the one page", () => {
     expect([blocks, keys]).toEqual([
       [
         ["New sites", "Show in search engines", "Keep deleted sites"],
-        ["Storage", "Bucket", "All sites together"],
+        ["Storage", "Bucket", "Database", "All sites together"],
         ["Logs", "Keep logs"],
         ["Updates", "Version", "Check for new versions", "Update automatically", "Update channel"],
       ],
@@ -206,9 +210,9 @@ describe("the one page", () => {
     ]);
   });
 
-  // Drift: a host that states no storage would still draw a Bucket row, with nothing to say in it.
-  test("draws no bucket row when the host states no storage", async () => {
-    serve({ storage: null });
+  // Drift: a host that states no storage and no database would still draw a Bucket row and a Database row, with nothing to say in them.
+  test("draws no bucket row and no database row when the host states neither", async () => {
+    serve({ storage: null, database: null });
     await drawn();
 
     const storage = [...document.querySelectorAll("form section")].find((block) => block.querySelector("h2")?.textContent === "Storage");

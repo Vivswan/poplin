@@ -94,6 +94,17 @@ Storage starts with Bucket, a row that is no setting: where every site's files a
 
 The four facts of the line, the bucket, its endpoint, the folder, and the way uploads go, are chosen at install. No setting changes them; a repair with a new key probes the bucket again, and saves the way uploads go.
 
+## The database
+
+Bucket is followed by Database, a row that is no setting either: where the install's records are kept, in one line the install states, and no Save.
+
+| The line                                              | The install                                                                                        |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `the database bound to the install`                   | keeps the records in the D1 database its Worker binds: the one it made, unless you bound another   |
+| `the libSQL database at my-database-example.turso.io` | keeps them in a libSQL database of your own, such as sqld or Turso, named by the host of its address |
+
+The database is chosen at install, and no setting changes it. On a libSQL database, a repair with `POPLIN_DATABASE_TOKEN` set stores that token in place of the Worker's; a token typed at a repair's question reads the records and replaces nothing.
+
 ## The version
 
 Updates starts with Version, a row that is no setting. The version the install runs stands beside the name, as `0.3.1`, and the row takes no Save.

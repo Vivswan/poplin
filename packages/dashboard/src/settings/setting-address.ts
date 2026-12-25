@@ -1,4 +1,4 @@
-// Where one setting is on the Settings screen, and where the bucket and the version are: the address that leads to its line, for a link of another screen, and the anchor of the line itself.
+// Where one setting is on the Settings screen, and where the bucket, the database, and the version are: the address that leads to its line, for a link of another screen, and the anchor of the line itself.
 
 /** The Settings screen's own path. */
 const PATH = "/settings";
@@ -11,6 +11,9 @@ export const VERSION = "version";
 
 /** What an address names the row of the bucket by, the same way: it is no setting either, and starts Storage. */
 export const BUCKET = "bucket";
+
+/** What an address names the row of the database by, the same way: it is no setting either, and follows the bucket. */
+export const DATABASE = "database";
 
 /**
  * The anchor of a setting's line: the id the line is found under.

@@ -16,6 +16,8 @@
 //   jobs_*           no line                                  the host's figures of the day's rounds of background jobs, and of the ones running
 //
 // Once the host answered, a figure it gave none of keeps its line with no number, so a line that was not read is told from one that reads 0.
+// The host's figures and limits of the storage and of the database are of the bucket and the database it made: an install whose files are in a bucket of the person's own has no line of the host's storage,
+// and one whose records are in a database of their own no line of the database at all, since the install counts no rows of it and the host tells no size of it.
 
 import { readConfig } from "@poplin/core/src/actions/install/config";
 import { sizeBytes } from "@poplin/core/src/records/settings";
@@ -115,7 +117,7 @@ export const usageRoutes = new Hono<Shared>().get("/usage", async (context) => {
   if (!config.ok) return refused(context, config);
 
   const { values } = config;
-  const { usage: host, storage } = context.get("host");
+  const { usage: host, storage, database } = context.get("host");
   const now = install.now();
   const day = dayOf(now);
   const [totals, use, answer] = await Promise.all([install.database.readTotals(), install.database.readDayUse(day), askHost(host, now)]);
@@ -126,12 +128,15 @@ export const usageRoutes = new Hono<Shared>().get("/usage", async (context) => {
   // The host's storage figures are of the bucket it made: an install whose files are in a bucket of the person's own has none to show, and no page of the host's to lead to.
   const ownBucket = storage?.kind === "own-bucket";
   const storageLine = hostLines(answer.ok && !ownBucket);
+  // The host's database figures and limits are of the database it made: an install whose records are in a database of the person's own counts no rows of it, is told no size of it, and has no page of the host's to lead to.
+  const ownDatabase = database?.kind === "own-database";
+  const ofDatabase = (lines: readonly Line[]): readonly Line[] => (ownDatabase ? [] : lines);
   const lines: readonly Line[] = [
     { what: "stored", used: totals.bytes, limit: sizeBytes(values.max_total_size), setting: "max_total_size", about: false, link: answer.ok || ownBucket ? null : links.storage },
     ...storageLine("host_stored", figures.storedBytes, limits.storedBytes, links.storage),
     // Asked after the database answered above, so the size is the one it had then.
-    ...sizeLine(host),
-    ...hostLine("host_database_size", figures.databaseBytes, limits.accountDatabaseBytes, links.database),
+    ...ofDatabase(sizeLine(host)),
+    ...ofDatabase(hostLine("host_database_size", figures.databaseBytes, limits.accountDatabaseBytes, links.database)),
     { what: "sites", used: totals.sites, limit: values.max_sites === "none" ? null : values.max_sites, setting: "max_sites", about: false, link: null },
     { what: "trashed", used: totals.trashed_sites, limit: null, setting: null, about: false, link: null },
     { what: "files", used: totals.files, limit: null, setting: null, about: false, link: null },
@@ -142,8 +147,10 @@ export const usageRoutes = new Hono<Shared>().get("/usage", async (context) => {
     ...hostLine("host_errors", figures.errors, null, links.requests),
     ...hostLine("host_stopped", figures.stopped, null, links.requests),
     ...hostLine("host_slowest", figures.slowestMs, limits.processingMs, links.requests),
-    rowsLine("rows_read", { own: use.rows.read + unwritten.read, host: figures.rowsRead }, limits.rowsReadPerDay, links.database),
-    rowsLine("rows_written", { own: use.rows.written + unwritten.written, host: figures.rowsWritten }, limits.rowsWrittenPerDay, links.database),
+    ...ofDatabase([
+      rowsLine("rows_read", { own: use.rows.read + unwritten.read, host: figures.rowsRead }, limits.rowsReadPerDay, links.database),
+      rowsLine("rows_written", { own: use.rows.written + unwritten.written, host: figures.rowsWritten }, limits.rowsWrittenPerDay, links.database),
+    ]),
     ...storageLine("storage_writes", figures.storageWrites, limits.storageWritesPerMonth, links.storage),
     ...storageLine("storage_reads", figures.storageReads, limits.storageReadsPerMonth, links.storage),
     ...hostLine("jobs_started", figures.jobsStarted, null, links.jobs),

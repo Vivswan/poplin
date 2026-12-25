@@ -55,7 +55,7 @@ import { createLogsFollow } from "../install/pieces/worker-logs/logs-follow";
 import { accessIdentity } from "../login/access-token";
 import { accessKeys } from "../login/keys";
 import type { FreeLimits } from "@poplin/app/src/console/settings/free-limits";
-import type { StorageFact } from "@poplin/app/src/console/settings/storage-fact";
+import type { DatabaseFact, StorageFact } from "@poplin/app/src/console/settings/storage-fact";
 import { withPrefix } from "@poplin/core/src/storage/prefixed";
 import { S3Store } from "@poplin/core/src/storage/s3/store";
 import { createS3Tickets } from "@poplin/core/src/storage/s3/tickets";
@@ -140,6 +140,9 @@ export interface Instance {
 
   /** Where the install keeps its files, for the Settings screen. */
   readonly storage: StorageFact;
+
+  /** Where the install keeps its records, for the Settings screen, and for the Usage screen to leave the lines of the host's database out of. */
+  readonly database: DatabaseFact;
 
   /** The limits of the plan the install runs on: the provider's free plan, or what is left of it when the files are in a bucket of the person's own. */
   readonly freeLimits: FreeLimits;
@@ -351,6 +354,11 @@ function placedOf(records: Records): PlacedDatabase {
   return records.kind === "d1" ? { kind: "d1" } : { kind: "libsql", database: records.database, held: true, token: undefined };
 }
 
+/** Where the records are, as the Settings screen is told it: the database bound to the install, or a database of the person's own at its address. */
+function factOf(records: Records): DatabaseFact {
+  return records.kind === "d1" ? { kind: "provider-database" } : { kind: "own-database", url: records.database.url };
+}
+
 /**
  * Read where the records are, once. An install writes `DATABASE` with the Worker's first upload and its token, `DATABASE_TOKEN`, in the settings change that follows once the server answered the token; so the
  * variable with no token is an install that stopped between the two, not finished, as a Worker with nothing set is.
@@ -559,6 +567,7 @@ function assembled(ready: Ready): Instance {
     hosts,
     install,
     storage: storage.fact,
+    database: factOf(records),
     freeLimits: storage.limits,
     addresses,
     counters,

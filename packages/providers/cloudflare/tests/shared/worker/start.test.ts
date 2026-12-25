@@ -216,7 +216,7 @@ describe("an install whose files are in a bucket of the person's own", () => {
 
   // Drift: the Worker reads the bucket and its key from two variables an install wrote, and reaches the bucket through the outside.
   // A store that read R2's binding, or wrote above the folder, would serve nothing or write into a stranger's data with no line saying why.
-  test("the instance starts on the two variables, keeps its files under the folder through the bucket's API, and hands the Settings screen the bucket and the limits that are left", async () => {
+  test("the instance starts on the two variables, keeps its files under the folder through the bucket's API, and hands the Settings screen the bucket, the database bound to the install, and the limits that are left", async () => {
     const fake = bucketOf();
     const started = await startInstance(ownEnv(), { ...outsideOf(w, []), bucket: (request) => fake.fetch(request) }, async () => "a visitor");
     if (!started.ok) throw new Error(`the instance did not start: ${started.failure.kind}`);
@@ -227,8 +227,9 @@ describe("an install whose files are in a bucket of the person's own", () => {
     const read = await started.instance.install.store.read(key);
     const text = read.kind === "found" ? await new Response(read.body).text() : read.kind;
 
-    expect([started.instance.storage, started.instance.freeLimits, [...fake.objects.keys()], text]).toEqual([
+    expect([started.instance.storage, started.instance.database, started.instance.freeLimits, [...fake.objects.keys()], text]).toEqual([
       { kind: "own-bucket", bucket: "my-bucket", endpoint: "https://s3.example.com", prefix: "poplin/", direct_uploads: true },
+      { kind: "provider-database" },
       OWN_BUCKET_LIMITS,
       ["poplin/sites/abc/index.html"],
       "<h1>hi</h1>",
@@ -238,7 +239,7 @@ describe("an install whose files are in a bucket of the person's own", () => {
   // Drift: the row's text is made in the console from the fact the Worker hands it; a Worker that handed none would show no row, and the person could not tell which bucket an install writes to.
   // A publish whose files pass through the Worker writes to the bucket through the same entry: a Worker that dropped the bucket's fetch on its way in would reach the runtime's, which the tests' runtime refuses.
   // Where uploads go to the bucket straight, the tickets name the bucket, not the Worker.
-  test("the Settings screen names the bucket, the folder, and the way an upload goes; a publish reaches the bucket through the Worker's own entry; the tickets of a direct install name the bucket", async () => {
+  test("the Settings screen names the bucket, the folder, and the way an upload goes, and the database bound to the install; a publish reaches the bucket through the Worker's own entry; the tickets of a direct install name the bucket", async () => {
     const fake = bucketOf();
     const token = await tokenOf(w, "admin");
     const through = instance(w, undefined, undefined, (request) => fake.fetch(request));
@@ -248,17 +249,18 @@ describe("an install whose files are in a bucket of the person's own", () => {
     const direct = instance(w, undefined, undefined, (request) => fake.fetch(request));
     const session = await accessHeaders(w);
     const settings = await ask(direct, `${ADMIN}/data/settings`, { headers: session }, ownEnv());
-    const body = (await settings.json()) as { readonly storage: { readonly text: string } | null };
+    const body = (await settings.json()) as { readonly storage: { readonly text: string } | null; readonly database: { readonly text: string } | null };
     const calls = api(direct, token, (input, init) => ask(direct, input, init, ownEnv()));
     const file = page("<h1>later</h1>");
     const begun = await done<{ upload: { id: string } }>(await calls.uploads.$post({ query: {}, json: { name: "later", files: [{ path: file.path, size: file.body.byteLength, content_type: file.type, sha256: await sha256Of(file.body) }] } }));
     const tickets = await done<{ tickets: { url: string }[] }>(await calls.uploads[":upload"].tickets.$post({ param: { upload: begun.upload.id }, query: {}, json: { paths: [file.path] } }));
 
-    expect([fake.asked.includes("put"), [...fake.objects.keys()].every((key) => key.startsWith("poplin/")), settings.status, body.storage?.text, tickets.tickets.map((ticket) => new URL(ticket.url).origin)]).toEqual([
+    expect([fake.asked.includes("put"), [...fake.objects.keys()].every((key) => key.startsWith("poplin/")), settings.status, body.storage?.text, body.database?.text, tickets.tickets.map((ticket) => new URL(ticket.url).origin)]).toEqual([
       true,
       true,
       200,
       "my-bucket at s3.example.com, under poplin/, uploads straight to it",
+      "the database bound to the install",
       [OWN_BUCKET.endpoint],
     ]);
   });
@@ -328,7 +330,7 @@ describe("an install whose records are in a database of the person's own", () =>
   }
 
   // Drift: the Worker reads the server and its token from two variables an install wrote, and reaches the server through the outside. A driver that read D1's binding, or sent no token, would open nothing, or another database, with no line saying why.
-  test("the instance starts on the two variables, brings the server's database to this code's schema and stores its first settings through the server's API, and counts no rows and no bytes of D1", async () => {
+  test("the instance starts on the two variables, brings the server's database to this code's schema and stores its first settings through the server's API, and counts no rows and no bytes of D1, and hands the Settings screen the database", async () => {
     const server = serverOf();
     const started = await startInstance(ownEnv(), { ...outsideOf(w, []), database: (request) => server.fetch(request) }, async () => "a visitor");
     if (!started.ok) throw new Error(`the instance did not start: ${started.failure.kind}`);
@@ -336,12 +338,13 @@ describe("an install whose records are in a database of the person's own", () =>
     const settings = await started.instance.install.database.readSettings();
     const stepped = server.ran.filter((sql) => sql.startsWith("INSERT INTO schema_steps")).length;
 
-    expect([settings?.users, stepped > 0, server.ran.some((sql) => /insert into "?settings"?\s/i.test(sql)), started.instance.usage.unwrittenRows?.("2026-11-15"), started.instance.usage.databaseBytes?.()]).toEqual([
+    expect([settings?.users, stepped > 0, server.ran.some((sql) => /insert into "?settings"?\s/i.test(sql)), started.instance.usage.unwrittenRows?.("2026-11-15"), started.instance.usage.databaseBytes?.(), started.instance.database]).toEqual([
       [OWNER],
       true,
       true,
       { read: 0, written: 0 },
       undefined,
+      { kind: "own-database", url: OWN_DATABASE.url },
     ]);
   });
 
@@ -361,16 +364,18 @@ describe("an install whose records are in a database of the person's own", () =>
   });
 
   // Drift: a deployment that changes the bindings alone may reuse the isolate, so an instance built on the first request's bindings would read with a token a repair has replaced, for the life of the isolate.
-  test("an instance started on other database bindings is dropped once the token moves: the next request reads through the server that takes the new token", async () => {
+  // The Settings screen's row is read through the Worker's own entry: a Worker that handed the console no fact of the database would show no row, and nothing else reads that hand-over.
+  test("the Settings screen names the database by its host; an instance started on other database bindings is dropped once the token moves: the next request reads through the server that takes the new token", async () => {
     const rotated = "rotated-database-token";
     const [before, after] = [serverOf(OWN_TOKEN), serverOf(rotated)];
     const byToken = (request: Request): Promise<Response> => (request.headers.get("authorization") === `Bearer ${rotated}` ? after.fetch(request) : before.fetch(request));
     const worker = createWorker({ ...outsideOf(w, []), cloudflare: async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in")), database: byToken });
     const session = await accessHeaders(w);
     const first = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, ownEnv());
+    const body = (await first.json()) as { readonly database: { readonly text: string } | null };
     const second = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, ownEnv({ DATABASE_TOKEN: rotated }));
 
-    expect([first.status, second.status, before.ran.length > 0, after.ran.length > 0]).toEqual([200, 200, true, true]);
+    expect([first.status, body.database?.text, second.status, before.ran.length > 0, after.ran.length > 0]).toEqual([200, "the libSQL database at my-database-example.turso.io", 200, true, true]);
   });
 
   // Drift: the instance's fingerprint once covered the variables and the secrets alone, so a binding-only deployment that added the database poplin makes beside the person's own, or took the only one away,

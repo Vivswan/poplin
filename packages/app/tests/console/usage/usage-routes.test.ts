@@ -7,6 +7,7 @@ import { deleteSite } from "@poplin/core/src/actions/sites/delete";
 import { dayOf } from "@poplin/core/src/records/views";
 
 import type { Keyed } from "../../../src/console/key/records";
+import type { DatabaseFact } from "../../../src/console/settings/storage-fact";
 import type { HostFigures, UsageHost } from "../../../src/console/usage/records";
 import { openConsole } from "../support/console";
 import { USAGE_HOST } from "../support/install";
@@ -14,10 +15,39 @@ import { USAGE_HOST } from "../support/install";
 /** The pages of the tests' host. */
 const { requests: REQUESTS_PAGE, database: DATABASE_PAGE, storage: STORAGE_PAGE, jobs: JOBS_PAGE } = USAGE_HOST.links;
 
+/** The host's figures of an install that keeps a key, as far as the lines of the database read them. */
+const DATABASE_FIGURES: HostFigures = { at: 1_700_000_000_000, requests: 3, rowsRead: 9, rowsWritten: 2, databaseBytes: 1_000 };
+
+/** A libSQL database of the person's own, as the host states it. */
+const OWN_DATABASE: DatabaseFact = { kind: "own-database", url: "https://my-database-example.turso.io" };
+
+/** The lines of the database on the database the host made, with the host's figures: the install's size, the account's, and the host's rows in place of the install's count. */
+const MADE_LINES: readonly (readonly unknown[])[] = [
+  ["database_size", 1_400_000, false, 400_000_000],
+  ["host_database_size", 1_000, false, 5_000_000_000],
+  ["rows_read", 9, false, 5_000_000],
+  ["rows_written", 2, false, 90_000],
+];
+
+/** The installs the lines of the database are pinned on: the database the host made, with the host's figures; and a database of the person's own, with them and without a key. */
+const DATABASE_CASES: readonly DatabaseCase[] = [
+  { name: "the database bound to the install, with the host's figures", database: { kind: "provider-database" }, official: { ok: true, value: DATABASE_FIGURES }, lines: MADE_LINES },
+  { name: "a database of the person's own, with the host's figures", database: OWN_DATABASE, official: { ok: true, value: DATABASE_FIGURES }, lines: [] },
+  { name: "a database of the person's own, without a key", database: OWN_DATABASE, official: { ok: false, refusal: "no_key" }, lines: [] },
+];
+
 /** What the route answers, as far as the tests read it. */
 interface Answer {
   readonly official: unknown;
   readonly lines: readonly Readonly<Record<string, unknown>>[];
+}
+
+/** One install of the database cases: where its records are, what the host's figures answer, and the lines of the database the route is to answer, as `numbers` reads them. */
+interface DatabaseCase {
+  readonly name: string;
+  readonly database: DatabaseFact;
+  readonly official: Keyed<HostFigures>;
+  readonly lines: readonly (readonly unknown[])[];
 }
 
 /** Open a console whose host answers its own figures as given, with any other part of the host as given, and read the Usage route once. */
@@ -214,4 +244,15 @@ test("an install whose files are in a bucket of the person's own leads nowhere f
   const stored = answer.lines.find((line) => line.what === "stored");
 
   expect([stored?.link, answer.lines.some((line) => String(line.what).startsWith("host_"))]).toEqual([null, false]);
+});
+
+// Drift: the host's database figures and limits are of the database it made. An install whose records are in a database of the person's own counts no rows of it, so it would otherwise show two rows of 0 against a daily
+// limit that does not bind it, and its size and the account's against the host's, each leading to the host's page of a database it does not use.
+test.each(DATABASE_CASES)("shows the lines of the database, each leading to the host's page of it, only where the records are in the database the host made: $name", async ({ database, official, lines }) => {
+  const opened = await openConsole("", undefined, { usage: { ...USAGE_HOST, databaseBytes: () => 1_400_000, official: async () => official }, database });
+  const answer = (await (await opened.get("/data/usage")).json()) as Answer;
+  const databaseRows = ["database_size", "host_database_size", "rows_read", "rows_written"];
+  const shown: readonly (readonly unknown[])[] = numbers(answer).filter(([what]) => databaseRows.includes(String(what)));
+
+  expect([shown, answer.lines.filter((line) => line.link === DATABASE_PAGE).length, answer.lines.some((line) => line.what === "requests")]).toEqual([lines, lines.length, true]);
 });

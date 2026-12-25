@@ -54,7 +54,7 @@ Both kinds of install, with a domain and without one, show the same lines.
 
 An install with [a bucket of your own](../start/with-your-own-bucket.md) shows no line of the bucket: the five lines below that count the account's R2 buckets are left out, with the key or without. Storage, all sites stands, from the records: the bytes of every kept version, the trash included. An upload under way counts toward the limit, not in the figure.
 
-An install with [a database of your own](../start/with-your-own-database.md) has no Database size line, and Account database size reads `Not read` beside the figures the key brings, since Cloudflare has no figure of it. The two lines of database rows show poplin's count after `about`, which counts the rows of D1 alone and stands at 0 there: your provider's page has the figures.
+An install with [a database of your own](../start/with-your-own-database.md) shows no line of the database: Database size, Account database size, Database rows read today, and Database rows written today are left out, with the key or without. The install counts no rows of such a database, and D1's limits do not bind it.
 
 Nothing of poplin's pauses such an install; its provider's quota decides.
 
@@ -106,15 +106,22 @@ When the key gave no figure at all, the line over the table says why and ends in
 | `since 01 Nov UTC` | the first day of the UTC month, from which the storage writes and reads are counted |
 | `about` | poplin's own count can read low, never high. What an instance of the Worker counted and had not written when it ended, or when the day ended, is missing: on a busy day about 1 in 100 rows, on a quiet day up to a few thousand rows |
 | the limit of a line with no setting | the free plan's, for the whole account; for Database size, for one database. No setting moves it. On the storage lines it is the free amount, and Cloudflare bills what goes past it |
-| the icon at a row's end, See it at Cloudflare on a phone | Cloudflare's own page for that number, in a new tab: Workers & Pages for requests, D1 for the database, R2 for the storage where the install has those lines, Workflows for the jobs. It counts the whole account |
+| the icon at a row's end, See it at Cloudflare on a phone | Cloudflare's own page for that number, in a new tab: Workers & Pages for requests, D1 for the database and R2 for the storage where the install has those lines, Workflows for the jobs. It counts the whole account |
 
 poplin's own count adds no row: it rides in the write that counts the day's requests, so no request reads or writes a row for it.
 
-Cloudflare's figures are 7 questions to Cloudflare on R2, each alone so that one that fails leaves the others standing: 6 to its analytics and 1 to the list of running rounds of jobs. With a bucket of your own they are 5: the two of R2 are not asked. They are asked when the screen opens and an instance holds no answer still kept.
+With the kept key, Cloudflare's figures are up to 7 questions to Cloudflare, 6 to its analytics and 1 to the list of running rounds of jobs; without a key, none is asked. They are asked when the screen opens and an instance holds no answer still kept. Each is asked alone, so one that fails leaves the others standing, unless Cloudflare refuses the key itself, which ends the reading.
+
+| The install keeps                       | Questions | Not asked                       |
+| --------------------------------------- | --------- | ------------------------------- |
+| its files in R2 and its records in D1   | 7         |                                 |
+| its files in a bucket of your own       | 5         | the two of R2                   |
+| its records in a database of your own   | 5         | the two of D1                   |
+| both of your own                        | 3         | the two of R2 and the two of D1 |
 
 From 80% of a limit on, the screen says Near the limit; the processing time alone says nothing until it is above its 10 ms. Only the database pauses an install. Once a daily limit of database rows is reached, D1 refuses until 00:00 UTC: a site shows a paused page, and the API answers `allowance_spent`.
 
-The storage lines pause nothing. Past the free amount of storage, writes, or reads, Cloudflare bills the rest on an account with a payment method: [What can cost money](../upkeep/cost/what-can-cost-money.md). On a bucket of your own, your provider bills by its own page, and the screen shows no figure of it.
+The storage lines pause nothing. Past the free amount of storage, writes, or reads, Cloudflare bills the rest on an account with a payment method: [What can cost money](../upkeep/cost/what-can-cost-money.md). On a bucket or a database of your own, the screen shows no figure of its cost: that is its service's page, or your own server's, where there is any.
 
 ## Visits by day
 
