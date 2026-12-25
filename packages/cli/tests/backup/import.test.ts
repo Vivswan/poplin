@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 import { type ApiInstall, answered, bytes } from "../../../app/tests/api/support/install";
 import { backupEntries, readZip, writeZip, type ZipEntry } from "./support/zips";
-import { type Bench, cleanUp, folderOf, jsonOf, openBench, published, scratch } from "../commands/support/harness";
+import { type Bench, cleanUp, folderOf, jsonOf, loseAtFirstFinish, openBench, published, scratch } from "../commands/support/harness";
 
 /** A site as an install stores it, as far as these tests read it. */
 interface Stored {
@@ -336,6 +336,21 @@ describe("import", () => {
     expect(human).toMatchObject({ code: 0, out: [`imported  ${notes}  live version only  3 files  39 B`, "1 imported, 0 skipped, 0 failed"] });
     expect(stored.versions.map((version) => version.number)).toEqual([2]);
     expect([failed.failed, (failed.sites as Line[])[0]?.code, (await answered(tight.install.routes.sites.$get())).body.sites]).toEqual([1, "too_large", []]);
+  });
+
+  // Drift: a file sent again after the finish found it missing was told arrived once more, and the progress line counted more files than the site has.
+  test("an import whose site lacks a file at the finish sends that file again, and the progress counts it once: the count ends at the site's files", async () => {
+    const from = await openBench();
+    const into = await openBench();
+    const label = await published(from, "notes", { "index.html": "<title>Notes</title>", "a.css": "a{}", "b.css": "b{}" });
+    const zip = await exportedZip(from);
+    loseAtFirstFinish(into, "a.css");
+
+    const ran = await into.run(`import ${zip}`, { terminal: { asks: false, progress: true } });
+    const counted = ran.status.filter((line) => line.startsWith("Importing "));
+
+    expect([ran.code, ran.out.at(-1), into.sent.filter((line) => line.endsWith("/finish")).length]).toEqual([0, "1 imported, 0 skipped, 0 failed", 2]);
+    expect([counted.length, counted.at(-1)]).toEqual([3, `Importing ${label}: 3/3 files`]);
   });
 
   test("--dry-run checks the zip and lists its sites without a login or a request, and --site picks one by label, id, or public name: without this the flags are read and dropped", async () => {
