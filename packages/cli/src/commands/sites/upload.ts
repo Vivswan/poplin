@@ -381,7 +381,6 @@ export async function giveUpUpload(session: Pick<Session, "client" | "afterStop"
 
 /**
  * Send the files of a begun upload and finish it.
- *
  * Each file goes to the address its ticket names, with the ticket's headers. A file the begun upload answered no ticket for has one asked for, a hundred files a call, as the files go.
  * A ticket that another place than the install refuses is asked for anew once; refused again, the upload says so in one line and sends every file through the install.
  * Four files go at once; one the install fails on or does not answer is sent again after a pause it tells, up to three times more. While the install lacks files, it is asked which, sent those, and finished again, three times at most.

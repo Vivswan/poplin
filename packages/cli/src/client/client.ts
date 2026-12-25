@@ -130,9 +130,7 @@ type Answering<Done> = Promise<Raw & { json(): Promise<Done | ApiError> }>;
 
 /**
  * A client of one install. None of its three calls throws.
- *
  * `call` sends the one request `ask` makes of the routes, and answers the route's answer, checked against `form`, or the failure. A form the route's answer does not fit does not compile.
- *
  * `send` sends the bytes of one file of an upload to the address its ticket names, by the ticket's method and with its headers. A ticket that names a path is sent to that path of the install.
  * The token goes with them only to the install's own origin. Any answer in the 200s is the file taken; any other answer of the install is read as `call` reads a refusal.
  * Another place's answer is never read: a 400, a 411, or a 412 is a file the place holds already or would not take, which the finish of the upload tells apart.
