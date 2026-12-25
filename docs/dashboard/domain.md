@@ -42,12 +42,13 @@ A run you press writes more words there: `Missing` and `Differs` for a piece to 
 
 No other screen starts a check. A check sends Cloudflare requests that only read: fewer where a piece is missing, more where a list fills more than one page or a request is sent again. A check the screen ran by itself writes no line into Activity, and a pressed one writes one.
 
-Five rows read otherwise in a check made with the key:
+Six rows read otherwise in a check made with the key:
 
 | Row                                  | It says                                                                                                         |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | a piece the key has no permission to read | `failed`, with the permission and `Press Repair.` The other pieces are still read, and Repair makes a key with every permission |
 | `D1 database`                        | `unchanged`, with `the install is running on it`. The key holds no permission for a database, so Cloudflare is not asked |
+| `Database` and `Database token`, with a database of your own | `unchanged`, the host of your server and `DATABASE_TOKEN`, in place of `D1 database`; `skipped` after an earlier piece failed: [the rows below](#repair-asks-for-an-account-token) |
 | an optional piece that is not set up | `skipped`, with the permission that switches it on                                                              |
 | `Key`                                | `unchanged` while Cloudflare takes the key, and `differs` once Cloudflare refused it or a piece lacked a permission    |
 | `Upload key`, with R2; `Storage key` and `Bucket` with a bucket of your own | `Upload key`: `unchanged` where the install holds one, and `missing` where it holds none. `Storage key` and `Bucket`: `unchanged` once the check reaches them, from the Worker's own bindings; an earlier failure leaves both `skipped`. The key reads no token of the account, so Cloudflare is not asked |
@@ -110,6 +111,17 @@ On an install with [a bucket of your own](../start/with-your-own-bucket.md) ther
 
 The `blocked` and `failed` rows are `poplin doctor --repair`'s: a Worker without its key does not start, so the screen itself shows the two rows `unchanged`.
 
+On an install with [a database of your own](../start/with-your-own-database.md) there is no row `D1 database`: a row `Database` and a row `Database token`, [the token you gave the install](../about/security.md#the-database-token), stand in its place.
+
+| Row              | Says                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `Database`       | `unchanged`, with `my-database-example.turso.io`: your server's host, from the Worker's `DATABASE` variable                           |
+| `Database token` | `unchanged`, with `DATABASE_TOKEN`: the Worker holds its secret                                                                       |
+| `Database token` | `blocked`, with `DATABASE_TOKEN: set POPLIN_DATABASE_TOKEN, and run the repair again`: the Worker holds no token                       |
+| `Database token` | `failed`, with `DATABASE_TOKEN: not written, as the Worker variables' row says`: the repair could not write it                         |
+
+Those two are `poplin doctor --repair`'s as well: a Worker without its token does not start, and the screen shows the two rows `unchanged`. The repair tries a token it is given on the server before it writes it, and its dry run's row says `DATABASE_TOKEN: written once the server answers a batch with the token`: [I cannot log in](../fix/cannot-log-in.md) has the rows a token can fail with.
+
 The row `Workflow` is what runs the install's background jobs: the copy of a site of more than 112 files on R2, and of more than 14 on a bucket of your own: [What one action costs](../upkeep/cost/what-one-action-costs.md) has both. Repair makes it where the account has none. Until then the page that began such a copy finishes it in the requests that follow, while it stays open: [Sites](sites.md) says how.
 
 ## Without a domain
@@ -127,7 +139,7 @@ On an install [without a domain](../start/without-a-domain.md) the screen is the
 | Key                | [the key poplin keeps](../about/security.md#the-kept-key)              |
 | Upload key         | [the key that sends files straight to the bucket](../about/security.md#the-upload-key); with a bucket of your own, `Storage key` and `Bucket` in its place |
 | Worker logs        | whether Cloudflare keeps the Worker's lines, as [the setting](activity.md#switch-the-logs-off) says: `enabled` or `disabled` |
-| D1 database        | the database of the install                                            |
+| D1 database        | the database of the install; with a database of your own, `Database`, with your server's host, and `Database token` in its place |
 | Budget alert       | [the email when charges reach 1 dollar](#optional-an-email-when-charges-reach-1-dollar): `skipped` until the key or a Repair made it |
 | Workflow           | what runs the install's background jobs: the copy of a large site      |
 

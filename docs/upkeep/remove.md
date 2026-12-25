@@ -26,6 +26,16 @@ Its row `Bucket` says `your own bucket is left as it is; the install's files are
 
 A dry run of an ordinary removal whose Worker stays says `your own bucket will be left as it is, the install's files with it`, naming no folders, with the Worker's not-run row beside it; with `--keep-data` it names them where the database answers, and one whose Worker goes names them in the future tense. An inventory that cannot be read holds the run, as [When it stops](#when-it-stops) has it.
 
+With [a database of your own](../start/with-your-own-database.md#what-uninstall-leaves), every record stays in it: the settings, the users, the activity log, and the list of sites.
+
+Its row `Database` says `unchanged`, then your server's host and `your own database is left as it is; the install's records are its tables: drop them yourself, or delete the database`. A dry run says `will be left as it is; once the run is through, remove the install's records yourself: drop its tables, or delete the database`.
+
+A removal whose Worker stays, as a blocked one's does, says `your own database is left as it is, the install's records with it`, and its dry run `will be left`. One with `--keep-data` says the same, in the run and its dry run alike, and keeps the R2 bucket beside the records.
+
+The files of an R2 bucket go with the Worker in an ordinary removal: save a copy first.
+
+With a bucket and a database both of your own, the run reads the install's folders from your database, with its token: it asks `Database token (hidden):` where `POPLIN_DATABASE_TOKEN` is not set, and writes a token it is given there nowhere. A token the server refuses leaves the folders unread, and the run holds the Worker as the record, as [When it stops](#when-it-stops) has it.
+
 The block shows an install without a domain. Under a domain, `--domain example.com` stands in place of `--no-domain`, in every line of this page. `example.com` stands for your own domain, and `your-name` for your account's subdomain at `workers.dev`.
 
 ## What you need
@@ -79,7 +89,9 @@ npx poplin uninstall cloudflare --no-domain --dry-run
 
 It asks whether to open the token's form, lists the steps on it, then asks for the token without showing what you paste. The form is filled as [without a domain](../start/without-a-domain.md#the-account-token) or [under a domain](../start/install.md#3-make-the-account-token) shows.
 
-The removal's form lists Workers R2 Storage: Edit on every install, a bucket of your own included, since the form is made before any token exists. An own-bucket removal needs that right only to take a leftover `poplin-sites` bucket; a token without it is refused nothing else, and a denied listing reads as no bucket of poplin's.
+The removal's form lists Workers R2 Storage: Edit on every install, a bucket of your own included, since the form is made before any token exists, and D1: Edit on an install whose records are in D1.
+
+An own-bucket removal needs the first right only to take a leftover `poplin-sites` bucket; a token without it is refused nothing else, and a denied listing reads as no bucket of poplin's. An own-database removal's form has no D1: Edit: the look lists no D1 database for such an install.
 
 **Step 4 asks for the token again.** Cloudflare shows a new token once: leave its page open until step 4 is done. If the page is gone, choose Roll in the token's menu, under My Profile, then API Tokens: it shows a new text.
 
@@ -144,7 +156,7 @@ A rule set is Cloudflare's holder for rules of one kind. One that poplin made go
 | A row starts with            | Means                                                                  |
 | ---------------------------- | ---------------------------------------------------------------------- |
 | `would remove`, `removed`    | pieces that carry poplin's name, or the comment or tag poplin put on them |
-| `unchanged`                  | not removed by the command: the row says why, or where it is. With `--keep-data`, the R2 bucket and the D1 database; with a bucket of your own, the database, since the files stay in any case |
+| `unchanged`                  | not removed by the command: the row says why, or where it is. With `--keep-data`, the R2 bucket and the D1 database; with a bucket of your own, the database, since the files stay in any case; with a database of your own, that database, in every run |
 | `not found`                  | it went between the list and the removal                               |
 | `would skip`, `skipped`      | a thing of poplin's name that is not this install's, a kind the token lacks the permission to look for, or a piece that waits for an earlier one: it stays |
 | `blocked`                    | the token lacks the permission the row names, or Cloudflare asked to wait for more than 5 minutes |
@@ -224,6 +236,7 @@ Read the rows that say `unchanged`:
 | a key the listing lacks, and with it the Worker | when the token lists only its own and did not make that key, or the key was deleted by hand and its binding remains; a key the listing shows goes in the same run | run it again with the token that made it; or delete it on the account's API tokens page, which the row prints, where it still exists, remove its binding on the Worker's Bindings page, then run it again |
 | the account's `workers.dev` subdomain   | always, also where the install made it                       | nothing: it is your account's own, and its other Workers may answer under it |
 | the files, with a bucket of your own    | always. With `--keep-data` they are the kept data: leave them, and the key | after a removal without `--keep-data`, and once you have a copy: remove them with your provider's tool. The run's row names the install's own folders, read from the database before anything goes: its sites' folders, its unfinished uploads' folders, and the folders of deleted sites still awaiting cleanup. Those alone, wherever anything else may be under the folder. Then delete the storage key at your provider: [What uninstall leaves](../start/with-your-own-bucket.md#what-uninstall-leaves) |
+| the records, with a database of your own | always. With `--keep-data` they are the kept data: leave them, and the token | after a removal without `--keep-data`, and once you have a copy: drop the install's tables with your provider's tool, or delete the database, and revoke the token at your provider: [What uninstall leaves](../start/with-your-own-database.md#what-uninstall-leaves) |
 | what you switched on in [step 1 of Install](../start/install.md#1-switch-on-what-no-command-can) | always: the Zero Trust team with its Free plan, the payment method, and R2 where the install used it | nothing: they are not poplin's. They are yours, to keep or to cancel at Cloudflare |
 
 ### Which token to delete
@@ -243,9 +256,11 @@ Cloudflare shows with each token the resources it reaches: its accounts and its 
 npx poplin uninstall cloudflare --no-domain --keep-data
 ```
 
-This is for an install of the same kind, made again in the same account over the data as it stands. It is not the way to move an install to a domain, off one, to another account, or between R2 and a bucket of your own: [Move an install](back-up.md#move-an-install) has that.
+This is for an install of the same kind, made again in the same account over the data as it stands. It is not the way to move an install to a domain, off one, to another account, between R2 and a bucket of your own, or between D1 and a database of your own: [Move an install](back-up.md#move-an-install) has that.
 
 The list before the question says `unchanged` for both, and so do their rows after it. The two keys go with the rest. With a bucket of your own, the files are kept data in any case, and the kept key alone goes; the `Bucket` row names the install's folders all the same, the last run that can, so write them down.
+
+With a database of your own, the records are kept data in any case, and the `Database` row says `the install's records with it`.
 
 A "poplin upload key" token left behind with the Worker already gone goes under the typed `poplin-sites` question where a `poplin-sites` bucket stands to vouch for it, with `--keep-data` too: the word covers the bucket or its upload key. With no such bucket the key stays, as [Look first](#3-look-first) has it.
 
@@ -253,7 +268,7 @@ A run that left a kind undone ends `Next: rerun this command with --keep-data`, 
 
 | Then                                   | Do                                                                              |
 | -------------------------------------- | ------------------------------------------------------------------------------- |
-| take the data up in a new install of the same kind | `npx poplin install cloudflare`: it finds the data, and asks `Reuse these resources and their data?`. With a bucket of your own, the same storage options go on the line again, since the suggested line carries none, and the folder that holds the files is offered at the same question, or taken with `--adopt` ahead of it: the install writes beside what is there and removes only what it wrote. The key goes in its two variables or at its two questions |
+| take the data up in a new install of the same kind | `npx poplin install cloudflare`: it finds the data, and asks `Reuse these resources and their data?`. With a bucket of your own, the same storage options go on the line again, since the suggested line carries none, and the folder that holds the files is offered at the same question, or taken with `--adopt` ahead of it: the install writes beside what is there and removes only what it wrote. The key goes in its two variables or at its two questions. With a database of your own, the same database options go on the line again, and the records are offered at the question, or taken with `--adopt`: [A database that holds records](../start/with-your-own-database.md#a-database-that-holds-records). The token goes in its variable or at its question |
 | remove the data too                    | the same `uninstall` line without `--keep-data`: it asks you to type the name of what it deletes. `poplin-sites` where the bucket or its upload key goes: the question names what goes with it, and none of it goes without the word. `poplin` where the leftover database alone goes. The files of a bucket of your own stay until you remove them yourself |
 
 The new install takes its users and its settings from the kept database:
@@ -264,9 +279,11 @@ The new install takes its users and its settings from the kept database:
 | no users yet            | the email you give for `--user`   | used                                                                               |
 | records this poplin cannot read | the email you give for `--user` | used, and the row of the database says that its users were not read          |
 
+The last row is D1's. A database of your own at a newer schema, or with settings this poplin does not read, stops the install earlier, on the rows [A database that holds records](../start/with-your-own-database.md#a-database-that-holds-records) names.
+
 To let one more person in afterwards: `npx poplin doctor --repair --no-domain --add-user you@example.com`, with their email. Under a domain the line holds `--domain` and your domain in place of `--no-domain`. Where the email of `--user` is none of the kept users, the run ends with that line, after `Add you@example.com as a user:`, and offers no login of this machine.
 
-A dry run with `--keep-data` lists the same. The kept bucket, with R2, and the database stay in your account as they are, and a bucket of your own stays at your provider: [What can cost money](cost/what-can-cost-money.md) says what stored files count toward.
+A dry run with `--keep-data` lists the same. The kept bucket, with R2, and the database, with D1, stay in your account as they are, and a bucket or a database of your own stays at your provider: [What can cost money](cost/what-can-cost-money.md) says what stored files count toward.
 
 ## When it stops
 
@@ -286,6 +303,8 @@ A dry run with `--keep-data` lists the same. The kept bucket, with R2, and the d
 | `The account changed after it was checked.`              | something changed at Cloudflare during the run       | run it again                                                                  |
 | `Cancelled`, and what stayed untouched                   | you pressed Ctrl-C: the run stops at once, during a call to Cloudflare too, with its rows kept; a Worker settings change is sent once; a confirmation that ended stops as the dry run shown | run it again |
 | rows saying the database stays as the record, with a bucket of your own | the database exists, and the install's own folders could not be read from it; the run is not done | run it again. With `--keep-data` the database stays as kept data, its folders read all the same |
+| `Missing database token`, then `Fix: set POPLIN_DATABASE_TOKEN`, with a bucket and a database both of your own | a run that asks nothing, with `--yes` or `--token-stdin`, has no token in its environment, and the install's folders are in your database | set the variable for that run; nothing was removed |
+| the folders' row ending `the server refused the token`, or another of [the server's fixed words](../start/with-your-own-database.md#before-anything-is-made), with a bucket and a database both of your own | the token the run was given could not read the install's folders from your database | run it again, with a token that reads the database: at the question, or in `POPLIN_DATABASE_TOKEN` |
 | a key's row saying `not listed to this token`, with the account's API tokens page | this token lists only its own and did not make the install's keys, or a key was deleted by hand and its binding remains; the Worker is kept | as the row says: run it again with the token that made the keys; or delete each key's token at that page and remove its binding on the Worker's Bindings page, then run it again |
 | `--dry-run and --confirm are mutually exclusive`             | the two options were on one line                     | take one of them off                                                          |
 
@@ -317,7 +336,7 @@ npx poplin uninstall cloudflare --no-domain --confirm poplin.your-name.workers.d
 
 ## By hand, at Cloudflare
 
-The same removal without the command. Each piece carries the name poplin gave it: find that name in the place the table says, and delete it there. The command removes every row but the last, and but the files and the key of a bucket of your own.
+The same removal without the command. Each piece carries the name poplin gave it: find that name in the place the table says, and delete it there. The command removes every row but the last, and but the files and the key of a bucket of your own, and the records and the token of a database of your own.
 
 Go from the top row down: what points at the Worker goes first, then the Worker, then what it kept. The first five rows are in your domain, the last in your own profile, and the rest in your account.
 
@@ -336,7 +355,8 @@ Write down the install's own folders under it too, from a dry run with `--keep-d
 | the login's policies                  | "poplin logins" and "poplin open paths policy"                                                        | Zero Trust, under Access, the policies              |
 | the Workflow                          | `poplin-jobs`                                                                                         | Workflows, under Workers & Pages                    |
 | the Worker                            | `poplin`                                                                                              | Workers & Pages                                     |
-| the database                          | `poplin`                                                                                              | the account's D1 databases                          |
+| the database, with D1                 | `poplin`                                                                                              | the account's D1 databases                          |
+| the records, with a database of your own | the tables poplin made in the database you named at install, and the token you made for it          | your database and your tokens, at your provider. Such an install has no D1 database: the row above is not yours. Drop the tables, or delete the database, once you have a copy; then revoke the token |
 | the bucket, with R2                   | `poplin-sites`                                                                                        | the account's R2 buckets, under the jurisdiction chosen at its creation where one was |
 | the files, with a bucket of your own  | the folder the Settings row named before you began, `poplin/` unless you chose another, and the storage key you made | your bucket and your keys, at your provider. Such an install has no R2 bucket: the row above is not yours. Everything under the folder where it was empty at install and nobody else wrote into it; else the install's own folders alone, its sites', its unfinished uploads', and those of deleted sites awaiting cleanup, as the command's dry run named them |
 | the budget alert, if it is there      | `poplin: usage charges reached 1 dollar`                                                              | the account's Notifications                         |
@@ -353,6 +373,7 @@ Write down the install's own folders under it too, from a dry run with `--keep-d
 - **The Worker** takes its values, its 15-minute timer, and its `workers.dev` address with it.
 - **Without a domain** the first five rows do not exist. Two more Workers do, `poplin-sites` and `poplin-private`: delete them under Workers & Pages, before the Worker `poplin`.
 - **The bucket**, with R2, holds every site's files. If Cloudflare asks for an empty bucket, empty it there, then delete it. With a bucket of your own, nothing of the files is at Cloudflare.
+- **The database**, with D1, holds every record. With a database of your own, nothing of the records is at Cloudflare.
 - **The budget alert** is there where the install's key or a Repair made it, on an install of either kind: [Domain](../dashboard/domain.md#optional-an-email-when-charges-reach-1-dollar) says when. **The certificate alert** is made the same way, under a domain alone.
 - **The two keys** are there from the install, on an install of either kind with R2; one with a bucket of your own has the kept key alone. They are tokens the account owns, and they stay when the Worker is deleted. A key that ran out is still in the list.
 

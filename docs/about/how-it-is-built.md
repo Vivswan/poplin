@@ -11,7 +11,7 @@ What an install puts in your Cloudflare account; `npx poplin install cloudflare`
 | -------------------------- | -------------------------------------------------------------- | ----------------------------------------- |
 | one Worker                 | serves every site, the dashboard, the login, and the API       | `Worker`, `Cron trigger`, `Worker variable`  |
 | one bucket                 | holds every site's files: an R2 bucket the install makes, or [a bucket of your own](../start/with-your-own-bucket.md) at your provider, which the install reaches and leaves as it is | `R2 bucket`; for a bucket of your own, the rows that say it was reached and how uploads go |
-| one D1 database            | holds the list of sites, the users, and the settings           | `D1 database`                             |
+| one database               | holds the list of sites, the users, and the settings: D1, which the install makes, or [a database of your own](../start/with-your-own-database.md) | `D1 database`, or `Database` with your server's host |
 | two Access applications    | the login screen in front of the dashboard and private sites, and the open path of the API | `Access application`, `Access policy`                      |
 | three login methods        | how a user passes that screen: the Cloudflare account, a code Cloudflare mails, and a passkey. They are the account's own | `Login method`                    |
 | the account's subdomain    | its name at `workers.dev`, which [Cloudflare requires](../start/install.md#2-run-the-command). It is the account's own: the install makes it only where there is none | `Account subdomain` |

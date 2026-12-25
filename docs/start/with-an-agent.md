@@ -49,15 +49,16 @@ the agent   asks, checks, says what to choose, and gives you each line to run
 you         choose in your browser, run two lines in a terminal of your own, and paste back what they print
 the token   goes from Cloudflare's page into the command's question, and never into the chat
 the key     of a bucket of your own goes from your provider's page the same way
+the token   of a database of your own goes from your provider's page the same way
 ```
 
 | Step | What happens                                                        | Who does it                                                                  |
 | ---- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | 1    | the agent says what it will do, and asks once                       | you say yes                                                                  |
 | 2    | a check: Node.js, a stored login, an install                         | the agent; you install Node.js when it is missing                            |
-| 3a   | three questions: a domain or none, your email, and R2 or a bucket of your own | you answer                                                         |
+| 3a   | four questions: a domain or none, your email, R2 or a bucket of your own, and D1 or a database of your own | you answer                            |
 | 3b   | what poplin's install cannot switch on                             | you, in your browser; the agent says what to open                            |
-| 3c   | the account token, and the key of a bucket of your own              | you, in your browser; the agent gives you the link, and says what to choose  |
+| 3c   | the account token, the key of a bucket of your own, and the token of a database of your own | you, in your browser; the agent gives you the link, and says what to choose |
 | 3d   | a dry run: what the install would make, and what blocks it          | you run the agent's line, and paste back what it prints: [the table below](#you-run-steps-3d-and-3e) |
 | 3e   | the install: `npx poplin install cloudflare`, with your answers     | you, the same way; then you press Enter at `Log this machine in now?`        |
 | 4    | the login of this machine                                          | you, at the end of step 3e. With an install that was there: the agent runs `npx poplin login`, and you approve it in your browser |
@@ -68,13 +69,14 @@ Step 3 makes the install, in parts a to e. With an install that is there already
 
 ## You run steps 3d and 3e
 
-**The agent never sees the account token, nor the key of a bucket of your own.** On your own machine you run the two lines yourself, in a terminal the agent does not run in:
+**The agent never sees the account token, nor the key of a bucket of your own, nor the token of a database of your own.** On your own machine you run the two lines yourself, in a terminal the agent does not run in:
 
 | You                                               | What happens                                         |
 | ------------------------------------------------- | ---------------------------------------------------- |
 | open a second terminal, as the lines below say    | a new window, beside the agent's                     |
-| paste the agent's line there, and press Enter     | the command starts. With a bucket of your own, it asks for the key first |
+| paste the agent's line there, and press Enter     | the command starts. With a bucket of your own, it asks for the key first; with a database of your own, for the token |
 | with a bucket of your own, type its key at `Storage key id:` and `Storage key secret (hidden):` | the second is not shown: [With your own bucket](with-your-own-bucket.md#the-command) has the two questions |
+| with a database of your own, type its token at `Database token (hidden):` | it is not shown: [With your own database](with-your-own-database.md#the-command) has the question |
 | press Enter at `Open the form in your browser?` for the form, or `n` with a token | the command asks `Account token (hidden):`           |
 | paste the token at that question, and press Enter | a row of small marks shows, never the letters        |
 | on a new account, type a name at `workers.dev subdomain`, in both runs | the account has no subdomain yet: the dry run lists it, and the install makes it. [Step 2 of Install](install.md#2-run-the-command) has the question |

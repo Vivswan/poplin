@@ -68,9 +68,9 @@ With no login, ask: "Do you already have a poplin install? If so, what is the ad
 One command makes the install: `npx poplin install cloudflare`. It looks for an install first, and where one is, it says so and changes nothing.
 
 ```text
-a  ask three things        a domain or none; the email of the first user; R2, or a bucket of their own
+a  ask four things         a domain or none; the email of the first user; R2, or a bucket of their own; D1, or a database of their own
 b  the browser             the user switches on what no command can
-c  the account token       the user makes it; it never passes through the chat, and nor does the key of a bucket of their own
+c  the account token       the user makes it; it never passes through the chat, and nor does the key of a bucket of their own, nor the token of a database of their own
 d  the dry run             reads everything, changes nothing, and says what blocks a run
 e  the run                 makes the install, and prints the dashboard's URL
 ```
@@ -85,7 +85,7 @@ Before part a, ask what the user has. Say which of these is missing, and stop un
 
 Say when the payment method can be charged, in the words of [What can cost money](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/cost/what-can-cost-money.md).
 
-### a. Ask three things
+### a. Ask four things
 
 Ask which of the two kinds the user wants, and keep the answer. Show the table, and say the last row in a sentence of your own.
 
@@ -118,6 +118,21 @@ When the user asks which to take: R2, unless they already keep data in a bucket,
 
 [With your own bucket](https://github.com/Vivswan/poplin/blob/main/docs/start/with-your-own-bucket.md) has each provider's endpoint, region, and addressing, the words for the key's rights, and what each bills. Send the user there for the bucket and the key. Ask them for the bucket's name, endpoint, and region, and its addressing where it is not `path`; never for the key.
 
+Then ask where the install's records live: D1, or a libSQL database the user already has. Show the table, and say the last two rows in a sentence of your own.
+
+| Thing                    | D1                                                           | A database of their own                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| the user needs           | nothing more: the install makes it                           | an empty database at Turso or on a libSQL server of theirs, its `https://` address, and a token with full access to it: one that reads alone is refused |
+| the options              | none                                                         | `--database libsql --database-url https://my-database-example.turso.io`; a `libsql://` address of Turso's is read as `https://`           |
+| the token                | none                                                         | one question of the command, or one variable: part c. The install proves it on the server, one read and one write rolled back, before it takes it |
+| a record read or written | inside Cloudflare, by the Worker's binding                   | over https, by the Worker's request to the server: one more hop on every request that reads the records                                   |
+| the rows a day           | counted by poplin against D1's free amounts                  | not counted: the provider's page has the count, and its quota decides                                                                     |
+| `poplin uninstall`       | removes the database                                         | leaves the database as it is, the records with it                                                                                        |
+
+When the user asks which to take: D1, unless they already keep data at Turso or on a libSQL server, or a rule names where their records must live. The store is chosen once, like the kind.
+
+[With your own database](https://github.com/Vivswan/poplin/blob/main/docs/start/with-your-own-database.md) has each provider's address and token, what the look refuses, and what each bills. Send the user there for the database and the token. Ask them for the address; never for the token.
+
 ### b. The browser: what no command switches on
 
 Ask the user to open <https://dash.cloudflare.com> and log in.
@@ -133,7 +148,7 @@ With a bucket of their own, the R2 row is not needed: the install uses no R2, an
 
 The account's subdomain at `workers.dev` is no step of the user's: a new account has none, and the install makes it. The dry run of part d tells you when it needs a name.
 
-### c. The account token, and the storage key
+### c. The account token, the storage key, and the database token
 
 **Never take the account token in the chat.** It changes the user's Cloudflare account. The user gives it to the command, which sends it to Cloudflare and stores it nowhere.
 
@@ -156,6 +171,14 @@ The key is an id and a secret, with no place for a session token. A temporary cr
 
 A new key goes in by `npx poplin doctor --repair` with the two variables set for that run: it proves the key on the bucket, by one object written, checked with a head request, and removed, before it replaces the old one. The install command on an installed account never changes the key.
 
+**The token of a database of their own follows the same rule: never in the chat.** The command asks for it at one question, `Database token (hidden):`, and keeps it nowhere on the machine: it goes onto the Worker as a secret. In a script, the token is in `POPLIN_DATABASE_TOKEN`, from the job's secret store.
+
+Never ask the user to set that variable for you either. If the user pastes the token to you all the same, do not repeat it: ask them to revoke it and make a new one. At Turso the revocation takes every token of the database, so it comes first, and the new token after it.
+
+The token must write: the install reads the database's tables with it and makes a scratch table inside a transaction it rolls back, and one the server refuses the write to with its not-authorized or forbidden status, a read-only one as sqld issues them, is refused as `the token can read the database but not write it`.
+
+A new token goes in by `npx poplin doctor --repair` with the variable set for that run, proven the same way before it replaces the old one. A repair without the variable asks for the token, reads the records with it, and writes it nowhere.
+
 The run the user starts in a terminal of their own shows the way to Cloudflare's token form, before its question for the token. It asks `Open the form in your browser?`.
 
 Then it prints the form's address, unless the browser started and the terminal made a short link. It lists the steps on the form either way.
@@ -170,7 +193,7 @@ The form opens with every permission chosen.
 
 | On the form       | The user                                                                             |
 | ----------------- | ------------------------------------------------------------------------------------ |
-| the rows          | leaves them: ten under a domain, six without one. With a bucket of their own, one fewer: the form the command printed has no Workers R2 Storage: Edit, so the user opens that one, never a saved link |
+| the rows          | leaves them: ten under a domain, six without one. With a bucket of their own, one fewer: the form the command printed has no Workers R2 Storage: Edit; with a database of their own, one fewer again, with no D1: Edit; so the user opens that one, never a saved link |
 | Account Resources | chooses Include, then their account                                                  |
 | Zone Resources    | under a domain alone: chooses Include, then Specific zone, then their domain         |
 | every other field | leaves it as it is                                                                   |
@@ -189,9 +212,9 @@ Run it with the user's answers. It changes nothing.
 npx poplin install cloudflare --domain example.com --user you@example.com --dry-run --json
 ```
 
-Without a domain, `--no-domain` stands in place of `--domain example.com`. With a bucket of their own, the line carries the storage options of part a too; with no key in your environment it ends with `missing_answer`, as it does with no token, and the user runs parts d and e.
+Without a domain, `--no-domain` stands in place of `--domain example.com`. With a bucket of their own, the line carries the storage options of part a too, and with a database of their own its database options; with no key or no database token in your environment it ends with `missing_answer`, as it does with no token, and the user runs parts d and e.
 
-`--json` stops no question: the command asks where its input and its error output are both a terminal. If yours are, add `--yes`, which asks nothing. With no token, or no storage key for a bucket of their own, in your environment the line then ends at once with `missing_answer`.
+`--json` stops no question: the command asks where its input and its error output are both a terminal. If yours are, add `--yes`, which asks nothing. With no token, no storage key for a bucket of their own, or no database token for a database of their own, in your environment the line then ends at once with `missing_answer`.
 
 It prints one JSON value:
 
@@ -199,28 +222,30 @@ It prints one JSON value:
 { "ok": true, "run": "dry-run", "ready": true, "address": "https://poplin.example.com",
   "rows": [{ "object": "R2 bucket", "will": "make", "detail": "poplin-sites" }],
   "blocked": [], "steps": [],
-  "next": { "step": "install", "command": "npx poplin install cloudflare --domain example.com --storage r2" } }
+  "next": { "step": "install", "command": "npx poplin install cloudflare --domain example.com --storage r2 --database d1" } }
 ```
 
 Every value of a run of this command, of the repair, and of the removal names what to run next in `next`, and so does a run that stopped.
 
-For an install, a repair, or a removal with a resolved place, its `command` holds that place, `--domain example.com` or `--no-domain`, from your line or the environment, `POPLIN_DOMAIN` and the storage variables among it.
+For an install, a repair, or a removal with a resolved place, its `command` holds that place, `--domain example.com` or `--no-domain`, from your line or the environment, `POPLIN_DOMAIN`, the storage variables, and the database variables among it.
 
 It holds each selector your line gave, `--account`, and `--subdomain` on an install, and on an install every storage option written out: `--storage r2`, or the six of a bucket of their own with the defaults in place, `--addressing path --prefix poplin/`, where the description was complete; a refused one keeps the fields it accepted.
+
+The database is written out the same way: `--database d1`, or `--database libsql --database-url` and the address.
 
 A repair named next also holds `--update`, where your line had it or the stop needs it, and your `--add-user` after a run that reached its rows. The `command` holds no other answer your line gave, such as `--user` or a consent.
 
 | `command` names | It runs as written, with the token in your environment | Add                                   |
 | --------------- | ------------------------------------------------------ | ------------------------------------- |
 | the repair      | yes                                                    | `--json`, to read its value           |
-| the install     | once it has the login                                  | `--user`, `--yes`, and `--json`. The place, `--account`, `--subdomain`, and the storage options your dry run's line gave are already in it |
+| the install     | once it has the login                                  | `--user`, `--yes`, and `--json`. The place, `--account`, `--subdomain`, and the storage and database options your dry run's line gave are already in it |
 | the removal     | never by you: the user runs it                         | nothing                               |
 
-A stop keeps the resolved place, the selectors, and the storage read so far, a `usage` and a provider question's `missing_answer` among them; only a stop before a valid place was read names none, with whatever selectors or storage were read kept, as `stopped` and `crashed` may.
+A stop keeps the resolved place, the selectors, and the storage and database options read so far, a `usage` and a provider question's `missing_answer` among them; only a stop before a valid place was read names none, with whatever selectors, storage, or database were read kept, as `stopped` and `crashed` may.
 
-`other_place` is the exception: the install is at, or was begun for, another place than your line named, or an unfinished one's files go elsewhere than the line says, and its sentence gives what to pass after `Pass`; the terminal prints `Fix:` with the full command under it, and `command` carries that command.
+`other_place` is the exception: the install is at, or was begun for, another place than your line named, or an unfinished one's files or records go elsewhere than the line says, and its sentence gives what to pass after `Pass`; the terminal prints `Fix:` with the full command under it, and `command` carries that command.
 
-For the install command that is the whole line: the place, the selectors the line gave, and `--storage r2` or the six storage options of a bucket of their own.
+For the install command that is the whole line: the place, the selectors the line gave, `--storage r2` or the six storage options of a bucket of their own, and `--database d1` or the two database options of a database of their own.
 
 A `missing_answer` for the subdomain comes after the account was read, and keeps the place.
 
@@ -228,11 +253,15 @@ Where `next.step` is the command you just ran, its `command` keeps `--keep-data`
 
 A consent is never in `command`. Where a repair found kept data and no install, its sentence names `--adopt`: ask the user before you add it, since it uses the data with what it holds.
 
-That command carries no `--storage`, since no Worker remains to say where the files were: its sentence says to pass the storage options the install had, none for R2, the six and the key for a bucket of their own. Where a repair found an install started for another place, `command` holds that place's option: use it in place of yours.
+That command carries no `--storage` and no `--database`, since no Worker remains to say where the files and the records were. Its sentence names the storage options to pass; the database options of part a are yours to put back on the line as well. The token goes on no line: the user gives it at the hidden question, or the job's secret store sets its variable.
+
+Where a repair found an install started for another place, `command` holds that place's option: use it in place of yours.
 
 The same consent covers a folder of the user's own bucket that already holds objects: `leftover` names it, and a run that asks nothing, a dry run among them, stops without `--adopt`. The user picks between an empty folder with `--prefix` and the takeover; where records were left behind, the line says to take the records and the folder together with `--adopt`, and an empty folder elsewhere is no choice.
 
 The look walks a folder that holds anything before it asks, and refuses outright, `--adopt` or not, one with a name poplin cannot read.
+
+The same consent covers a database of the user's own that holds an earlier install's records: `leftover` names it, and `--adopt` takes them, which the run brings to this version's schema; its users then log in. A database holding any other table, or a view, is refused outright, and so is a token that reads alone: the user gives an empty database, or a token with full access.
 
 A resumed install cannot change its folder. Where its walk meets a name it cannot read, it names the object: the user moves or deletes it, and the same line runs again.
 
@@ -248,13 +277,13 @@ Taken over, the folder is shared: the install writes beside the objects there, a
 
 | The value says                                         | Exit code | Means                                          | Next                                                  |
 | ------------------------------------------------------ | --------- | ---------------------------------------------- | ----------------------------------------------------- |
-| `missing_answer`, and its list holds the word token, or the words storage_key or storage_key_secret | 2 | your environment holds no token, or no key for a bucket of their own | the user runs parts d and e: see below                |
+| `missing_answer`, and its list holds the word token, the words storage_key or storage_key_secret, or the word database_token | 2 | your environment holds no token, no key for a bucket of their own, or no token for a database of their own | the user runs parts d and e: see below |
 | `missing_answer`, and its list holds the word subdomain | 2        | the account has no `workers.dev` subdomain yet: the install makes it, and needs its name | ask the user for a name, as below; then add `--subdomain` and the name to this line: its ready `next.command` carries it into part e |
 | `ready` is true                                        | 0         | no read found anything that blocks a run       | part e                                                |
 | `ready` is false, and `blocked` has entries            | 1         | the user must act first                        | the table of blocks below, then this part again       |
 | `ready` is false, `blocked` is empty, and no `problem` | 1         | a read failed, and its row says why            | run it again in a minute                              |
 | `already_installed`                                    | 1         | the account holds an install; nothing changed  | keep the address under `found`. `next.step` is `login` for an install that is as it should be: step 4. It is `repair` for the rest: part f, as `next.command` writes it |
-| `leftover`                                             | 1         | an earlier install left a bucket or a database; or the folder of the user's own bucket holds objects | ask the user whether to use it; if yes, add `--adopt`. Where its database holds users, they log in: a row `First user` that was left out says `--user` was not used |
+| `leftover`                                             | 1         | an earlier install left a bucket or a database; or the folder of the user's own bucket holds objects; or the user's own database holds an earlier install's records | ask the user whether to use it; if yes, add `--adopt`. Where its database holds users, they log in: a row `First user` that was left out says `--user` was not used |
 | any other `problem`                                    | 1, 2, 5   | a stop                                         | [`refusals.md`](refusals.md)                          |
 
 **The name of the subdomain** is the user's to choose: letters, digits, and hyphens, with no hyphen first or last, and 36 characters at most. Say what it is for before you ask:
@@ -275,7 +304,7 @@ Each entry of `blocked` has the address to open, and says what blocks:
 | `right_lacking` | add the permission it names to the token: Edit in the token's menu, then save |
 | `no_address`    | choose: without a domain, the account's own subdomain has more than 36 characters. Install under a domain, or change the subdomain under Workers & Pages, which changes the `workers.dev` address of every other Worker of the account |
 | `no_release`    | wait: poplin's website names no version to install yet                        |
-| `newer_release` | nothing: run `next.command`, which names `npx poplin@latest install cloudflare` with the place, the selectors, and the storage options |
+| `newer_release` | nothing: run `next.command`, which names `npx poplin@latest install cloudflare` with the place, the selectors, and the storage and database options |
 | `bad_release`   | nothing: run the line again, and tell the user if it comes back               |
 
 **When your environment holds no token**, the user runs the command in a terminal of their own, where you do not see the token. Give them this one line, with their answers in it:
@@ -292,11 +321,11 @@ Windows:  press the Windows key, type Command Prompt, press Enter
 Linux:    open a new window of the program named Terminal
 ```
 
-With a bucket of their own, it asks `Storage key id:` and `Storage key secret (hidden):` first, in this dry run and in the run of part e: the provider's key page stays open through both.
+With a bucket of their own, it asks `Storage key id:` and `Storage key secret (hidden):` first, in this dry run and in the run of part e: the provider's key page stays open through both. With a database of their own, it asks `Database token (hidden):` the same way.
 
 It asks `Open the form in your browser?`, where Enter hands the token form to the browser, and then `Account token (hidden):`. Where no browser starts, it prints the form's address.
 
-The user pastes the token at `Account token (hidden):` and presses Enter: a row of small marks shows, never the letters. Ask them to copy you everything it printed: the token and a key's secret are in no line; the key's id is, and is no secret.
+The user pastes the token at `Account token (hidden):` and presses Enter: a row of small marks shows, never the letters. Ask them to copy you everything it printed: the token, a key's secret, and a database token are in no line; the key's id is, and is no secret.
 
 On an account that has no subdomain yet, it then asks `workers.dev subdomain`, and says in brackets what the name is for. The user types the name they chose, in this dry run and in the run of part e.
 
@@ -318,7 +347,7 @@ On an account that has no subdomain yet, it then asks `workers.dev subdomain`, a
 The same line, with `--yes` in place of `--dry-run`:
 
 ```sh
-npx poplin install cloudflare --domain example.com --storage r2 --user you@example.com --yes --json
+npx poplin install cloudflare --domain example.com --storage r2 --database d1 --user you@example.com --yes --json
 ```
 
 | The value says                          | Exit code | Next                                                                   |
@@ -482,7 +511,9 @@ Never pass `--confirm` on your own: it is the proof that the user means this ins
 
 ## When the user asks to move the install
 
-No command moves an install: not to a domain, not off one, not to another account, and not between R2 and a bucket of their own. Say so, and say the one way: back up, install anew where they want it, and bring the data back. Do not offer `--keep-data` and `--adopt` for it: they make the same kind again over kept data.
+No command moves an install: not to a domain, not off one, not to another account, not between R2 and a bucket of their own, and not between D1 and a database of their own. Say so, and say the one way: back up, install anew where they want it, and bring the data back.
+
+Do not offer `--keep-data` and `--adopt` for it: they make the same kind again over kept data.
 
 | Step | The line                                            | Who                                                     |
 | ---- | --------------------------------------------------- | ------------------------------------------------------- |
@@ -504,6 +535,8 @@ Tell the user what changes before step 1, and wait for their yes. Under another 
 | `--settings --users`       | the list of users too                                              | the users are the new install's first login       |
 
 No line carries a token, a key of the install, or the activity log: each machine logs in again, and the log starts anew.
+
+The storage key of a bucket of their own, and the token of a database of their own, are the user's to give the new install again.
 
 Off a domain, a site with a root link, or with a public name in the form of an id, is not put back. Mend those on the old install before step 1. [Move an install](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/back-up.md#move-an-install) has every row.
 

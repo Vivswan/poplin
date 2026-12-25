@@ -20,7 +20,7 @@ you get:    https://poplin.example.com    your dashboard, as before
 
 `my-bucket` stands for your bucket's name, `example.com` for your own domain, and `AKIAEXAMPLE` for the id of your key. On an install [without a domain](without-a-domain.md), `--no-domain` stands in place of `--domain example.com`.
 
-**Everything but the files stays at Cloudflare.** The Worker, the database, the login, and every address are as [Install](install.md) makes them. Only the bucket is yours, and poplin changes nothing of it: no setting, no rule, no folder but its own.
+**Everything but the files stays at Cloudflare.** The Worker, the database, the login, and every address are as [Install](install.md) makes them, unless the records go to [a database of your own](with-your-own-database.md) too. Only the bucket is yours, and poplin changes nothing of it: no setting, no rule, no folder but its own.
 
 ## What differs from an install with R2
 
@@ -193,17 +193,20 @@ Here they protect against a bill for what poplin stores and asks, and cap nothin
 ## What uninstall leaves
 
 ```text
-lost for good:   the settings, the users, the activity log, and the records of which file is which site's
+lost for good:   with D1, the settings, the users, the activity log, and the records of which file is which site's
 stays:           every file, under the folder in your bucket; your key, at your provider
+stays too:       with a database of your own, every one of those records: the database is left as it is
 ```
 
-`npx poplin uninstall cloudflare --domain example.com` removes the Worker, the database, and the login as [Remove](../upkeep/remove.md) has it, and touches the bucket not at all.
+`npx poplin uninstall cloudflare --domain example.com` removes the Worker, the D1 database, and the login as [Remove](../upkeep/remove.md) has it, and touches the bucket not at all; [a database of your own](with-your-own-database.md#what-uninstall-leaves) is left as it is too.
 
 Its row `Bucket` says `my-bucket at s3.us-east-1.amazonaws.com, under poplin/: your own bucket is left as it is; the install's files are its folders under that one`, names those folders, and ends `remove those folders yourself; an adopted folder may hold others' folders of the same shape, which are not the install's`.
 
 Your bucket, host, and folder stand in place of the example's.
 
-The command reads the install's folders from the database and removes the kept key before the Worker, and removes the database last, once the Worker is gone. Your files stay in any case; an inventory that cannot be read holds the Worker and the database; a key whose deletion failed after its binding went is yours to delete at Cloudflare.
+The command reads the install's folders from the database and removes the kept key before the Worker, and removes the D1 database last, once the Worker is gone. A database of your own it reads with its token, and leaves.
+
+Your files stay in any case; an inventory that cannot be read holds the Worker and the database; a key whose deletion failed after its binding went is yours to delete at Cloudflare.
 
 The files alone make no site: which file belongs to which site and version is in the database. So save a copy first, as [step 1 of Remove](../upkeep/remove.md#1-save-a-copy) has it, and only then remove the files, with your provider's tool.
 

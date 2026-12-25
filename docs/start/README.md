@@ -24,9 +24,12 @@ An open site is an unlisted or a public one. [What differs](without-a-domain.md#
 
 R2 bills nothing for the bytes of a page and counts its reads against the account's monthly allowance. A bucket of your own holds a key to itself on the Worker, and at some providers bills the bytes.
 
+**A third choice is where the install's records live:** a D1 database the install makes, or [a database of your own](with-your-own-database.md) at Turso or on a libSQL server of yours. A database of your own holds a token to itself on the Worker, and every read of the records is one more request over the internet.
+
 | Page                                            | What it covers                                                  |
 | ----------------------------------------------- | --------------------------------------------------------------- |
 | [With an agent](with-an-agent.md)               | paste the prompt; the agent runs the command with you           |
 | [Install](install.md)                           | what you need, the command, the account token, what it prints   |
 | [Without a domain](without-a-domain.md)         | what differs at the address Cloudflare gives                    |
 | [With your own bucket](with-your-own-bucket.md) | what differs when the files live in a bucket you already own    |
+| [With your own database](with-your-own-database.md) | what differs when the records live in a database you already have |

@@ -46,7 +46,7 @@ A restore is `poplin import backup.zip --settings --users` into an install that 
 
 ## Move an install
 
-Poplin has no command that moves an install: not to a domain, not off one, not to another account, and not between R2 and [a bucket of your own](../start/with-your-own-bucket.md). The one way is the same for each: back up, install anew where you want it, and bring the data back.
+Poplin has no command that moves an install: not to a domain, not off one, not to another account, not between R2 and [a bucket of your own](../start/with-your-own-bucket.md), and not between D1 and [a database of your own](../start/with-your-own-database.md). The one way is the same for each: back up, install anew where you want it, and bring the data back.
 
 ```text
 the old install  ->  backup.zip  ->  a new install, where you want it
@@ -58,7 +58,7 @@ the old install  ->  backup.zip  ->  a new install, where you want it
 | 1    | save every site, its kept versions, and the settings                  | `npx poplin export --all-versions --out backup.zip`     |
 | 2    | check the zip: it lists its sites, and sends nothing                  | `npx poplin import backup.zip --dry-run`                |
 | 3    | in the same account: remove the old install, whole                    | [Remove](remove.md) from its step 2, without `--keep-data` |
-| 4    | install anew, where you want it                                       | `npx poplin install cloudflare`, as [Install](../start/install.md) has it; for a bucket of your own, with [its options](../start/with-your-own-bucket.md#the-command) |
+| 4    | install anew, where you want it                                       | `npx poplin install cloudflare`, as [Install](../start/install.md) has it; for a bucket of your own, with [its options](../start/with-your-own-bucket.md#the-command); for a database of your own, with [its own](../start/with-your-own-database.md#the-command) |
 | 5    | log this machine in to the new install, with Can change: Admin       | `npx poplin login --server https://poplin.example.com`  |
 | 6    | bring the sites and the settings back                                 | `npx poplin import backup.zip --settings`               |
 | 7    | to another account: remove the old install                            | [Remove](remove.md) from its step 3                     |
@@ -85,7 +85,7 @@ A site that is refused for one of these two has a line that says `failed` in ste
 | a public name                 | comes back with its site, at the new install's address                                          |
 | each machine's login         | made anew: the zip holds no token. Run `npx poplin login`, with `--server` and the new URL, on each one     |
 | the users                     | the first login of the new install. `--settings --users` puts the old list in its place, where that list holds a login of the new install. Else it is refused with `no_working_user`. `alert_users` comes with the list, and else starts at `first` |
-| the install's keys            | made anew by the new install: the zip holds none. The storage key of a bucket of your own is yours to give again |
+| the install's keys            | made anew by the new install: the zip holds none. The storage key of a bucket of your own, and the token of a database of your own, are yours to give again |
 | the activity log              | starts anew                                                                                     |
 | the kept versions             | come back from a zip made with `--all-versions`, and from no other. A site too large to import with every version is tried again with its live version alone |
 

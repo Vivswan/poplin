@@ -80,9 +80,10 @@ A public site is without `noindex` only when both are on. The bots rule is one o
 | a user at a private site | Cloudflare Access's own session, 30 days | the same login; Access puts a signed token on every request it lets through, and the Worker checks the token and the email against the list of allowed users each time  |
 | the CLI, or an agent through `poplin mcp` | a token the Worker issues | a user runs `poplin login` once and allows that machine in a browser; an agent on that machine acts with the same token, as that user; the token is listed on the dashboard and can be revoked there |
 | a machine with no browser | the same kind of token | `poplin login` prints a URL and a short code to open on another device, where a user allows that machine      |
-| the Worker, to the bucket and the database | its bindings inside Cloudflare | no database key exists outside Cloudflare; with R2 the one bucket key is the upload key below, and with a bucket of your own the storage key you gave, two rows down |
+| the Worker, to the bucket and the database | its bindings inside Cloudflare | with D1 no database key exists outside Cloudflare, and with a database of your own the database token you gave, three rows down; with R2 the one bucket key is the upload key below, and with a bucket of your own the storage key you gave, two rows down |
 | the CLI, to the bucket, for the files of a publish | one ticket a file: a signed address that lives 10 minutes | the Worker signs it with the upload key, which never leaves the Worker; [The upload key](#the-upload-key) says what a ticket and the key can reach. On a bucket of your own, with the storage key, where the bucket writes a name once |
 | the Worker, to a bucket of your own | the storage key you made at your provider, as a Worker secret | you give it to `poplin install` at two questions, or in two variables; the Worker reads and writes the bucket with it, and never writes it anywhere else; [The storage key](#the-storage-key) says what it reaches |
+| the Worker, to a database of your own | the database token you made at your provider, as a Worker secret | you give it to `poplin install` at one question, or in one variable; the Worker reads and writes the database with it, over https alone, and never writes it anywhere else; [The database token](#the-database-token) says what it reaches |
 | the person who makes the install | a Cloudflare API token, read by `poplin install` on that person's own machine | the person makes it at Cloudflare; the command sends it to Cloudflare alone, uses it for that one run, in which it also makes the kept key, and never stores, logs, or prints it |
 | a person who repairs the install | a Cloudflare API token, pasted into Repair on the Domain screen, or read by `poplin doctor --repair` on that person's own machine | the Worker uses a pasted one for that one request, in which a Repair also makes the kept key, and never stores, logs, or shows it; the command sends its own to Cloudflare alone |
 | the Worker, to Cloudflare's API | one kept key, an API token named "poplin kept key" that the account owns | `poplin install` makes it in its run, and puts it on the Worker as an encrypted secret. A Repair makes a new one where the install holds none, or one Cloudflare no longer takes; [The kept key](#the-kept-key) says what it may do |
@@ -160,6 +161,32 @@ On an install with [a bucket of your own](../start/with-your-own-bucket.md), the
 
 Whoever holds the key could read and change every file under the folder from outside the Worker, private sites included; with a key that reaches the whole bucket, everything else in it too. The bucket's own access setting is yours as well: a bucket that is public at your provider shows the files of private sites at the provider's address, whatever the login in front of the Worker says.
 
+## The database token
+
+```text
+an install run with --database libsql  ->  you give the token at one question  ->  a secret on the Worker, DATABASE_TOKEN
+                                                  Repair replaces it, from one variable of that one run
+```
+
+On an install with [a database of your own](../start/with-your-own-database.md), the token you made at Turso or for your own libSQL server is what the Worker reads and writes the records with. D1 has no such token: the database is a binding inside Cloudflare.
+
+| Question | Answer |
+| --- | --- |
+| What it is | a token your provider issued for the one database, with full access. One the server refuses a write to with its not-authorized or forbidden status, a read-only one as sqld issues them, is refused at the install's probe as `the token can read the database but not write it`, and so is one a repair would write |
+| Where it lives | on the Worker, as an encrypted secret, `DATABASE_TOKEN`. Not on the machine that ran the install, and not in the database, a backup, or an export. The server's address is a plain variable of the Worker, `DATABASE`, beside it |
+| How it travels | as the bearer of every request the Worker sends the server, over https alone: an `http://` address is refused at the install, since it would send the token in clear |
+| What it reaches | whatever your provider gave it: every table of the one database, poplin's own and any other. Poplin writes its own tables and no other |
+| What it may not do | poplin makes no token, and uses this one on no other database. What the token itself may do is your provider's grant |
+| What a publisher sees | nothing of it: the Worker alone talks to the database, and no ticket names it |
+| How to end it | revoke it at your provider. At Turso, [`turso db tokens invalidate`](https://docs.turso.tech/cli/db/tokens/invalidate) revokes every token of that database at once, any other program's among them: make the new token after it, and give it to a repair. On a server of yours, the key it checks tokens with. Every request of the install fails until the install has a new one |
+| How to get a new one | make a new token at your provider, then run `npx poplin doctor --repair` with `POPLIN_DATABASE_TOKEN` set for that one run: it reads the database's tables with the new token, makes a scratch table inside a transaction it rolls back whole, and only then replaces `DATABASE_TOKEN`; a dry run does the same and says `DATABASE_TOKEN: written once the server answers a batch with the token`. A repair without the variable asks for the token, reads the records with it, and writes it nowhere; `poplin install` on an installed account never changes it |
+
+Whoever holds the token holds every record of the install from outside the Worker: its users, its settings, its sites' list and addresses, and its activity log; the files are in the bucket, which the token does not reach.
+
+A token the server refuses stops the Worker's start, or fails the request, with the status alone in the Worker's log and never the server's answer, which may quote the request; a problem is noted only while the database takes the write.
+
+Every other failure of the database is logged and noted the same way, in fixed words: the status the server answered; `no answer from the server` where it gave none; else `the database answered an error`, as a statement's failure is. The server's own words reach no log and no problem.
+
 ## The kept key
 
 ```text
@@ -228,7 +255,7 @@ An install [without a domain](../start/without-a-domain.md) answers at three hos
 | a public name | a path on the hostname of the open sites: `poplin-sites.your-name.workers.dev/docs/` |
 | DNS and certificates | hold hostnames alone. A site's name and id are in the path, which neither holds |
 | the `workers.dev` address | is the dashboard's own |
-| the account token | six permissions to install, five with a bucket of your own, and five to repair, all of the account |
+| the account token | six permissions to install, five with a bucket or a database of your own, four with both, and five to repair, four from the Domain screen's Repair on an install with a database of your own, all of the account |
 | the kept key | the account's permissions alone: it reads and writes nothing of a domain |
 | rules at Cloudflare's edge | none. Every request reaches the Worker, and its limits per visitor and per site count it |
 | `block_bots` | does nothing. `search_engines_allowed` and `outside_pages` work through the Worker |
@@ -268,7 +295,7 @@ Poplin's icon is answered only for a site the address may open. Every address ab
 | a token that ended | a revoked token never logs in again, and its row is removed once it ended more than 90 days ago, a few rows at a time; [Revoked tokens](../dashboard/access.md#tokens) lists the 50 that ended last in that time |
 | every login at once | Sign everyone out, under Access, asks Cloudflare with the kept key to end every login of the dashboard and of private sites: each browser meets the login again at its next request, a few seconds on. A machine's token is untouched, and is revoked on its own |
 | the stored key | kept in the database; the limits per visitor are made from it |
-| the bucket and the database | R2 public access stays off, and a bucket of your own is as you made it: poplin changes no setting of it, so keep it private. The database is reached only through the Worker's binding |
+| the bucket and the database | R2 public access stays off, and a bucket of your own is as you made it: poplin changes no setting of it, so keep it private. The D1 database is reached only through the Worker's binding; a database of your own over https with its token, which the Worker alone holds |
 | site headers | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and correct content types on every answer of a site but three: the 308 from plain http, the 429 of a limit, and the page of a paused site carry neither header. The files of a site whose Allow embedding is off carry one more, which [Between sites](between-sites.md) describes |
 | visits | a site shows about how often its pages were opened, from a sampled count per site and UTC day kept a year; it counts opens, not people: no address, cookie, or browser name of a visitor is stored |
 | the dashboard | a strict Content-Security-Policy; it may never be framed |
@@ -288,7 +315,9 @@ Poplin's icon is answered only for a site the address may open. Every address ab
 
 ## Optional edge rules
 
-The account token of an install under a domain needs ten permissions to install, nine with a bucket of your own, and nine to repair. Four more are optional: with three, the install or a Repair makes rules at Cloudflare's edge, and with one it makes the budget alert and the certificate alert at once. [Domain](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) says how to add them.
+The account token of an install under a domain needs ten permissions to install, nine with a bucket or a database of your own, eight with both, and nine to repair from the command; the Domain screen's Repair asks eight on an install with a database of your own.
+
+Four more are optional: with three, the install or a Repair makes rules at Cloudflare's edge, and with one it makes the budget alert and the certificate alert at once. [Domain](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) says how to add them.
 
 | Permission | With it, Repair makes | Without it |
 | --- | --- | --- |
