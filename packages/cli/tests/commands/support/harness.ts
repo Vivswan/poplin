@@ -15,6 +15,9 @@ import { words } from "./command-line";
 /** The scratch folders the tests made, removed by `cleanUp`. */
 const SCRATCH: string[] = [];
 
+/** The host the tickets of `ticketsElsewhere` name: no install is at it, so only a test's hook answers there. */
+export const ELSEWHERE = "files.example.net";
+
 /** What a test may answer a request with in the install's place; nothing lets the install answer. */
 type Hook = (request: Request) => Response | undefined | Promise<Response | undefined>;
 
@@ -229,6 +232,62 @@ export async function published(bench: Bench, name: string, pages: Readonly<Reco
   const made = jsonOf(await bench.run(`${folderOf(name, pages)} ${flags} --json`));
 
   return (made.site as { label: string }).label;
+}
+
+/**
+ * Give the install a bucket to hand out tickets to, as a host with an upload key does: every ticket names `ELSEWHERE`, with the file's path in its query.
+ * The test's hook answers each file sent there in the bucket's place.
+ * The install stores nothing of a file the hook does not pass on to it.
+ */
+export function ticketsElsewhere(bench: Bench): void {
+  bench.install.direct.tickets = {
+    issue: async (upload, files) =>
+      files.map(({ file }) => ({
+        path: file.path,
+        url: `https://${ELSEWHERE}/${upload.id}?${new URLSearchParams({ path: file.path })}`,
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream", "Content-Length": String(file.size) },
+        expires: upload.expires,
+      })),
+  };
+}
+
+/** What the bucket answers a file it takes no more, in its own words: a status, and a body the sender never reads. */
+export function refusedElsewhere(status: number): Response {
+  return new Response("<Error><Code>its own word for it</Code></Error>", { status, headers: { "Content-Type": "application/xml" } });
+}
+
+/** Whether a request sends a file again after an upload's first finish: a `PUT` once a finish was sent. */
+export function isResend(bench: Bench, request: Request): boolean {
+  return request.method === "PUT" && bench.sent.some((line) => line.endsWith("/finish"));
+}
+
+/**
+ * Script an upload that is gone by the time a file is sent again.
+ * The install hands out tickets to `ELSEWHERE`, and the hook answers in the bucket's place, then in the install's.
+ *
+ *   the first sending of a file     400 from the bucket: taken as sent, nothing stored, so the finish finds the file missing
+ *   the sending after the finish    403 from the bucket: the ticket is refused, so a fresh one is asked for
+ *   the call for a fresh ticket     404 from the install, `not_found` about `upload`, as for an upload that ran out or was given up
+ */
+export function uploadGoneAtResend(bench: Bench): void {
+  ticketsElsewhere(bench);
+  bench.hook = (request) => {
+    const url = new URL(request.url);
+    if (url.host === ELSEWHERE) return refusedElsewhere(isResend(bench, request) ? 403 : 400);
+
+    if (!url.pathname.endsWith("/tickets")) return undefined;
+
+    return Response.json({ error: { code: "not_found", message: "no", about: "upload" } }, { status: 404 });
+  };
+}
+
+/** The uploads that are no site, as `kind state`, and their ids. */
+export async function unfinished(bench: Bench): Promise<{ readonly said: string[]; readonly ids: string[] }> {
+  const { uploads } = await bench.install.database.listUploads({ before: Number.MAX_SAFE_INTEGER, limit: 10 });
+  const open = uploads.filter((upload) => upload.state !== "finished");
+
+  return { said: open.map((upload) => `${upload.plan.kind} ${upload.state}`), ids: open.map((upload) => upload.id) };
 }
 
 /**

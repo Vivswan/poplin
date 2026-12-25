@@ -15,6 +15,12 @@ interface Row {
   readonly exit: Exit;
 }
 
+/** What a code says about one thing in place of its row's words: a hint, and a sentence where the row's would name the wrong thing. */
+interface Words {
+  readonly sentence?: string;
+  readonly hint: string;
+}
+
 /** Where the project takes a report, as the package itself names it. */
 const ISSUES: string = manifest.bugs.url;
 
@@ -103,16 +109,19 @@ const LOCAL_ROWS = {
 /** Every row, by its code. */
 const ROWS: Readonly<Record<string, Row>> = { ...API_ROWS, ...LOCAL_ROWS };
 
-/** The hint of a code whose way out hangs on what it is about: each reason a release is refused for says what it means, and whether trying again helps. */
-const HINTS_ABOUT: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+/** The words of a refusal whose meaning hangs on what it is about, in place of its row's. */
+const WORDS_ABOUT: Readonly<Record<string, Readonly<Record<string, Words>>>> = {
   release_refused: {
-    no_digest: "No build is published for that version. Fix: poplin update installs the latest release",
-    unreachable: "The release download failed. Fix: retry in a few minutes",
-    digest_differs: `Release checksum mismatch. Fix: retry. If it recurs, report it at ${ISSUES}`,
-    other_version: `The release files name another version or schema than the release index. Retrying fails the same way. Fix: report it at ${ISSUES}`,
-    database: "That release migrates the database, and the requested version cannot read it. Retrying fails the same way.",
-    needs_hand: TAKEN_BY_REPAIR,
-    host: "The provider did not respond, and nothing was sent. Fix: retry in a few minutes",
+    no_digest: { hint: "No build is published for that version. Fix: poplin update installs the latest release" },
+    unreachable: { hint: "The release download failed. Fix: retry in a few minutes" },
+    digest_differs: { hint: `Release checksum mismatch. Fix: retry. If it recurs, report it at ${ISSUES}` },
+    other_version: { hint: `The release files name another version or schema than the release index. Retrying fails the same way. Fix: report it at ${ISSUES}` },
+    database: { hint: "That release migrates the database, and the requested version cannot read it. Retrying fails the same way." },
+    needs_hand: { hint: TAKEN_BY_REPAIR },
+    host: { hint: "The provider did not respond, and nothing was sent. Fix: retry in a few minutes" },
+  },
+  not_found: {
+    upload: { sentence: "The upload ran out or was given up", hint: "Fix: publish again from the top" },
   },
 };
 
@@ -144,7 +153,7 @@ export interface Problem {
   readonly exit: Exit;
 }
 
-function build(code: string, row: Row, about: string | undefined, hint: string | undefined): Problem {
+function build(code: string, row: Row, about?: string, hint?: string): Problem {
   const problem: { -readonly [Key in keyof Problem]: Problem[Key] } = { code, message: row.sentence, exit: row.exit };
   if (about !== undefined) problem.about = about;
 
@@ -154,13 +163,13 @@ function build(code: string, row: Row, about: string | undefined, hint: string |
   return problem;
 }
 
-/** The hint for what a refusal is about; none for a code with one way out, or about something the table does not name. */
-function hintAbout(code: string, about: string | undefined): string | undefined {
-  if (about === undefined || !Object.hasOwn(HINTS_ABOUT, code)) return undefined;
+/** The words for what a refusal is about; none for a code with one meaning, or about something the table does not name. */
+function wordsAbout(code: string, about: string | undefined): Words | undefined {
+  if (about === undefined || !Object.hasOwn(WORDS_ABOUT, code)) return undefined;
 
-  const hints = HINTS_ABOUT[code] ?? {};
+  const words = WORDS_ABOUT[code] ?? {};
 
-  return Object.hasOwn(hints, about) ? hints[about] : undefined;
+  return Object.hasOwn(words, about) ? words[about] : undefined;
 }
 
 /**
@@ -177,7 +186,7 @@ export function problem(code: Code, about?: string, hint?: string): Problem {
  * Turn the failure of a call into a problem.
  *
  * @param call - `changes` for a call that asks the install to change something: without an answer, the hint says the change may have been made
- * @returns the table's row for the API's code, with the hint for what the refusal is about where the table has one. A code the table does not hold keeps the API's own sentence
+ * @returns the table's row for the API's code, in the words for what the refusal is about where the table has them. A code the table does not hold keeps the API's own sentence
  */
 export function problemOf(failure: Failure, call: "reads" | "changes" = "reads"): Problem {
   const hint = call === "changes" ? MAY_HAVE_CHANGED : undefined;
@@ -197,18 +206,21 @@ export function problemOf(failure: Failure, call: "reads" | "changes" = "reads")
   if (failure.kind !== "refused") return problem("unexpected_answer", `status ${failure.status}`, hint);
 
   const rows: Readonly<Record<string, Row>> = API_ROWS;
-  const row = Object.hasOwn(rows, failure.code) ? rows[failure.code] : undefined;
+  const row: Row = (Object.hasOwn(rows, failure.code) ? rows[failure.code] : undefined) ?? { sentence: failure.message, exit: "failed" };
+  const words = wordsAbout(failure.code, failure.about);
 
-  return build(failure.code, row ?? { sentence: failure.message, exit: "failed" }, failure.about, hintAbout(failure.code, failure.about));
+  return build(failure.code, { ...row, ...words }, failure.about);
 }
 
 /**
  * What a problem is about, as a person reads it.
  *
- * @returns `about`, or nothing where it only repeats the field the sentence names
+ * @returns `about`, or nothing where the sentence names it already: the field the code's sentence names, or what a sentence of its own was written about
  */
 export function aboutOf(said: Problem): string | undefined {
-  return said.about !== undefined && FIELD_SAID[said.code] === said.about ? undefined : said.about;
+  if (said.about === undefined || FIELD_SAID[said.code] === said.about) return undefined;
+
+  return wordsAbout(said.code, said.about)?.sentence === undefined ? said.about : undefined;
 }
 
 /**
