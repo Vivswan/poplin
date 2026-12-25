@@ -6,11 +6,13 @@ import { afterAll, describe, expect, test } from "bun:test";
 
 import { signedBy } from "../../../src/actions/access/reach";
 import { storeSettings } from "../../../src/actions/install/store-settings";
+import { checkNow } from "../../../src/actions/update/check-update";
 import type { Login } from "../../../src/auth/logins";
 import type { Actor } from "../../../src/auth/scopes";
 import { mintToken } from "../../../src/auth/tokens";
-import type { Statement, StatementResult } from "../../../src/database/driver";
+import type { SqlDriver, Statement, StatementResult } from "../../../src/database/driver";
 import { LibsqlDriver, type LibsqlPlace } from "../../../src/database/libsql/driver";
+import { OWN_SCHEMA } from "../../../src/database/open";
 import { ADMIN, makeWorld } from "../../actions/support/actions-fixture";
 import { describeDatabase } from "../support/database-contract";
 import { begunSite, BY_ADA, DOCS, draft, REPORT, SETTINGS } from "../support/database-fixtures";
@@ -170,6 +172,30 @@ describe("LibsqlDriver", () => {
     const [removed, stored] = await Promise.all([world.install.database.removeLogin(bo, signedBy(ADMIN, world.clock.now)), storeSettings(world.install, byToken, { users: [bo] })]);
 
     expect([removed.kind, stored, (await world.install.database.readSettings())?.users]).toEqual(["done", { ok: false, code: "no_working_user", about: "users" }, [ada]]);
+  });
+
+  // Drift: a press keeps the website's answer unless it names the kept release; marked, its read beside the daily asking's write would answer none, and the release the asking kept would stay.
+  // The asking's write goes out the moment the press reads, so the read meets it open.
+  test("a press whose website answers no release, reading as the daily asking keeps one, waits for the asking and leaves none kept", async () => {
+    const inner = fresh();
+    const release = { version: "0.2.0", released: "2026-12-01", notes: "https://example.com/releases/tag/v0.2.0", schema: OWN_SCHEMA };
+    let asking: Promise<unknown> | undefined;
+    const racing: SqlDriver = {
+      batch: (statements, options) => {
+        if (asking === undefined && statements.length === 1 && statements[0]?.sql.includes('from "update_check"')) asking = world.install.database.keepUpdateCheck({ checked_at: world.clock.now, news: release });
+
+        return inner.batch(statements, options);
+      },
+    };
+    const world = await makeWorld({}, racing);
+    const none = { fetch: async () => new Response(JSON.stringify({ version: null })) };
+
+    const pressed = await checkNow(world.install, ADMIN, none, { takeMinute: async () => ({ ok: true }) });
+    // The read the wrapper matches is the one the press makes: the asking was staged, or the case says nothing.
+    if (asking === undefined) throw new Error("the press read the kept check in no batch the wrapper matched");
+    await asking;
+
+    expect([pressed, (await world.install.database.readUpdateCheck())?.news]).toEqual([{ ok: true, news: null }, null]);
   });
 
   // Drift: no statement of core ends a transaction; one that did would leave the steps after it unrun with no failure named by any, and read as a batch that ran, it would answer rows never read.

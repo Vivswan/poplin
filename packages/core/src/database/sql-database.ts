@@ -1053,7 +1053,7 @@ export class SqlDatabase implements Database {
   }
 
   async getComputerLogin(id: LoginId): Promise<ComputerLogin | undefined> {
-    const [found] = await readBatch(this.#driver, [loginsWhere(eq(logins.id, id))]);
+    const [found] = await this.#driver.batch([loginsWhere(eq(logins.id, id))]);
 
     return loginIn(found);
   }
@@ -1145,7 +1145,7 @@ export class SqlDatabase implements Database {
   }
 
   async readUpdateCheck(): Promise<UpdateCheck | undefined> {
-    const [read] = await readBatch(this.#driver, [READ_UPDATE_CHECK]);
+    const [read] = await this.#driver.batch([READ_UPDATE_CHECK]);
 
     return updateCheckIn(read);
   }
@@ -1381,7 +1381,7 @@ export class SqlDatabase implements Database {
   }
 
   async hasLoggedIn(): Promise<boolean> {
-    const [read] = await readBatch(this.#driver, [everLoggedInAsked()]);
+    const [read] = await this.#driver.batch([everLoggedInAsked()]);
 
     return read?.rows[0]?.found === 1;
   }
