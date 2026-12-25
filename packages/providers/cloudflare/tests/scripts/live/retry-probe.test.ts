@@ -113,6 +113,28 @@ function stepOf(name: string, attempts: readonly InstanceGetResponse.UnionMember
   return { type, name, attempts: [...attempts], config: CONFIG, start: at(0), end: at(59), output: null, success: true };
 }
 
+/** An install opened, a token of it, and the ways the probe reaches it; `lossy` stands between the probe and the install where a test gives one. */
+async function opened(lossy?: (install: Fetch) => Fetch): Promise<{ readonly install: Awaited<ReturnType<typeof openSqlInstall>>; readonly reach: Reached; readonly client: ReturnType<typeof createClient> }> {
+  const install = await openSqlInstall();
+  const token = await install.addToken("the retry probe");
+  const fetch = lossy === undefined ? install.fetch : lossy(install.fetch);
+  const reach = { server: install.server, token, fetch, cleanup: fetch, query: (sql: string, params: readonly string[]) => install.sql(sql, params) };
+
+  return { install, reach, client: createClient(reach) };
+}
+
+/** The names of the sites outside the trash, and of the ones in it. */
+async function allSites(client: ReturnType<typeof createClient>): Promise<string[][]> {
+  const names = async (trash: string): Promise<string[]> => {
+    const listed = await client.call(LISTED_SITES, (api) => api.sites.$get({ query: { trash, limit: "100" } }));
+    if (!listed.ok) throw new Error(`the sites could not be listed: ${listed.failure.kind}`);
+
+    return listed.value.sites.map((site) => site.name).sort();
+  };
+
+  return [await names("false"), await names("true")];
+}
+
 describe("the verdict of the retry probe", () => {
   test.each<readonly [what: string, steps: readonly StepRun[], kind: Verdict["kind"], line: string]>([
     [
@@ -179,6 +201,34 @@ describe("the verdict of the retry probe", () => {
       [step("round 2", TIMED_OUT, FAILED, FAILED, PAST_COUNT)],
       "shared",
       'Verdict: shared. Attempt 4 of the step "round 2" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    [
+      "a round of two digits runs a round all the same: the crossing on it answers shared",
+      [step("round 12", OTHER, FAILED, FAILED, PAST_COUNT)],
+      "shared",
+      'Verdict: shared. Attempt 4 of the step "round 12" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    // Drift: Cloudflare's logs append a counter to a step's name, so the round step reads `round 2-1`; a pattern of the bare name would set every live round aside and never answer shared.
+    [
+      "the round step as the logs name it, the counter appended: the crossing on it answers shared",
+      [step("round 2-1", OTHER, FAILED, FAILED, PAST_COUNT)],
+      "shared",
+      'Verdict: shared. Attempt 4 of the step "round 2-1" ended past one invocation\'s count of calls, and a round alone fits it: the attempts of a step count against one invocation.',
+    ],
+    // Drift: the crossing is reckoned on the round's 290 calls an attempt; the handoff and the give-up spend a few, and a fourth attempt of either past the count answered shared on the round's sum.
+    [
+      "the handoff to the next instance runs no round: a limit error on its fourth attempt answers open, the step counted apart from the rounds",
+      [step("start round 2-1", OTHER, FAILED, FAILED, PAST_COUNT)],
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 4, steps run more than once: 1, the most attempts of one: 4, later attempts that failed with no visible limit error: 2, " +
+        `steps that run no round, the handoff or the give-up, whose later attempt ended past the count, which spend a few calls of their own: 1. ${WOULD}`,
+    ],
+    [
+      "the give-up runs no round either: the same history answers open",
+      [step("give up-1", OTHER, FAILED, FAILED, PAST_COUNT)],
+      "open",
+      "Verdict: open. Steps read: 1, attempts: 4, steps run more than once: 1, the most attempts of one: 4, later attempts that failed with no visible limit error: 2, " +
+        `steps that run no round, the handoff or the give-up, whose later attempt ended past the count, which spend a few calls of their own: 1. ${WOULD}`,
     ],
     [
       "D1's own limit error comes through the fault as its prefix alone, which names no cause: hidden, so a later attempt past the count answers open",
@@ -481,28 +531,6 @@ describe("taking back what a run made, by its own names", () => {
   /** The run's own name in these tests, which names its source and, under it, its copy. */
   const OWN = "live-probe-test";
 
-  /** An install opened, a token of it, and the ways the probe reaches it; `lossy` stands between the probe and the install where a test gives one. */
-  async function opened(lossy?: (install: Fetch) => Fetch): Promise<{ readonly install: Awaited<ReturnType<typeof openSqlInstall>>; readonly reach: Reached; readonly client: ReturnType<typeof createClient> }> {
-    const install = await openSqlInstall();
-    const token = await install.addToken("the retry probe");
-    const fetch = lossy === undefined ? install.fetch : lossy(install.fetch);
-    const reach = { server: install.server, token, fetch, cleanup: fetch, query: (sql: string, params: readonly string[]) => install.sql(sql, params) };
-
-    return { install, reach, client: createClient(reach) };
-  }
-
-  /** The names of the sites outside the trash, and of the ones in it. */
-  async function allSites(client: ReturnType<typeof createClient>): Promise<string[][]> {
-    const names = async (trash: string): Promise<string[]> => {
-      const listed = await client.call(LISTED_SITES, (api) => api.sites.$get({ query: { trash, limit: "100" } }));
-      if (!listed.ok) throw new Error(`the sites could not be listed: ${listed.failure.kind}`);
-
-      return listed.value.sites.map((site) => site.name).sort();
-    };
-
-    return [await names("false"), await names("true")];
-  }
-
   /** Publish sites of the given names, one page each. */
   async function published(reach: Reached, ...names: readonly string[]): Promise<void> {
     for (const name of names) {
@@ -660,6 +688,98 @@ describe("taking back what a run made, by its own names", () => {
 
     expect([await takeBack(client, reach.query, undefined, { upload: undefined }, OWN), sent.slice(before).filter((line) => line.startsWith("DELETE")), await allSites(client)]).toEqual([[], [], [["live-other"], []]]);
   }, 60_000);
+});
+
+describe("the copy's chain, read against an install in memory and a fake of Cloudflare", () => {
+  /** The run's own name in these tests. */
+  const OWN = "live-probe-chain";
+
+  /** The first instance's steps: its round, and the start of the second. */
+  const FIRST: readonly InstanceGetResponse.UnionMember0[] = [stepOf("round 1-1", [attempt(0)]), stepOf("start round 2-1", [attempt(10)])];
+
+  /** The second instance's steps, where the fake answers them: the round that made the site. */
+  const SECOND: readonly InstanceGetResponse.UnionMember0[] = [stepOf("round 2-1", [attempt(20)])];
+
+  /** The second instance's steps as a chain the job's reading did not see: a round with more to do, and the start of a third. */
+  const LONGER: readonly InstanceGetResponse.UnionMember0[] = [stepOf("round 2-1", [attempt(20)]), stepOf("start round 3-1", [attempt(30)])];
+
+  /** The steps the job's reading counts of each instance: the first started the second, the second ended the job. */
+  const COUNTED: Readonly<Record<number, number>> = { 1: 2, 2: 1 };
+
+  /** The round an instance's path names: the first by the upload alone, a later one by `-n` after it. */
+  function roundOf(path: string): number {
+    const later = /-(\d+)$/.exec(path)?.[1];
+
+    return later === undefined ? 1 : Number(later);
+  }
+
+  /**
+   * A fake holding the job's chain of two instances, three steps: the job's reading sees both, and the detailed reading gets the first, and the second as given, each counting its own steps.
+   * Any id past them, the list of the held instances, and the analytics are refused.
+   */
+  function chainOf(second: readonly InstanceGetResponse.UnionMember0[] | undefined): Parameters<typeof withFake>[0] {
+    const whole: Readonly<Record<number, readonly InstanceGetResponse.UnionMember0[] | undefined>> = { 1: FIRST, 2: second };
+
+    return (asked) => {
+      const url = new URL(asked.path, "http://localhost");
+      if (!url.pathname.startsWith(`${INSTANCES}/`)) return undefined;
+
+      const round = roundOf(url.pathname);
+      const count = COUNTED[round];
+      if (url.searchParams.get("simple") === "true") return count === undefined ? undefined : reply({ status: "complete", step_count: count });
+
+      const steps = whole[round];
+
+      return steps === undefined ? undefined : reply({ status: "complete", end: at(59), step_count: steps.length, steps: [...steps] });
+    };
+  }
+
+  /** The probe run over the fake: what it came to, its lines of the job and the verdict, the detailed readings it asked of the chain with the upload's id taken out, and the sites left. */
+  async function probed(fake: Parameters<typeof withFake>[0]): Promise<readonly [ended: Verdict["kind"] | Stop, said: readonly string[], detailed: readonly string[], sites: readonly string[][]]> {
+    const { reach, client } = await opened();
+    const said: string[] = [];
+    const outcomes: (readonly [Verdict["kind"] | Stop, string[]])[] = [];
+
+    await withFake(fake, async (connection, asked) => {
+      const run = { ...openRun({ CLOUDFLARE_API_TOKEN: "test-key", CLOUDFLARE_ACCOUNT_ID: ACCOUNT }), connection, say: (line: string) => void said.push(line), annotate: () => undefined };
+      const ended = await probe(run, reach, OWN);
+      const urls = asked.map((entry) => new URL(entry.path, "http://localhost"));
+      const detailed = urls.filter((url) => url.pathname.startsWith(`${INSTANCES}/`) && !url.searchParams.has("simple")).map((url) => url.pathname.slice(`${INSTANCES}/`.length).replace(/^[a-z0-9]{16}/, "<upload>"));
+      outcomes.push([ended, detailed]);
+    });
+
+    const [outcome] = outcomes;
+    if (outcome === undefined) throw new Error("the probe did not run");
+
+    return [outcome[0], said.filter((line) => line.startsWith("The job:") || line.startsWith("Verdict:")), outcome[1], await allSites(client)];
+  }
+
+  // Drift: the job's reading saw two instances with three steps, the detailed reading found the first alone and took the refusal of the second as the chain's end, and the probe answered open with exit 0 over attempts it never examined.
+  test.each<readonly [what: string, second: readonly InstanceGetResponse.UnionMember0[] | undefined, ended: Verdict["kind"] | Stop, said: readonly string[], detailed: readonly string[]]>([
+    [
+      "both readings answer the two instances, and the id past them is refused: the chain is whole, and the verdict given",
+      SECOND,
+      "open",
+      ["The job: 2 instances, 3 steps, 3 attempts.", `Verdict: open. Steps read: 3, attempts: 3; no step ran more than once, so no retry was met. ${WOULD}`],
+      ["<upload>", "<upload>-2", "<upload>-3"],
+    ],
+    [
+      "the detailed reading is refused the second instance: the run stops short of any verdict, naming both counts, and takes back what it made",
+      undefined,
+      { kind: "failed", what: "the job's chain was read short: its instances held 3 steps when the job ended, and 1 instance with 2 were read" },
+      [],
+      ["<upload>", "<upload>-2"],
+    ],
+    [
+      "the detailed reading counts more steps than the job's reading did: the chain is not the one that ended, and the run stops short all the same",
+      LONGER,
+      { kind: "failed", what: "the job's chain was read long: its instances held 3 steps when the job ended, and 2 instances with 4 were read" },
+      [],
+      ["<upload>", "<upload>-2", "<upload>-3"],
+    ],
+  ])("%s", async (_what, second, ended, said, detailed) => {
+    expect(await probed(chainOf(second))).toEqual([ended, said, detailed, [[], []]]);
+  }, 120_000);
 });
 
 describe("the run's token", () => {

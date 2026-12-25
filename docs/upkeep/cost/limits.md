@@ -78,13 +78,13 @@ Cloudflare's free plan limits what one request, one run of the background work, 
 
 | What is counted | Cloudflare's limit | poplin's own limit |
 | --- | --- | --- |
-| database queries, in one request or one run | [50](https://developers.cloudflare.com/d1/platform/limits/) | 40 |
+| database queries, in one request or one run | [1,000](https://developers.cloudflare.com/d1/platform/limits/) | 40 |
 | calls to the storage, in one request | [1,000](https://developers.cloudflare.com/workers/platform/limits/#subrequests) | 250 |
 | reads of the storage, in one request to a site | 1,000 | 3 |
 | queries and calls to the storage together, in one run | 1,000 | 300 |
 | rows the database reads, in one day | [5,000,000](https://developers.cloudflare.com/d1/platform/pricing/) | none |
 | rows the database writes, in one day | 100,000 | none |
 
-- **The 1,000** are the calls one request or run makes to Cloudflare's own services, the database and the storage among them.
+- **The 1,000** are one count: the calls one request or run makes to Cloudflare's own services, the database's queries and the storage's calls together.
 - **A run** is one scheduled run of the sweep, or one step of a job.
 - **The checks of every change to poplin** measure each action against these, and an action over a line of poplin's own fails them, unless it is marked there as known to be over. [What one action costs](what-one-action-costs.md) lists what an action spends.
