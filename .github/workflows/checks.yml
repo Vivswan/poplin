@@ -181,6 +181,33 @@ jobs:
           POPLIN_S3_KEY_SECRET: poplin-s3-tests-secret
         run: bun run test ./packages/core/tests/storage/s3/store.test.ts
 
+  # Core's SQL driver on a libSQL server against a real one: the contract suite that `check` runs on a server in memory,
+  # run on sqld, so the server in memory is held to what a server answers. The server is a service container that asks
+  # for no token, and its database is the suite's alone: the second variable lets every case begin by dropping all it
+  # holds. The image is pinned by tag and digest.
+  libsql:
+    name: test / libSQL (sqld)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      sqld:
+        image: ghcr.io/tursodatabase/libsql-server:v0.24.32@sha256:dedf5273da945d90f3b85fe367ed8f821349117ac2c488bf43c4a6bf9f2123e0
+        ports:
+          - 8080:8080
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # The server's own health answer (docs/http_api.md of the libsql repository); a refusal or no answer is retried for a minute.
+      - name: Wait for the server to be ready
+        run: curl --silent --fail --show-error --retry 30 --retry-delay 2 --retry-all-errors --output /dev/null http://127.0.0.1:8080/health
+      - name: Test the driver on the server
+        env:
+          POPLIN_LIBSQL_URL: http://127.0.0.1:8080
+          POPLIN_LIBSQL_DROP_ALL: "1"
+        run: bun run test ./packages/core/tests/database/libsql/driver.test.ts
+
   # Every link, heading anchor, and image of the repository's Markdown pages, as lychee.toml sets the check. No install:
   # the pages link nothing a build makes. The lychee is the one the site's own link check runs.
   links:

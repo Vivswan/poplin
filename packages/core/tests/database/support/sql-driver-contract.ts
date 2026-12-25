@@ -233,7 +233,8 @@ function migrations(label: string, makeDriver: DriverFactory): void {
       const outcomes = await Promise.all([migrate(driver, STEPS, NOW), migrate(driver, STEPS, NOW), migrate(driver, STEPS, NOW)]);
 
       expect(outcomes.map((outcome) => outcome.kind)).toEqual(["current", "current", "current"]);
-      expect(outcomes.flatMap((outcome) => (outcome.kind === "current" ? outcome.applied : []))).toEqual(STEPS.map((step) => step.description));
+      // Sorted: on a server that takes requests side by side, the runner that lost step 1 can win step 2, so the steps read in runner order are not in theirs.
+      expect(outcomes.flatMap((outcome) => (outcome.kind === "current" ? outcome.applied : [])).sort()).toEqual(STEPS.map((step) => step.description).sort());
       expect(await readStanding(driver, STEPS)).toEqual({ kind: "at", version: SCHEMA_VERSION });
     });
 
@@ -608,7 +609,8 @@ function queryPlans(label: string, makeDriver: DriverFactory): void {
         scans.push(
           ...steps
             .filter((step) => /\bSCAN\b/.test(step) && !/\bSCAN (CONSTANT ROW|sqlite_master|\w+ (?:EXISTS )?VIRTUAL TABLE|\(subquery-1\)|page\b|cut\b|given\b|ends\b)/.test(step))
-            .map((step) => `${step} <- ${statement.sql.trim().split("\n")[0]}`),
+            // The sweep's delete of the logins is the one scan the engines word apart, covering on one and not on another: through the index either way.
+            .map((step) => `${step.replace("SCAN logins USING COVERING INDEX", "SCAN logins USING INDEX")} <- ${statement.sql.trim().split("\n")[0]}`),
         );
       }
 
