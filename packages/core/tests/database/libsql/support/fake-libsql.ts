@@ -8,6 +8,7 @@
 //   the lock      the database is one file in WAL mode, so two streams at once are two connections under SQLite's own rules. A transaction that only reads goes on beside an open write
 //                 and sees the rows before it. A BEGIN IMMEDIATE that meets the write lock is asked again when a transaction ends, while another stream is inside one.
 //   the turns     a step yields a microtask, which lets another pipeline advance a step, so two sent together run a step each in turn. The order is the fake's, so a test can see two streams overlap.
+//   the disk      a file outlives no run, so no connection syncs to it.
 //
 // It answers in shapes of its own that a driver must not lean on: bun's own error words and codes, no rowid of the last insert, no rows read or written, no baton.
 // It models no queue of writers, no timeout on the one holding the lock, and no baton, so no stream outlives its pipeline. A stream that is busy inside a transaction of its own, or
@@ -289,11 +290,16 @@ async function answered(server: Server, stream: Stream, request: StreamRequest):
   return { type: "ok", response: { type: "close" } };
 }
 
-/** A connection to the server's file, as a stream gets one: foreign keys on, as sqld opens it. */
+/**
+ * A connection to a file of the fake, the one path any is opened through, so no connection syncs to the disk.
+ *
+ * Foreign keys are on, as sqld turns them on for a stream's connection.
+ * SQLite checkpoints the WAL when the last connection to a file closes.
+ * Letting a held connection go would otherwise make the next case wait for a sync of the disk.
+ */
 function connected(file: string): Sqlite {
   const sqlite = new Sqlite(file, { strict: true, safeIntegers: true });
   sqlite.run("PRAGMA foreign_keys = ON");
-  // The file is a fixture that outlives no run, so a commit waits for no disk.
   sqlite.run("PRAGMA synchronous = OFF");
 
   return sqlite;
@@ -301,7 +307,7 @@ function connected(file: string): Sqlite {
 
 /** A connection that holds a database open: SQLite counts it among the file's WAL clients from its first read, so it reads the schema once. */
 function standing(file: string): Sqlite {
-  const sqlite = new Sqlite(file, { strict: true });
+  const sqlite = connected(file);
   using read = sqlite.prepare("SELECT count(*) FROM sqlite_master");
   read.values();
 
@@ -334,9 +340,7 @@ function freshFile(): string {
   root ??= mkdtempSync(join(tmpdir(), "poplin-libsql-fake-"));
   made += 1;
   const file = join(root, `${made}.sqlite`);
-  const sqlite = new Sqlite(file, { strict: true });
-  // Off before the mode is set: the change of mode would otherwise wait for the disk, once a server.
-  sqlite.run("PRAGMA synchronous = OFF");
+  const sqlite = connected(file);
   sqlite.run("PRAGMA journal_mode = WAL");
   sqlite.close();
 
