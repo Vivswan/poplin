@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { SHOWN_UPLOAD } from "@poplin/core/src/actions/publish/show-upload";
+import { DELETED_SITE } from "@poplin/core/src/actions/sites/delete";
 import { DUPLICATED_SITE } from "@poplin/core/src/actions/sites/duplicate";
 import { LISTED_SITES } from "@poplin/core/src/actions/sites/list";
 import type { UploadId } from "@poplin/core/src/records/upload";
@@ -86,6 +87,12 @@ describe("the verdict of the retry probe", () => {
     [
       "a first attempt that ended past the count is a round too large, not a retry: open",
       [step("round 2", PAST_COUNT, WELL)],
+      "open",
+      `Verdict: open. Steps read: 1, attempts: 2, steps run more than once: 1, the most attempts of one: 2, later attempts that failed with no visible limit error: 0. ${WOULD}`,
+    ],
+    [
+      "every attempt past the count is the same round too large, each attempt with a count of its own: open, the limit errors left out of the failures of no words",
+      [step("round 2", PAST_COUNT, PAST_COUNT)],
       "open",
       `Verdict: open. Steps read: 1, attempts: 2, steps run more than once: 1, the most attempts of one: 2, later attempts that failed with no visible limit error: 0. ${WOULD}`,
     ],
@@ -360,6 +367,66 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
 });
 
 describe("the meters of the run", () => {
+  /** The spending requests a publish of 113 files makes on the install in memory: a write for each file and the finish; the begin, the tickets, and whoami spend nothing. */
+  const PUBLISH_SPENDS = A_ROUND + 2;
+
+  /** The working allowance of the run, in bucket writes and listings. */
+  const WORKING = 250;
+
+  // Drift: every repeated finish drew on the cleanup's allowance, the ones the CLI sends after resending missing files included, so a publish could pass the working allowance unseen.
+  test("a finish repeated before the upload is given up is a working request; one after the giving up is the cleanup's", async () => {
+    const reached: string[] = [];
+    const install: Fetch = async (input, init) => {
+      reached.push(`${init.method ?? "GET"} ${new URL(input).pathname}`);
+
+      return Response.json({});
+    };
+    const meters = meteredFetches(install);
+    const finish = "https://poplin.example.com/api/uploads/k3f9x2ab71qzw0de/finish";
+    for (let file = 0; file < WORKING - 2; file += 1) await meters.working(`https://files.example.com/${file}`, { method: "PUT" });
+
+    const repeated = [(await meters.working(finish, { method: "POST" })).status, (await meters.working(finish, { method: "POST" })).status];
+    const held = (await meters.working(finish, { method: "POST" })).status;
+    const gaveUp = (await meters.working("https://poplin.example.com/api/uploads/k3f9x2ab71qzw0de", { method: "DELETE" })).status;
+    const recovered = (await meters.working(finish, { method: "POST" })).status;
+
+    expect([repeated, held, gaveUp, recovered]).toEqual([[200, 200], 403, 200, 200]);
+    expect(reached.slice(WORKING - 2)).toEqual(["POST /api/uploads/k3f9x2ab71qzw0de/finish", "POST /api/uploads/k3f9x2ab71qzw0de/finish", "DELETE /api/uploads/k3f9x2ab71qzw0de", "POST /api/uploads/k3f9x2ab71qzw0de/finish"]);
+  });
+
+  // Drift: a finish whose reply was lost as the working allowance's last request had its asking once more held back, and the CLI's publish failed over a site the install had made: untracked, so never removed.
+  test("a publish whose finish is the working allowance's last request, and whose reply is lost, still tracks the site through the finish asked once more on the cleanup's allowance, and the site is removed", async () => {
+    const install = await openSqlInstall();
+    const token = await install.addToken("the retry probe");
+    let lost = 0;
+    const lossy: Fetch = async (input, init) => {
+      const url = new URL(input);
+      if (url.origin === "https://files.example.com") return new Response("");
+
+      const answer = await install.fetch(input, init);
+      if (init.method === "POST" && url.pathname.endsWith("/finish") && lost === 0) {
+        lost += 1;
+
+        throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+      }
+
+      return answer;
+    };
+    const meters = meteredFetches(lossy);
+    for (let file = 0; file < WORKING - PUBLISH_SPENDS; file += 1) await meters.working(`https://files.example.com/${file}`, { method: "PUT" });
+
+    const reach = { server: install.server, token, fetch: meters.working, cleanup: meters.cleanup };
+    const site = await publishPages(reach, "live-probe-source", A_ROUND + 1);
+    if ("kind" in site) throw new Error(`the publish was not tracked: ${JSON.stringify(site)}`);
+
+    const spent = (await meters.working("https://files.example.com/one-more", { method: "PUT" })).status;
+    const sweeper = createClient({ ...reach, fetch: meters.cleanup });
+    const removed = await sweeper.call(DELETED_SITE, (api) => api.sites[":site"].$delete({ param: { site: site.id }, query: { no_trash: "true" } }));
+    const listed = await sweeper.call(LISTED_SITES, (api) => api.sites.$get({ query: { trash: "false", limit: "100" } }));
+
+    expect([lost, spent, removed.ok, listed.ok && listed.value.sites.length, meters.stopped()]).toEqual([1, 403, true, 0, "the run passed its ceiling of 250 bucket writes and lists"]);
+  }, 60_000);
+
   // Drift: a publish that resent files spent the run's whole allowance before the cleanup, whose removals were then held back on this machine, and the source stayed.
   test("a run that spends its working allowance still has its cleanup's requests reach the install, and the stop names the working allowance", async () => {
     const reached: string[] = [];

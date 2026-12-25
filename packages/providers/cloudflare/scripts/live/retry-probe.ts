@@ -14,8 +14,9 @@
 //   Workers analytics      the Worker's invocations over the copy's span (workersInvocationsAdaptive), with their subrequests, whose count of the bindings' calls to R2 and D1 no page confirms, and the ones
 //                          Cloudflare stopped past a limit; left out for a token that may not read them, and no part of the verdict
 //
-// The verdict is one line. `shared`: a later attempt of a step ended with "Too many subrequests", which is how Cloudflare ends an invocation past its count, and a round alone fits.
-// `open`: no later attempt ended with a visible limit error. The Worker throws a round's failure as a fault of fixed words (src/shared/worker/fault.ts), which keep no words of a limit error:
+// The verdict is one line. `shared`: a later attempt of a step ended with "Too many subrequests", which is how Cloudflare ends an invocation past its count, after a first attempt that did not;
+// a round alone fits, so the count carried over. A first attempt that ended so is a round too large for one invocation, which leaves sharing unresolved.
+// `open`: no step met that condition. The Worker throws a round's failure as a fault of fixed words (src/shared/worker/fault.ts), which keep no words of a limit error:
 // one inside a round reads as "poplin: a round of a job failed (Error)" and nothing more. So the later attempts that failed with no visible limit error are counted, and the analytics' invocations
 // stopped past a limit stand beside them, pinned to no attempt. The open line counts the steps and the attempts it rests on, since no retry over no attempts read at all would say nothing.
 //
@@ -164,6 +165,9 @@ const GROUP = v.object({ sum: v.object({ requests: v.number(), subrequests: v.nu
 /** An answer that holds the groups of the one account asked about. */
 const ANSWER = v.object({ data: v.object({ viewer: v.object({ accounts: v.tupleWithRest([v.object({ groups: v.array(GROUP) })], v.unknown()) }) }) });
 
+/** The route that gives an upload up, and the one that finishes it: a finish asked after the giving up is the recovery of a finish whose reply was lost, which is the cleanup's request. */
+const UPLOAD_ROUTES = { giveUp: new URLPattern({ pathname: "/api/uploads/:upload" }), finish: new URLPattern({ pathname: "/api/uploads/:upload/finish" }) } as const;
+
 /** The errors of an answer, as GraphQL writes them: an answer with any is read as none, whatever data stands beside them. */
 const ERRORS = v.object({ errors: v.pipe(v.array(v.object({ extensions: v.optional(v.object({ code: v.optional(v.string(), "") }), {}) })), v.minLength(1)) });
 
@@ -237,7 +241,7 @@ interface Reached {
 
 /** Every request of the run metered: the working ones under the run's ceilings, the cleanup's under their own, so a run that spent its working allowance still takes back what it made. */
 export interface Metered {
-  /** Sends a working request. A DELETE it is handed is the cleanup's all the same: the CLI gives a publish that failed up with one. */
+  /** Sends a working request. A DELETE it is handed is the cleanup's all the same, as is the finish of an upload given up before: the CLI gives a publish that failed up with the one, and finds a finish whose reply was lost by the other. */
   readonly working: Fetch;
 
   /** Sends a request of the cleanup. */
@@ -286,12 +290,13 @@ export function stepsOf(id: string, instance: Pick<InstanceGetResponse, "steps">
  * Judge what the steps read say of the question.
  *
  * @param steps - every step read: the copy's chain, and the instances held from before
- * @returns `shared` where a later attempt of a step ended past the count, naming the step and the attempt; `open` otherwise, with the steps and the attempts the reading rests on
+ * @returns `shared` where a later attempt of a step ended past the count after a first that did not, naming the step and the attempt; `open` otherwise, with the steps and the attempts the reading rests on
  */
 export function verdictOf(steps: readonly StepRun[]): Verdict {
   const attempts = steps.reduce((sum, step) => sum + step.attempts.length, 0);
   const retried = steps.filter((step) => step.attempts.length > 1);
-  const crossed = retried.find((step) => step.attempts.slice(1).some(pastCount));
+  // A first attempt past the count is a round too large for one invocation: later attempts past it then say nothing of sharing.
+  const crossed = retried.find((step) => !pastCount(step.attempts[0] ?? { ended: "not yet" }) && step.attempts.slice(1).some(pastCount));
 
   if (crossed !== undefined) {
     const at = crossed.attempts.findIndex((attempt, index) => index > 0 && pastCount(attempt)) + 1;
@@ -302,7 +307,7 @@ export function verdictOf(steps: readonly StepRun[]): Verdict {
   if (retried.length === 0) return { kind: "open", line: `Verdict: open. Steps read: ${steps.length}, attempts: ${attempts}; no step ran more than once, so no retry was met. ${WOULD} ${UNSEEN}` };
 
   const most = Math.max(...retried.map((step) => step.attempts.length));
-  const wordless = retried.flatMap((step) => step.attempts.slice(1)).filter((attempt) => attempt.ended === "failed").length;
+  const wordless = retried.flatMap((step) => step.attempts.slice(1)).filter((attempt) => attempt.ended === "failed" && !pastCount(attempt)).length;
   const seen = `steps run more than once: ${retried.length}, the most attempts of one: ${most}, later attempts that failed with no visible limit error: ${wordless}`;
 
   return { kind: "open", line: `Verdict: open. Steps read: ${steps.length}, attempts: ${attempts}, ${seen}. ${WOULD} ${UNSEEN}` };
@@ -340,14 +345,27 @@ export function meteredFetches(send: Fetch): Metered {
   const workingRows = meterRows(working.fetch, ROW_CEILING);
   const cleanup = meterBucket(send, CLEANUP_CEILINGS.bucket);
   const cleanupRows = meterRows(cleanup.fetch, CLEANUP_CEILINGS.rows);
+  const givenUp = new Set<string>();
   const stoppedBy = (what: string, ...meters: readonly { readonly stopped: () => string | undefined }[]): string | undefined => {
     const stopped = meters.map((meter) => meter.stopped()).find((reason) => reason !== undefined);
 
     return stopped === undefined ? undefined : `${what} ${stopped}`;
   };
+  const isCleanup = (input: string, init: RequestInit): boolean => {
+    if (init.method === "DELETE") {
+      const upload = UPLOAD_ROUTES.giveUp.exec(input)?.pathname.groups.upload;
+      if (upload !== undefined) givenUp.add(upload);
+
+      return true;
+    }
+
+    const finishing = init.method === "POST" ? UPLOAD_ROUTES.finish.exec(input)?.pathname.groups.upload : undefined;
+
+    return finishing !== undefined && givenUp.has(finishing);
+  };
 
   return {
-    working: (input, init) => (init.method === "DELETE" ? cleanupRows.fetch : workingRows.fetch)(input, init),
+    working: (input, init) => (isCleanup(input, init) ? cleanupRows.fetch : workingRows.fetch)(input, init),
     cleanup: cleanupRows.fetch,
     stopped: () => stoppedBy("the run", working, workingRows) ?? stoppedBy("the run's cleanup", cleanup, cleanupRows),
   };
