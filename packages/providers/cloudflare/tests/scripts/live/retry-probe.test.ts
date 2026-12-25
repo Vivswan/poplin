@@ -1,7 +1,7 @@
 // The verdict of the retry probe is read from step histories written by hand, its steps and its analytics from answers written by hand, and its settling of the copy against an install in memory.
 // The owner acts on the one line: a shared count read as open would keep six attempts a round in place over a count that ends at the fourth, and a copy left behind takes the install's default expiry, which may be never.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { SHOWN_UPLOAD } from "@poplin/core/src/actions/publish/show-upload";
 import { DELETED_SITE } from "@poplin/core/src/actions/sites/delete";
 import { DUPLICATED_SITE } from "@poplin/core/src/actions/sites/duplicate";
@@ -10,7 +10,26 @@ import type { UploadId } from "@poplin/core/src/records/upload";
 import type { InstanceGetResponse } from "cloudflare/resources/workflows/instances/instances";
 
 import { createClient, type Fetch } from "../../../../../cli/src/client/client";
-import { type Attempt, beginCopy, type Invocations, invocationsOf, meteredFetches, publishPages, readHeld, settleCopy, type StepRun, stepsOf, type TrackedCopy, type Verdict, verdictOf } from "../../../scripts/live/retry-probe";
+import {
+  type Attempt,
+  beginCopy,
+  type Invocations,
+  invocationsOf,
+  meteredFetches,
+  probe,
+  publishPages,
+  type Query,
+  type Reached,
+  readHeld,
+  settleCopy,
+  type StepRun,
+  stepsOf,
+  sweepNamed,
+  takeBack,
+  type TrackedCopy,
+  type Verdict,
+  verdictOf,
+} from "../../../scripts/live/retry-probe";
 import type { Stop } from "../../../scripts/live/util";
 import { openRun } from "../../../scripts/live/util";
 import { faultOf } from "../../../src/shared/worker/fault";
@@ -49,6 +68,14 @@ const CONFIG = { retries: { delay: "10 seconds", limit: 5, backoff: "exponential
 
 /** The files one request copies on a bucket the Worker is bound to, which the store in memory declares the budget of too. */
 const A_ROUND = 112;
+
+/** What the install says of an upload: `held` while it shows it, else the code of its refusal. */
+async function uploadState(client: ReturnType<typeof createClient>, upload: string): Promise<string> {
+  const shown = await client.call(SHOWN_UPLOAD, (api) => api.uploads[":upload"].$get({ param: { upload }, query: {} }));
+  if (shown.ok) return "held";
+
+  return shown.failure.kind === "refused" ? shown.failure.code : shown.failure.kind;
+}
 
 /** One step of the one instance. */
 function step(name: string, ...attempts: readonly Attempt[]): StepRun {
@@ -226,16 +253,8 @@ describe("the analytics of the copy's span", () => {
 });
 
 describe("settling the copy, on an install in memory that runs a copy's rounds with each asking", () => {
-  /** An install as the probe reaches it. */
-  interface Reach {
-    readonly server: string;
-    readonly token: string;
-    readonly fetch: Fetch;
-    readonly cleanup: Fetch;
-  }
-
   /** An install, a client of it, and the requests it was sent. */
-  async function reached(): Promise<{ readonly install: Awaited<ReturnType<typeof openSqlInstall>>; readonly client: ReturnType<typeof createClient>; readonly reach: Reach; readonly sent: string[] }> {
+  async function reached(): Promise<{ readonly install: Awaited<ReturnType<typeof openSqlInstall>>; readonly client: ReturnType<typeof createClient>; readonly reach: Reached; readonly sent: string[] }> {
     const install = await openSqlInstall();
     const token = await install.addToken("the retry probe");
     const sent: string[] = [];
@@ -244,7 +263,7 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
 
       return install.fetch(input, init);
     };
-    const reach = { server: install.server, token, fetch, cleanup: fetch };
+    const reach = { server: install.server, token, fetch, cleanup: fetch, query: (sql: string, params: readonly string[]) => install.sql(sql, params) };
 
     return { install, client: createClient(reach), reach, sent };
   }
@@ -262,14 +281,6 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
     return listed.value.sites.map((site) => site.name).sort();
   }
 
-  /** What the install says of an upload: `held` while it shows it, else the code of its refusal. */
-  async function uploadState(client: ReturnType<typeof createClient>, upload: string): Promise<string> {
-    const shown = await client.call(SHOWN_UPLOAD, (api) => api.uploads[":upload"].$get({ param: { upload }, query: {} }));
-    if (shown.ok) return "held";
-
-    return shown.failure.kind === "refused" ? shown.failure.code : shown.failure.kind;
-  }
-
   /** Ask after a copy, which on this install runs its next round: whether it is a site now. */
   async function advanced(client: ReturnType<typeof createClient>, source: string, upload: string): Promise<boolean> {
     const asked = await client.call(DUPLICATED_SITE, (api) => api.sites[":site"].duplicate.$post({ param: { site: source }, json: { upload } }));
@@ -279,7 +290,7 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
   }
 
   /** Publish the source and begin its copy. */
-  async function begun(reach: Reach, client: ReturnType<typeof createClient>, files: number): Promise<{ readonly source: string; readonly upload: TrackedCopy & { readonly upload: string } }> {
+  async function begun(reach: Reached, client: ReturnType<typeof createClient>, files: number): Promise<{ readonly source: string; readonly upload: TrackedCopy & { readonly upload: string } }> {
     const source = await publishPages(reach, "live-probe-source", files);
     if ("kind" in source) throw new Error(`the source was not published: ${JSON.stringify(source)}`);
 
@@ -366,6 +377,157 @@ describe("settling the copy, on an install in memory that runs a copy's rounds w
   }, 60_000);
 });
 
+describe("taking back what a run made, by its own names", () => {
+  /** The run's own name in these tests, which names its source and, under it, its copy. */
+  const OWN = "live-probe-test";
+
+  /** An install opened, a token of it, and the ways the probe reaches it; `lossy` stands between the probe and the install where a test gives one. */
+  async function opened(lossy?: (install: Fetch) => Fetch): Promise<{ readonly install: Awaited<ReturnType<typeof openSqlInstall>>; readonly reach: Reached; readonly client: ReturnType<typeof createClient> }> {
+    const install = await openSqlInstall();
+    const token = await install.addToken("the retry probe");
+    const fetch = lossy === undefined ? install.fetch : lossy(install.fetch);
+    const reach = { server: install.server, token, fetch, cleanup: fetch, query: (sql: string, params: readonly string[]) => install.sql(sql, params) };
+
+    return { install, reach, client: createClient(reach) };
+  }
+
+  /** The names of the sites outside the trash, and of the ones in it. */
+  async function allSites(client: ReturnType<typeof createClient>): Promise<string[][]> {
+    const names = async (trash: string): Promise<string[]> => {
+      const listed = await client.call(LISTED_SITES, (api) => api.sites.$get({ query: { trash, limit: "100" } }));
+      if (!listed.ok) throw new Error(`the sites could not be listed: ${listed.failure.kind}`);
+
+      return listed.value.sites.map((site) => site.name).sort();
+    };
+
+    return [await names("false"), await names("true")];
+  }
+
+  /** Publish sites of the given names, one page each. */
+  async function published(reach: Reached, ...names: readonly string[]): Promise<void> {
+    for (const name of names) {
+      const site = await publishPages(reach, name, 1);
+      if ("kind" in site) throw new Error(`${name} was not published`);
+    }
+  }
+
+  /** A fetch that lets the install begin a copy, keeps the upload the probe never hears of, and loses the reply. */
+  function losingStart(begun: string[]): (install: Fetch) => Fetch {
+    return (install) => async (input, init) => {
+      const answer = await install(input, init);
+      const starting = init.method === "POST" && new URL(input).pathname.endsWith("/duplicate") && typeof init.body === "string" && !init.body.includes("upload");
+      if (!starting) return answer;
+
+      begun.push(((await answer.json()) as { copy: { upload: string } }).copy.upload);
+
+      throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+    };
+  }
+
+  /** Publish the source and begin its copy with the start's reply lost: the upload as the test alone knows it, and the source. */
+  async function lostStart(reach: Reached, client: ReturnType<typeof createClient>, begun: string[]): Promise<{ readonly source: string; readonly upload: string }> {
+    const source = await publishPages(reach, OWN, A_ROUND + 1);
+    if ("kind" in source) throw new Error("the source was not published");
+
+    const started = await beginCopy(client, source.id, `${OWN}-copy`);
+    const [upload] = begun;
+    if (!("kind" in started) || upload === undefined) throw new Error("the copy's start answered, where its reply was to be lost");
+
+    return { source: source.id, upload };
+  }
+
+  /** Ask after a copy, which on this install runs its next round: whether it is a site now. */
+  async function completed(client: ReturnType<typeof createClient>, source: string, upload: string): Promise<boolean> {
+    const asked = await client.call(DUPLICATED_SITE, (api) => api.sites[":site"].duplicate.$post({ param: { site: source }, json: { upload } }));
+
+    return asked.ok && asked.value.site !== null;
+  }
+
+  // Drift: every run by hand was `local-1`, and the sweep matched a prefix: one sweep removed two runs' sources and a site named a little longer.
+  test("the sweep removes the two names given and nothing else: another run whose name begins the same, and a site named a little longer, stay", async () => {
+    const { reach, client } = await opened();
+    await published(reach, OWN, `${OWN}-copy`, `${OWN}-other`, `${OWN}2`, `${OWN}2-copy`);
+
+    expect([await sweepNamed(client, [OWN, `${OWN}-copy`]), await allSites(client)]).toEqual([undefined, [[`${OWN}-other`, `${OWN}2`, `${OWN}2-copy`], []]]);
+  }, 60_000);
+
+  // Drift: a copy whose start's reply was lost had an upload the probe never learned, outside its cleanup: pending, it could become a site kept for good once the run was gone.
+  test("a copy whose start's reply was lost, still pending on the way out, is found in the database by its name and given up, its files with it; the source goes by name, a site of another name stays", async () => {
+    const begun: string[] = [];
+    const { install, reach, client } = await opened(losingStart(begun));
+    await published(reach, "live-other");
+    const { source, upload } = await lostStart(reach, client, begun);
+    const before = (await install.store.list({ prefix: "" })).objects.length;
+
+    expect([before > A_ROUND + 2, await takeBack(client, reach.query, source, { upload: undefined }, OWN)]).toEqual([true, []]);
+    expect([await allSites(client), (await install.store.list({ prefix: "" })).objects.length, await uploadState(client, upload)]).toEqual([[["live-other"], []], 1, "not_found"]);
+  }, 60_000);
+
+  // Drift: the database was asked for pending copies alone, and a copy its job had given up with files left behind, never learned by the run, kept them.
+  test("a copy whose start's reply was lost and whose job gave it up with files left is found in the database too, and given up once more, which removes them", async () => {
+    const begun: string[] = [];
+    const { install, reach, client } = await opened(losingStart(begun));
+    const { source, upload } = await lostStart(reach, client, begun);
+    await install.sql("UPDATE uploads SET state = 'abandoned', manifest = '{}' WHERE id = ?", [upload]);
+    const before = (await install.store.list({ prefix: "" })).objects.length;
+
+    expect([before > A_ROUND + 1, await takeBack(client, reach.query, source, { upload: undefined }, OWN)]).toEqual([true, []]);
+    expect([await allSites(client), (await install.store.list({ prefix: "" })).objects.length, await uploadState(client, upload)]).toEqual([[[], []], 0, "not_found"]);
+  }, 60_000);
+
+  // Drift: a copy that became a site between the reading of the pending copies and its giving up was left as that site.
+  test("a copy whose start's reply was lost, and which becomes a site while the way out is at work, is removed as that site", async () => {
+    const begun: string[] = [];
+    const { reach, client } = await opened(losingStart(begun));
+    const { source, upload } = await lostStart(reach, client, begun);
+    // The database answers the copy as pending, and the copy is whole before the answer is acted on.
+    const racing: Query = async (sql, params) => {
+      const rows = await reach.query(sql, params);
+      if (!(await completed(client, source, upload))) throw new Error("the copy did not become a site");
+
+      return rows;
+    };
+
+    expect([await takeBack(client, racing, source, { upload: undefined }, OWN), await allSites(client)]).toEqual([[], [[], []]]);
+  }, 60_000);
+
+  // Drift: a publish whose finish's replies were all lost failed after the install had made the site, and the probe returned before any cleanup: the site stayed.
+  test("the probe, when its publish fails after the install made the site, still takes the site back by name, and answers the publish's own failure", async () => {
+    const { reach, client } = await opened((install) => async (input, init) => {
+      const answer = await install(input, init);
+      if (init.method === "POST" && new URL(input).pathname.endsWith("/finish")) throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+
+      return answer;
+    });
+    const quiet = [spyOn(console, "log").mockImplementation(() => undefined), spyOn(process.stdout, "write").mockImplementation((() => true) as typeof process.stdout.write)];
+
+    try {
+      // No Cloudflare stands behind the run: the reading of the held instances is refused, which the probe notes and goes on from.
+      await withFake(() => undefined, async (connection) => {
+        const run = { ...openRun({ CLOUDFLARE_API_TOKEN: "test-key", CLOUDFLARE_ACCOUNT_ID: ACCOUNT }), connection };
+
+        // The code is the CLI's own for a request that got no answer; the probe's words are what is pinned.
+        expect([await probe(run, reach, OWN), await allSites(client)]).toEqual([{ kind: "failed", what: expect.stringMatching(/^publishing the site exited \d+$/) }, [[], []]]);
+      });
+    } finally {
+      for (const spy of quiet) spy.mockRestore();
+    }
+  }, 60_000);
+
+  test("a run that made nothing of its own removes nothing: no site of another name is touched, and no removal is sent", async () => {
+    const sent: string[] = [];
+    const { reach, client } = await opened((install) => (input, init) => {
+      sent.push(`${init.method ?? "GET"} ${new URL(input).pathname}`);
+
+      return install(input, init);
+    });
+    await published(reach, "live-other");
+    const before = sent.length;
+
+    expect([await takeBack(client, reach.query, undefined, { upload: undefined }, OWN), sent.slice(before).filter((line) => line.startsWith("DELETE")), await allSites(client)]).toEqual([[], [], [["live-other"], []]]);
+  }, 60_000);
+});
+
 describe("the meters of the run", () => {
   /** The spending requests a publish of 113 files makes on the install in memory: a write for each file and the finish; the begin, the tickets, and whoami spend nothing. */
   const PUBLISH_SPENDS = A_ROUND + 2;
@@ -415,7 +577,7 @@ describe("the meters of the run", () => {
     const meters = meteredFetches(lossy);
     for (let file = 0; file < WORKING - PUBLISH_SPENDS; file += 1) await meters.working(`https://files.example.com/${file}`, { method: "PUT" });
 
-    const reach = { server: install.server, token, fetch: meters.working, cleanup: meters.cleanup };
+    const reach = { server: install.server, token, fetch: meters.working, cleanup: meters.cleanup, query: (sql: string, params: readonly string[]) => install.sql(sql, params) };
     const site = await publishPages(reach, "live-probe-source", A_ROUND + 1);
     if ("kind" in site) throw new Error(`the publish was not tracked: ${JSON.stringify(site)}`);
 

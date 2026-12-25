@@ -25,7 +25,10 @@
 // The token needs what the live checks' token has: Zone: Read, Billing: Read, Workers R2 Storage: Edit, D1: Edit, and Workers Scripts: Edit; and Account Analytics: Read for the analytics.
 // The run's own requests to the install make about 230 writes and listings of the bucket and 100 rows of the database: its meters hold the working requests to 250 and 150, and the cleanup's,
 // apart, to 20 and 100. The copy the job makes adds, as the live checks' job copy does, a read and a write of the bucket for each of the 225 files and its listings, which no meter of the run counts.
-// Nothing of it stays, this run's token included, and the run changes nothing on an account that is no test account.
+// The run names its source and its copy with a stamp of its own, so two runs at once, or one after a killed one, take back their own sites alone. On every way out, a failed publish's included,
+// the copy is settled by its upload where one was learned, every copy of the run's name still pending or given up with files left is found in the install's database and given up (the API lists
+// no uploads, and a copy whose start's reply was lost has an upload the run never learned), and every site of the run's two names is removed, found by name. Nothing of the run stays, this run's token included, and the run changes
+// nothing on an account that is no test account.
 //
 //   https://developers.cloudflare.com/workflows/build/rules-of-workflows/                            the engine's hibernation
 //   https://developers.cloudflare.com/workflows/reference/limits/                                    the subrequests of an instance, "Too many subrequests", and the wait too short to leave the running state
@@ -41,9 +44,10 @@ import { ABANDONED_UPLOAD } from "@poplin/core/src/actions/publish/abandon-publi
 import { PUBLISHED_SITE } from "@poplin/core/src/actions/publish/finish-publish";
 import { DELETED_SITE } from "@poplin/core/src/actions/sites/delete";
 import { copiesPerCall, DUPLICATED_SITE } from "@poplin/core/src/actions/sites/duplicate";
+import { LISTED_SITES } from "@poplin/core/src/actions/sites/list";
 import type { Job } from "@poplin/core/src/jobs/jobs";
 import { mostRounds } from "@poplin/core/src/jobs/run-job";
-import type { UploadId } from "@poplin/core/src/records/upload";
+import { UPLOAD_ID, type UploadId } from "@poplin/core/src/records/upload";
 import { HOST_STORE_BUDGET, MAX_LIST_LIMIT } from "@poplin/core/src/storage/storage";
 import { BaseInstances, type InstanceGetResponse } from "cloudflare/resources/workflows/instances/instances";
 import * as v from "valibot";
@@ -52,6 +56,7 @@ import { createClient, type Failure, type Fetch } from "../../../../cli/src/clie
 import type { Io } from "../../../../cli/src/commands/records";
 import { run as runCli } from "../../../../cli/src/commands/run";
 import { plainScreen } from "../../../../cli/src/local/screen";
+import { ApiRefused, apiDriver } from "../../src/shared/database/api-driver";
 import { callCloudflare } from "../../src/shared/install/client";
 import { instanceIdOf } from "../../src/shared/jobs/workflow-rounds";
 import { workflowNameOf } from "../../src/shared/jobs/workflow-name";
@@ -119,14 +124,29 @@ const JOBS_RIGHT = "Workers Scripts: Edit";
 /** How the reading of a job says that Cloudflare holds no instance of it yet. */
 const NOT_STARTED = ": no instance";
 
-/** What the sites of this run are named: under the prefix the live checks' sweep removes. */
-const NAME = "live-retry-probe";
+/** What the sites of this run are named, before the run's stamp: under the prefix the live checks' sweep removes, and short enough for a stamp and `-copy` within a name's 40 characters. */
+const NAME = "live-probe";
+
+/** The characters of a run's stamp drawn at random, after the moment it began: letters and digits, as a site's name takes them. */
+const STAMP_RANDOM = 2;
+
+/** The token permission the reading of the install's unsettled copies needs. */
+const DATABASE_RIGHT = "D1: Edit";
+
+/** The copies of one name not settled yet, as the install's database holds them: pending, or given up by their job with files it may have left. A copy's upload carries its plan as JSON, the copy's name inside it. */
+const UNSETTLED_COPIES = "SELECT id FROM uploads WHERE state IN ('pending', 'abandoned') AND json_extract(plan, '$.kind') = 'duplicate' AND json_extract(plan, '$.site.name') = ?";
+
+/** The rows the reading of the unsettled copies answers. */
+const UNSETTLED_ROWS = v.array(v.object({ id: UPLOAD_ID }));
 
 /** How long the source stays, should the run be killed before it removes it. A copy that became a site takes the install's default expiry instead, and the live checks' sweep removes it by its name. */
 const EXPIRES = "1d";
 
 /** What a page of the published site holds. */
 const PAGE = "<p>retry probe</p>";
+
+/** The most sites one page of the install's list holds. */
+const SITES_A_PAGE = 100;
 
 /** The length of an ISO moment cut to whole seconds, before its `Z`. */
 const SECONDS_LENGTH = "2026-01-01T00:00:00".length;
@@ -224,6 +244,9 @@ interface Chain {
   readonly end: string | undefined;
 }
 
+/** Where a page of the install's sites ends, as the next page is asked for; empty for the first page. */
+type After = Partial<Record<"after_updated_at" | "after_id" | "after_name" | "after_access", string>>;
+
 /** The copy as the install answers its first request. */
 interface Begun {
   readonly upload: UploadId;
@@ -231,12 +254,22 @@ interface Begun {
   readonly files: number;
 }
 
-/** An install as this run reaches it: its origin, this run's token, what sends the working requests, and what sends the cleanup's, under an allowance of their own. */
-interface Reached {
+/** Reads rows of the install's database: the way out finds the unsettled copies of the run's name by it. */
+export type Query = (sql: string, params: readonly string[]) => Promise<readonly Record<string, unknown>[] | Stop>;
+
+/** The two names of a run's sites: its source's, and its copy's under it. */
+interface Names {
+  readonly source: string;
+  readonly copy: string;
+}
+
+/** An install as this run reaches it: its origin, this run's token, what sends the working requests, what sends the cleanup's under an allowance of their own, and what reads its database. */
+export interface Reached {
   readonly server: string;
   readonly token: string;
   readonly fetch: Fetch;
   readonly cleanup: Fetch;
+  readonly query: Query;
 }
 
 /** Every request of the run metered: the working ones under the run's ceilings, the cleanup's under their own, so a run that spent its working allowance still takes back what it made. */
@@ -253,6 +286,16 @@ export interface Metered {
 
 /** The client of the install's API. */
 type Client = ReturnType<typeof createClient>;
+
+/** A stamp no other run has: the moment, then letters and digits drawn at random, all as a site's name takes them. */
+function stampOf(now: number): string {
+  return `${now.toString(36)}${Math.random().toString(36).slice(2, 2 + STAMP_RANDOM)}`;
+}
+
+/** The names of a run's two sites, from its own name. */
+function namesOf(own: string): Names {
+  return { source: own, copy: `${own}-copy` };
+}
 
 /** An ISO moment cut to whole seconds: what the list of instances takes as a date, and the analytics as a time. */
 function isoSeconds(ms: number): string {
@@ -580,6 +623,60 @@ async function removeSite(client: Client, id: string): Promise<Stop | undefined>
   return removed.value.left.length === 0 ? undefined : { kind: "failed", what: "a site was removed and the install kept some of its files" };
 }
 
+/** List the ids of the sites of the given names, outside the trash and in it, over every page of the install's list. */
+async function listNamed(client: Client, names: readonly string[]): Promise<string[] | Stop> {
+  const found: string[] = [];
+
+  for (const trash of ["false", "true"]) {
+    let after: After = {};
+
+    for (;;) {
+      const listed = await client.call(LISTED_SITES, (api) => api.sites.$get({ query: { trash, limit: String(SITES_A_PAGE), ...after } }));
+      if (!listed.ok) return { kind: "failed", what: `the install's sites were not listed (${told(listed.failure)})` };
+
+      found.push(...listed.value.sites.filter((site) => names.includes(site.name)).map((site) => site.id));
+      const { next } = listed.value;
+      if (next === undefined) break;
+
+      after = { after_updated_at: String(next.updated_at), after_id: next.id, after_name: next.name, after_access: next.access };
+    }
+  }
+
+  return found;
+}
+
+/**
+ * Remove every site of the given names, whatever the run learned of their ids: a copy whose start's reply was lost among them, once it is a site. Another run's site, named otherwise, is left.
+ *
+ * @returns why a site of the names is left, or `undefined` once none is
+ */
+export async function sweepNamed(client: Client, names: readonly string[]): Promise<Stop | undefined> {
+  const sites = await listNamed(client, names);
+  if (isStop(sites)) return sites;
+
+  const left: Stop[] = [];
+  for (const id of sites) {
+    const stop = await removeSite(client, id);
+    if (stop !== undefined) left.push(stop);
+  }
+
+  return left[0];
+}
+
+/**
+ * Find the copies of one name not settled yet in the install's database: the uploads of copies whose start's reply was lost, which the run never learned, pending or given up by their job with files left.
+ *
+ * @returns their ids, or why they were not read
+ */
+async function unsettledCopies(query: Query, name: string): Promise<UploadId[] | Stop> {
+  const rows = await query(UNSETTLED_COPIES, [name]);
+  if (isStop(rows)) return rows;
+
+  const read = v.safeParse(UNSETTLED_ROWS, rows);
+
+  return read.success ? read.output.map((row) => row.id) : { kind: "failed", what: "the unsettled copies were read in no form this reads" };
+}
+
 /**
  * Remove the site a copy's upload became, as the CLI finds one whose answer was lost: the finish of a finished upload answers its site once more.
  *
@@ -614,11 +711,11 @@ async function cancelCopy(client: Client, upload: string): Promise<Stop | undefi
  *
  * @returns why the copy was not settled, or `undefined` once nothing of it is left
  */
-export async function settleCopy(client: Client, source: string, copy: TrackedCopy): Promise<Stop | undefined> {
+export async function settleCopy(client: Client, source: string | undefined, copy: TrackedCopy): Promise<Stop | undefined> {
   if (copy.upload === undefined) return undefined;
 
   const { upload } = copy;
-  if (!copy.ended) return cancelCopy(client, upload);
+  if (!copy.ended || source === undefined) return cancelCopy(client, upload);
 
   const asked = await client.call(DUPLICATED_SITE, (api) => api.sites[":site"].duplicate.$post({ param: { site: source }, json: { upload } }));
   if (asked.ok && asked.value.site !== null) return removeSite(client, asked.value.site.id);
@@ -665,9 +762,9 @@ function saySpan(run: Run, span: Span, chain: Chain): void {
  * @param track - told the copy as soon as it is begun, and again once its job ended, so that the way out settles it
  * @returns the verdict's kind, or why the copy was not read to its end
  */
-async function readCopy(run: Run, client: Client, source: string, track: (copy: TrackedCopy) => void, held: readonly StepRun[]): Promise<Verdict["kind"] | Stop> {
+async function readCopy(run: Run, client: Client, source: string, names: Names, track: (copy: TrackedCopy) => void, held: readonly StepRun[]): Promise<Verdict["kind"] | Stop> {
   const from = Date.now();
-  const begun = await beginCopy(client, source, `${NAME}-${run.id}-copy`);
+  const begun = await beginCopy(client, source, names.copy);
   if (isStop(begun)) return begun;
 
   track({ upload: begun.upload, ended: false });
@@ -692,67 +789,112 @@ async function readCopy(run: Run, client: Client, source: string, track: (copy: 
 }
 
 /**
- * Take back what the probe made: the copy first, then its source.
+ * Take back what the run made: the copy settled by its upload where one was learned, every copy of the run's name not settled yet found in the database and given up, then every site of the run's two names removed.
+ * The sites are swept whether or not the database answered.
+ *
+ * @param source - the source's id, where the publish answered one
+ * @returns why something of it is left, one entry each; none once nothing is
+ */
+export async function takeBack(client: Client, query: Query, source: string | undefined, copy: TrackedCopy, own: string): Promise<Stop[]> {
+  const names = namesOf(own);
+  const left: (Stop | undefined)[] = [await settleCopy(client, source, copy)];
+  const unsettled = await unsettledCopies(query, names.copy);
+  if (isStop(unsettled)) left.push(unsettled);
+  else for (const upload of unsettled) left.push(await cancelCopy(client, upload));
+
+  left.push(await sweepNamed(client, [names.source, names.copy]));
+
+  return left.filter((stop) => stop !== undefined);
+}
+
+/**
+ * Take back what the probe made, and say what is left.
  *
  * @returns why something of it is left, or `undefined` once nothing is; what is left runs out in a day, or the sweep of the live checks removes it
  */
-async function cleanUp(run: Run, client: Client, source: string, copy: TrackedCopy): Promise<Stop | undefined> {
-  const left = [await settleCopy(client, source, copy), await removeSite(client, source)].filter((stop) => stop !== undefined);
+async function cleanUp(run: Run, client: Client, query: Query, source: string | undefined, copy: TrackedCopy, own: string): Promise<Stop | undefined> {
+  const left = await takeBack(client, query, source, copy, own);
   for (const stop of left) run.annotate("warning", `${reasonOf(stop)}; it runs out in a day, or the live checks' sweep removes it.`);
 
   return left[0];
 }
 
+/** The run's work: the source published, and the copy read by its job. */
+async function work(run: Run, client: Client, reached: Reached, own: string, track: (copy: TrackedCopy) => void, held: readonly StepRun[]): Promise<{ readonly source: string | undefined; readonly ended: Verdict["kind"] | Stop }> {
+  const published = await publishPages(reached, own, FILES);
+  if (isStop(published)) return { source: undefined, ended: published };
+
+  return { source: published.id, ended: await readCopy(run, client, published.id, namesOf(own), track, held) };
+}
+
 /**
- * Run the probe on a reached install. What it made is taken back on every way out, a failure of that counted as the probe's own unless it failed before.
+ * Run the probe on a reached install. What it made is taken back on every way out, a failed publish's included, a failure of that counted as the probe's own unless it failed before.
  *
+ * @param own - the run's own name, which names its source, and under which it names its copy
  * @returns the verdict's kind, or why the probe stopped short of one
  */
-async function probe(run: Run, reached: Reached): Promise<Verdict["kind"] | Stop> {
+export async function probe(run: Run, reached: Reached, own: string): Promise<Verdict["kind"] | Stop> {
   const client = createClient(reached);
   const sweeper = createClient({ ...reached, fetch: reached.cleanup });
   const held = await readHeld(run, Date.now());
   if (isStop(held)) run.annotate("warning", `The instances of the last three days were not read: ${reasonOf(held)}.`);
   else sayHeld(run, held);
 
-  const source = await publishPages(reached, `${NAME}-${run.id}`, FILES);
-  if (isStop(source)) return source;
-
   let copy: TrackedCopy = { upload: undefined };
-  let ended: Verdict["kind"] | Stop;
+  let made: { readonly source: string | undefined; readonly ended: Verdict["kind"] | Stop };
 
   try {
-    ended = await readCopy(
+    made = await work(
       run,
       client,
-      source.id,
+      reached,
+      own,
       (tracked) => {
         copy = tracked;
       },
       isStop(held) ? [] : held.steps,
     );
   } catch (error) {
-    await cleanUp(run, sweeper, source.id, copy).catch(() => run.annotate("warning", "the cleanup threw as well; what the run made runs out in a day, or the live checks' sweep removes it"));
+    await cleanUp(run, sweeper, reached.query, undefined, copy, own).catch(() => run.annotate("warning", "the cleanup threw as well; what the run made runs out in a day, or the live checks' sweep removes it"));
 
     throw error;
   }
 
-  const left = await cleanUp(run, sweeper, source.id, copy);
+  const left = await cleanUp(run, sweeper, reached.query, made.source, copy, own);
 
-  return left !== undefined && typeof ended === "string" ? left : ended;
+  return left !== undefined && typeof made.ended === "string" ? left : made.ended;
+}
+
+/** Reads rows of the install's database at Cloudflare, with the key a live run holds, through core's driver on the API: a statement answered as failed inside a call the API took is no answer. */
+function queryOf(run: Run, databaseId: string): Query {
+  const driver = apiDriver(run.connection, { accountId: run.accountId, databaseId });
+
+  return async (sql, params) => {
+    try {
+      const [result] = await driver.batch([{ sql, params: [...params] }]);
+
+      return result?.rows ?? [];
+    } catch (error) {
+      return error instanceof ApiRefused ? stopOf(error.failure, DATABASE_RIGHT) : { kind: "failed", what: "the install's database did not answer the statement" };
+    }
+  };
 }
 
 /** Run the probe with every request to the install metered; a run past a meter's ceiling stopped there, once its cleanup, under an allowance of its own, is through. */
-async function measured(run: Run, server: string, token: string): Promise<Verdict["kind"] | Stop> {
+async function measured(run: Run, server: string, token: string, query: Query, own: string): Promise<Verdict["kind"] | Stop> {
   const meters = meteredFetches(sendLive);
-  const ended = await probe(run, { server, token, fetch: meters.working, cleanup: meters.cleanup });
+  const ended = await probe(run, { server, token, fetch: meters.working, cleanup: meters.cleanup, query }, own);
   const stopped = meters.stopped();
 
   return stopped === undefined ? ended : { kind: "failed", what: stopped };
 }
 
-/** The probe from the environment to its exit code: on the test account alone, with this run's token made first and removed last, a removal that failed counted as the run's own failure. */
-async function runProbe(run: Run): Promise<number | Stop> {
+/**
+ * The probe from the environment to its exit code: on the test account alone, with this run's token made first and removed last, a removal that failed counted as the run's own failure.
+ *
+ * @param own - the run's own name, which names its source, and under which it names its copy
+ */
+async function runProbe(run: Run, own: string): Promise<number | Stop> {
   const found = await findInstall(run);
   if (isStop(found)) return found;
 
@@ -776,7 +918,7 @@ async function runProbe(run: Run): Promise<number | Stop> {
   let ended: Verdict["kind"] | Stop;
 
   try {
-    ended = await measured(run, `https://${found.adminHost}`, token);
+    ended = await measured(run, `https://${found.adminHost}`, token, queryOf(run, database), own);
   } catch (error) {
     await removeToken();
 
@@ -790,7 +932,10 @@ async function runProbe(run: Run): Promise<number | Stop> {
 }
 
 if (import.meta.main) {
-  const run = openRun();
-  const ended = await runProbe(run);
+  // The stamp tells this run from another in the token's note and in its sites' names: every run by hand would else be `local-1`.
+  const stamp = stampOf(Date.now());
+  const opened = openRun();
+  const run = { ...opened, id: `${opened.id}-${stamp}` };
+  const ended = await runProbe(run, `${NAME}-${stamp}`);
   process.exitCode = typeof ended === "number" ? ended : reportStop(run, ended, "The retry probe could not run");
 }
