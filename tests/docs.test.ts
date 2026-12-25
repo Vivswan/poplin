@@ -125,7 +125,7 @@ const BETWEEN_CODES = /^[\s,]*$/;
 /** For each command that works at a provider, a line it reads, then the ones it refuses. The option that names a new account's subdomain is an install's alone: the two others refuse it. */
 const PROVIDER_SAMPLES: readonly (readonly string[])[] = [
   ["poplin install cloudflare --no-domain --subdomain your-name --dry-run", "poplin install cloudflare --no-such-flag", "poplin install no-such-provider"],
-  ["poplin uninstall cloudflare --no-domain --dry-run", "poplin uninstall cloudflare --no-domain --yes", "poplin uninstall cloudflare --force", "poplin uninstall cloudflare --no-domain --subdomain your-name --dry-run"],
+  ["poplin uninstall cloudflare --no-domain --dry-run", "poplin uninstall cloudflare --no-domain --confirm", "poplin uninstall cloudflare --force", "poplin uninstall cloudflare --no-domain --subdomain your-name --dry-run"],
   ["poplin doctor --repair --no-domain --add-user you@example.com", "poplin doctor --repair --server https://poplin.example.com", "poplin doctor --add-user you@example.com", "poplin doctor --repair --no-domain --subdomain your-name"],
 ];
 

@@ -364,10 +364,10 @@ export async function startOver(run: Run, found: Found, world: Pick<World, "ends
 
   if (listed.kind !== "rows") return stopOf("uninstall", listed);
 
-  if (listed.confirm === undefined) return { kind: "failed", what: "poplin uninstall named nothing to confirm a removal with" };
-
+  // A plan that asks for no word is run with --yes, which the uninstall hands the provider as none; one that names a word is given it.
+  const proof = listed.confirm === undefined ? "--yes" : `--confirm=${listed.confirm}`;
   const began = world.ends.reach.now();
-  const removed = await command(run, "uninstall", [...words, `--confirm=${listed.confirm}`], world.ends);
+  const removed = await command(run, "uninstall", [...words, proof], world.ends);
   if (removed.kind !== "rows") return stopOf("uninstall", removed);
 
   for (const row of removed.rows) note(run, progress, { piece: row.object, result: row.count === undefined ? resultOf(row) : `${resultOf(row)} (${row.count} in it)` });

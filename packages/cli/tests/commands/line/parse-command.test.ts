@@ -139,11 +139,11 @@ describe("parseCommand", () => {
     ["poplin ~/site", { ...CREATE, path: "~/site" }],
     ["poplin /srv/site", { ...CREATE, path: "/srv/site" }],
     ["poplin sites/report", { ...CREATE, path: "sites/report" }],
-    ["poplin C:\\work\\report", { ...CREATE, path: "C:\\work\\report" }],
-    ["poplin .\\report --dry-run", { ...CREATE, path: ".\\report", dryRun: true }],
-    ["poplin \\\\server\\share\\report", { ...CREATE, path: "\\\\server\\share\\report" }],
+    ["poplin 'C:\\work\\report'", { ...CREATE, path: "C:\\work\\report" }],
+    ["poplin '.\\report' --dry-run", { ...CREATE, path: ".\\report", dryRun: true }],
+    ["poplin '\\\\server\\share\\report'", { ...CREATE, path: "\\\\server\\share\\report" }],
     ["poplin C:report", { ...CREATE, path: "C:report" }],
-    ["poplin .\\list", { ...CREATE, path: ".\\list" }],
+    ["poplin '.\\list'", { ...CREATE, path: ".\\list" }],
     ["poplin list", { kind: "list", trash: false, ...PLAIN }],
     ["poplin publish report", { ...CREATE, path: "report" }],
     [`poplin ./${SWAPPED}`, { ...CREATE, path: `./${SWAPPED}` }],
@@ -203,7 +203,7 @@ describe("parseCommand", () => {
     ["poplin ./one ./two", refusal('Unexpected argument "./two"', "Usage: poplin publish <path>")],
     ["poplin list extra", refusal('Unexpected argument "extra"', "Usage: poplin list")],
     ["poplin delete ./report", refusal('"./report" is a path, not a site. See: poplin list')],
-    ["poplin delete .\\report", refusal('".\\\\report" is a path, not a site. See: poplin list')],
+    ["poplin delete '.\\report'", refusal('".\\\\report" is a path, not a site. See: poplin list')],
     [
       "poplin show Report",
       refusal(
@@ -223,7 +223,7 @@ describe("parseCommand", () => {
       refusal('Invalid <site> "https://example.com/report.html": it is a URL, but not a site URL such as https://report--k3f9x2ab71qz-p-poplin.example.com', SITE_FORMS),
     ],
     [
-      "poplin show <https://example.com/report.html>",
+      "poplin show '<https://example.com/report.html>'",
       refusal('Invalid <site> "<https://example.com/report.html>": it is a URL, but not a site URL such as https://report--k3f9x2ab71qz-p-poplin.example.com', SITE_FORMS),
     ],
     ["poplin show report.html", refusal('Invalid <site> "report.html": it is not a site URL such as report--k3f9x2ab71qz-p-poplin.example.com', SITE_FORMS)],

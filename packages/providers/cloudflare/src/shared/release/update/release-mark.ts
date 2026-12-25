@@ -12,6 +12,9 @@ import { INSTALL_OBJECTS } from "../../install/install-objects";
 import type { ListedBinding } from "../../install/pieces/variables/variables";
 import type { SentBinding } from "./upload";
 
+/** The program's name, as a Worker version's message names it: no command. */
+export const PROGRAM = "poplin";
+
 /** The annotations of a version: the release its code is of, and a line for a person. */
 interface Tagged {
   readonly "workers/tag": string;
@@ -33,7 +36,7 @@ export function releaseBinding(version: string): SentBinding {
  * @param made - what made the version, after the release in the line a person reads
  */
 export function taggedAs(version: string, made: string): Tagged {
-  return { "workers/tag": version, "workers/message": `poplin ${version}, ${made}` };
+  return { "workers/tag": version, "workers/message": `${PROGRAM} ${version}, ${made}` };
 }
 
 /**

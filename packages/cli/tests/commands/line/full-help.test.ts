@@ -8,7 +8,7 @@ import { helpText } from "../../../src/commands/line/help";
 import { parseCommand } from "../../../src/commands/line/parse-command";
 import { installHelp } from "../../../src/install/first/help";
 import { uninstallHelp } from "../../../src/install/remove/help";
-import { repairHelp } from "../../../src/install/repair/report";
+import { repairHelp } from "../../../src/install/repair/help";
 import { pasted } from "../../../src/local/invoked";
 import { foldedText } from "../../../src/local/screen";
 import { emptyAccount, standIn } from "../../install/support/stand-in";

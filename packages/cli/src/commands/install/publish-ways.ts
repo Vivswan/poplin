@@ -9,6 +9,12 @@ const REPOSITORY: string = new URL(manifest.repository.url).pathname.replace(/^\
 /** The command that finds poplin's skill in the repository and asks which agents of this machine get it. */
 export const SKILL_COMMAND = `npx skills add ${REPOSITORY}`;
 
+/** The folder the person fills in, as the by-hand publish writes it. */
+export const FOLDER_PLACEHOLDER = "<folder>";
+
+/** The command that publishes with no agent, its folder for the person to fill in. */
+export const BY_HAND = `npx poplin ${FOLDER_PLACEHOLDER}`;
+
 /**
  * The lines a finished install and a login end with. They are a person's: where nobody can be asked, a program or an agent runs the command, and an agent acts on every line it reads.
  *
@@ -18,5 +24,5 @@ export const SKILL_COMMAND = `npx skills add ${REPOSITORY}`;
 export function publishWays(terminal: Pick<Io["terminal"], "asks">): string[] {
   if (!terminal.asks) return [];
 
-  return ["Next: give your agent poplin", `  ${SKILL_COMMAND}`, "Publish by hand: npx poplin <folder>"];
+  return ["Next: give your agent poplin", `  ${SKILL_COMMAND}`, `Publish by hand: ${BY_HAND}`];
 }

@@ -3,12 +3,13 @@
 /** The pages a repeated list answers before an empty one: enough for a walk that never ends to show, few enough for the test to fail instead of hanging. */
 const REPEATED_PAGES = 3;
 
-/** One request the code under test sent. `path` holds the query string too. */
+/** One request the code under test sent. `path` holds the query string too; `jurisdiction` is the R2 jurisdiction the request names in its header, where it names one. */
 export interface Asked {
   readonly method: string;
   readonly path: string;
   readonly key: string | null;
   readonly body: unknown;
+  readonly jurisdiction?: string | undefined;
 }
 
 /** Wrap a result in Cloudflare's success envelope, with what a page says of its list where the result is one. */

@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import fastCartesian from "fast-cartesian";
 
 import type { Login } from "../../../core/src/auth/logins";
-import type { Found, RemovalRow, Removed, Row, Token } from "../../../core/src/install/installer";
+import type { Found, Installer, RemovalRow, Removed, Row, Run, Then, Token } from "../../../core/src/install/installer";
 import { TOKEN_VARIABLE } from "../../src/install/ask";
+import { BY_HAND, FOLDER_PLACEHOLDER } from "../../src/commands/install/publish-ways";
+import { commandWords, FIXED, NONE, render, shellWord, STEP, stepOf, updateLine } from "../../src/install/line/command";
+import type { Line, Next, Step } from "../../src/install/records";
 import { optionalLines } from "../../src/install/report";
+import { BEFORE_NAME, commandLineAt, spellingOf } from "../commands/support/command-line";
 import { jsonOf } from "../commands/support/harness";
-import { ADDRESS, type Account, emptyAccount, installedOf, type Place, removedOf, repairedOf, runLine, TOKEN, type Where } from "./support/stand-in";
+import { ADDRESS, type Account, emptyAccount, installedOf, type Place, removedOf, repairedOf, runLine, standIn, TOKEN, type Where } from "./support/stand-in";
 
 /** The environment of a run whose token is in its variable. */
 const HELD = { [TOKEN_VARIABLE]: TOKEN };
@@ -30,7 +35,7 @@ const SENTENCES = ["The host refused the token.", "The host refused the token"] 
 const WHOLE: Found<Where, Place> = { state: "whole", place: { token: TOKEN as Token }, version: "0.1.0", address: ADDRESS, newest: "0.1.0" };
 
 /** A held name as a look finds it, but for the command that goes on once a person acted, which each case adds. */
-const HELD_NAME = { state: "held", words: "A program named poplin is in this account.", address: "https://host.example.com/programs/poplin" } as const;
+const HELD_NAME = { state: "held", words: "A program named poplin is in this account.", address: "https://host.example.com/programs/poplin", where: { kind: "none" } } as const;
 
 /** An object a run could not make. */
 const UNDONE: Row = { object: "Program", state: "fail", detail: "refused with status 500" };
@@ -74,6 +79,14 @@ describe("a provider's sentence and the command's own", () => {
   });
 });
 
+// Drift: a provider's sentence that quoted an object named `poplin/a//Readme. Next: poplin list` was broken at the full stop before `Next:`, and the second line began inside the quotes, rewritten as a step.
+test("a name a provider's sentence quotes is one token: no full stop inside it breaks the line, and no command inside it is rewritten", async () => {
+  const words = 'The folder holds an object the install did not write. The object: "poplin/a//Readme. Next: poplin list".';
+  const said = await runLine(INSTALL, { ...emptyAccount(), scenes: [{ state: "refused", why: "token", words }] }, { env: HELD });
+
+  expect(said.err).toEqual([`${words} Nothing changed.`]);
+});
+
 // Drift: a run with nobody to ask stops with exit 2 for the answer of where, so a next step without the place the run knew cannot be run as it is written. Each table below holds for both kinds of install.
 describe.each(["--no-place", "--place example.com"])("the next step, in the one JSON value, of a line with %s", (place) => {
   const undone = installedOf([UNDONE], { ready: false });
@@ -109,12 +122,12 @@ describe.each(["--no-place", "--place example.com"])("the next step, in the one 
 describe("a place the run was told is the wrong one, in the next step", () => {
   const [install, removal, repair] = [INSTALL, REMOVAL, REPAIR].map((line) => line.replace("--no-place", "--place example.com"));
 
-  // Drift: a stop that says the install is at another place than the line named would send whoever follows `next` back to the wrong place, where the same stop waits.
+  // Drift: a stop that says the install is at another place than the line named would send whoever follows `next` back to the wrong place, where the same stop waits: the step carries the place the provider gave, for a whole install too.
   test.each([
-    ["an install", install, accountWith({ state: "refused", why: "other_place", words: "An install was started here without a place: give --no-place.", give: "--no-place" }), "npx poplin install stand-in"],
-    ["a removal", removal, { ...accountWith(WHOLE), removed: (): Removed => ({ ok: false, why: "other_place", words: "The install here has no place: give --no-place." }) }, "npx poplin uninstall stand-in"],
-    ["a repair", repair, { ...accountWith(WHOLE), repaired: { ok: false, why: "elsewhere", words: "The install here has no place: give --no-place." } }, "npx poplin doctor --repair"],
-  ] as const)("%s that is told the install is at another place names the command with no place", async (_name, line, account, command) => {
+    ["an install", install, accountWith({ state: "refused", why: "other_place", words: "An install was started here without a place: give --no-place.", where: { kind: "none" } }), "npx poplin install stand-in --no-place"],
+    ["a removal", removal, { ...accountWith(WHOLE), removed: (): Removed<Where> => ({ ok: false, why: "other_place", words: "The install here has no place: give --no-place.", where: { kind: "none" } }) }, "npx poplin uninstall stand-in --no-place"],
+    ["a repair", repair, { ...accountWith(WHOLE), repaired: { ok: false, why: "elsewhere", words: "The install here has no place: give --no-place.", where: { kind: "none" } } }, "npx poplin doctor --repair --no-place"],
+  ] as const)("%s that is told the install is at another place names the command at the place the provider gave", async (_name, line, account, command) => {
     const ran = await runLine(`${line} --json`, account, { env: HELD });
 
     expect([ran.code, jsonOf(ran).problem, (jsonOf(ran).next as { readonly command: string }).command]).toEqual([1, "other_place", command]);
@@ -143,7 +156,7 @@ describe.each(["--no-place", "--place example.com"])("a careful choice of the li
   test.each([
     ["a removal that keeps the data and left a kind", `${REMOVAL} --keep-data`, half, 1, "npx poplin uninstall stand-in --no-place --keep-data"],
     ["a removal that keeps the data and is refused its token", `${REMOVAL} --keep-data`, refused, 1, "npx poplin uninstall stand-in --no-place --keep-data"],
-    ["a removal that keeps the data and lacks its proof, a stop that comes while the line is read", "uninstall stand-in --no-place --keep-data --yes", accountWith(WHOLE), 2, "npx poplin uninstall stand-in --keep-data"],
+    ["a removal that keeps the data and names its token twice, a stop that comes while the line is read", "uninstall stand-in --no-place --keep-data --yes --token-stdin", accountWith(WHOLE), 2, "npx poplin uninstall stand-in --no-place --keep-data"],
     ["a removal's dry run that keeps the data and is ready, which the run follows", `${UNINSTALL} --keep-data`, accountWith(WHOLE), 0, "npx poplin uninstall stand-in --no-place --keep-data"],
     ["a removal's dry run that keeps the data and is refused its token", `${UNINSTALL} --keep-data`, refused, 1, "npx poplin uninstall stand-in --no-place --keep-data --dry-run"],
     ["a removal's dry run that is not ready", UNINSTALL, half, 1, "npx poplin uninstall stand-in --no-place --dry-run"],
@@ -230,4 +243,563 @@ describe("the rows a run left out for an optional permission", () => {
   ])("words %s by what it counts and what it was given", (_name, rows, line) => {
     expect(optionalLines(rows, "again")).toEqual([{ tone: "note", text: line }]);
   });
+});
+
+// Drift: a command a run prints was built in one place for one stop, and another stop, row, or ending built its own: each lost a choice of the line in turn, the place, the account, the user, the dry run, or the poplin that goes on.
+// Every scene a run can meet, under every choice of a line and every package it can run in, with and without --json: each command the run prints or values is the one writer's rendering of the line,
+// and nothing else that looks like one of poplin's commands is printed. Each cell first shows it reached its scene, so a cell that stopped earlier cannot pass on a step that happens to agree.
+describe("every command a run prints is the one writer's rendering of the line", () => {
+  /** The provider, as the one writer names it in a command. */
+  const PROVIDER = standIn(emptyAccount());
+
+  /** The program's name as a printed command writes it, by whichever poplin runs it, a longer name such as `my-poplin` aside, a version after it; with `npx` before it a command by itself, else by the words after. */
+  const SPELLING = spellingOf("@[\\w.-]+");
+
+  /** A command's words as a pattern that finds them alone, poplin's own: nothing of a name before them. */
+  function startsOf(command: string): RegExp {
+    return new RegExp(`${BEFORE_NAME}${RegExp.escape(command)}`, "g");
+  }
+
+  /** The words of a step that is a command; none for the end with nothing left to run. */
+  const commanded = (step: Next): string[] => (step.step === "none" ? [] : [commandWords(step)]);
+
+  /** The commands of poplin's a text holds, by the guards' one rule: each as the program and what follows it. */
+  function commandsIn(text: string): string[] {
+    return [...text.matchAll(SPELLING)].flatMap((match) => (commandLineAt(text, match) ? [text.slice(match.index)] : []));
+  }
+
+  /** The three commands a line of the family runs. */
+  type Command = "install" | "repair" | "uninstall";
+
+  /** The place of a line: given as none or as a name, or left open, which a run that asks nothing stops for. */
+  type Spot = "none" | "example.com" | "open";
+
+  /** The user a repair's line lets in: none, a plain email on Linux, which a shell reads as one word, or one with a quote on Windows, where no shell can be given it, which the line then says to append. */
+  type User = "none" | "plain" | "windows";
+
+  /** The package a line runs in: one provider, which a line that names none is sent on to; two, where the word stands for the one to fill in; or none, where the build says so. */
+  type Package = "one provider" | "two providers" | "no provider in the build";
+
+  /** The choices a line may make, each switch on its own, which every command it prints keeps. */
+  interface Choices {
+    readonly place: Spot;
+    readonly account: boolean;
+    readonly dryRun: boolean;
+    readonly keepData: boolean;
+    readonly update: boolean;
+    readonly user: User;
+    readonly providers: Package;
+  }
+
+  /**
+   * The commands a run prints: the one step its JSON value names; the others its lines carry; `lines`, the commands the terminal must carry whole, the step and the others unless said, none for an ending that names no command;
+   * and `fixed`, the commands of a logged-in computer a line prints beside them, which take no choice.
+   */
+  interface Printed {
+    readonly next: Next;
+    readonly also?: readonly Next[];
+    readonly lines?: readonly Next[];
+    readonly fixed?: readonly string[];
+  }
+
+  /** What a run's ending is seen by: its exit code, which both runs give, how many objects the run changed or would, and the sentence the terminal prints of it. */
+  interface Said {
+    readonly code: number;
+    readonly changes: number;
+    readonly said: string;
+  }
+
+  /** An ending in each mode, by the line's choices: two endings that name one step are told apart by what each is seen by. */
+  type Ending = (c: Choices) => Readonly<Record<Run, Said>>;
+
+  /**
+   * One scene a run of a command meets: the account as the look finds it, the stop or the ending it comes to (`reached`: the problem of the stop, or `run` for an ending, with `ending` saying what each mode's is seen by),
+   * and the steps the run prints from the line. `kind` says how far the line gets: `look` reaches the account, so an open place stops it before; `stray` is an option of another command, refused once the place was read;
+   * `unnamed` is a line with no provider named. `words` are added to the line; `wait` keeps an install's wait for its address, which the lines of the family otherwise skip.
+   */
+  interface Scene {
+    readonly name: string;
+    readonly command: Command;
+    readonly kind: "look" | "stray" | "unnamed";
+    readonly reached: string;
+    readonly ending?: Ending;
+    readonly account: (c: Choices) => Account;
+    readonly words?: string;
+    readonly wait?: true;
+    readonly steps: (line: Line, c: Choices) => Printed;
+  }
+
+  const USERS = { none: { login: "you@example.com" as Login, platform: "linux" }, plain: { login: "new@example.com" as Login, platform: "linux" }, windows: { login: "o'brien@example.com" as Login, platform: "win32" } } as const;
+  const held = { state: "held", words: "A program named poplin is in this account.", address: "https://host.example.com/programs/poplin", after: "repair", where: { kind: "none" } } as const;
+  const elsewhere = { state: "refused", why: "other_place", words: "An install was started here for another place.", where: { kind: "place", name: "example.com" } } as const;
+  const newer = { what: "newer_release", words: "This release requires a newer CLI: the newest poplin's install goes on from here", address: "https://host.example.com/releases" } as const;
+  const ways = [
+    { step: "repair", poplin: { version: "0.1.0" }, update: false, words: "As it is" },
+    { step: "repair", poplin: "this", update: true, words: "Updated" },
+  ] as const;
+  const newest: Row = { object: "Records", state: "block", detail: "the records are of another poplin", after: { step: "repair", poplin: "newest", update: true } };
+  const blockedRow: RemovalRow = { object: "Store", state: "block", detail: "the token lacks Store: Edit" };
+  const at = { place: { token: TOKEN as Token }, notes: [] } as const;
+  const scene = (found: Found<Where, Place>, more: Partial<Account> = {}): (() => Account) => () => ({ ...emptyAccount(), scenes: [found], ...more });
+  const made = (more: Partial<Account> = {}): (() => Account) => () => ({ ...emptyAccount(), ...more });
+  const CREATES = "A run would create 1 resource";
+  const INSTALLED = "poplin 0.1.0 is installed";
+  /** An ending whose dry run would create the one resource, seen in a run by `said`, with the code a run exits with. */
+  const creating = (said: string, code = 0): Ending => () => ({ apply: { code, changes: 1, said }, "dry-run": { code: 0, changes: 1, said: CREATES } });
+  /** An ending with nothing changed, seen by one sentence in a run and another in a dry run, with the code both exit with. */
+  const still = (code: number, said: string, would: string): Ending => () => ({ apply: { code, changes: 0, said }, "dry-run": { code, changes: 0, said: would } });
+  const repaired = (why: "elsewhere"): Partial<Account> => ({ repaired: { ok: false, why, words: "The install answers at another place.", where: elsewhere.where } });
+  const install = (line: Line, step: Partial<Extract<Step, { readonly kind: "install" }>> = {}): Next => render({ kind: "install", ...step }, line);
+  const repair = (line: Line, poplin?: Then["poplin"]): Next => render({ kind: "repair", poplin }, line);
+  const uninstall = (line: Line): Next => render(STEP.uninstall, line);
+  const login = (line: Line): Next => render({ kind: "login", address: ADDRESS }, line);
+  const owners = [FIXED.check, FIXED.update];
+
+  const SCENES: readonly Scene[] = [
+    { name: "install, a held name", command: "install", kind: "look", reached: "name_held", account: scene(held), steps: (line) => ({ next: repair(line) }) },
+    {
+      name: "install, already installed",
+      command: "install",
+      kind: "look",
+      reached: "already_installed",
+      account: scene(WHOLE, { repaired: repairedOf([MADE]) }),
+      steps: (line) => ({ next: repair(line), also: [uninstall(line)], fixed: owners }),
+    },
+    // The check is the repair's own dry run, whatever the line's; the removal is the line's, both at the install's own place.
+    {
+      name: "install, already installed at another place",
+      command: "install",
+      kind: "look",
+      reached: "already_installed",
+      account: scene(WHOLE, repaired("elsewhere")),
+      steps: (line) => ({ next: repair({ ...line, dryRun: true, at: elsewhere.where }), also: [uninstall({ ...line, at: elsewhere.where })], fixed: owners }),
+    },
+    {
+      name: "install, a newer release",
+      command: "install",
+      kind: "look",
+      reached: "run",
+      ending: () => ({ apply: { code: 1, changes: 1, said: "The run is incomplete" }, "dry-run": { code: 1, changes: 1, said: "A run would be incomplete until the steps above are done" } }),
+      account: made({ installed: installedOf([MADE], { blocked: [newer], ready: false }) }),
+      steps: (line) => ({ next: install(line, { poplin: "newest" }) }),
+    },
+    { name: "install, another place", command: "install", kind: "look", reached: "other_place", account: scene(elsewhere), steps: (line) => ({ next: install({ ...line, at: elsewhere.where }) }) },
+    // A run that is ready: a dry run names the run, a run names the login, which the line declines, so the ending names it.
+    {
+      name: "install, a run that is ready",
+      command: "install",
+      kind: "look",
+      reached: "run",
+      ending: creating(INSTALLED),
+      account: made({ installed: installedOf([MADE]) }),
+      steps: (line) => (line.dryRun ? { next: install({ ...line, dryRun: false }), lines: [] } : { next: login(line), lines: [login(line)] }),
+    },
+    {
+      name: "install, a run that did not use the first user",
+      command: "install",
+      kind: "look",
+      reached: "run",
+      ending: (c) => creating(`Add ${USERS[c.user].login} as a user`)(c),
+      account: (c) => ({ ...emptyAccount(), installed: { ...installedOf([MADE]), unused: USERS[c.user].login } }),
+      steps: (line, c) => (line.dryRun ? { next: install({ ...line, dryRun: false }), lines: [] } : { next: repair({ ...line, user: USERS[c.user].login }) }),
+    },
+    {
+      name: "install, a run with a row left out for a permission",
+      command: "install",
+      kind: "look",
+      reached: "run",
+      ending: () => ({ apply: { code: 0, changes: 1, said: "1 optional row skipped: guard rules" }, "dry-run": { code: 0, changes: 1, said: `${CREATES} and skip 1` } }),
+      account: made({ installed: installedOf([MADE, ...LEFT_OUT.slice(0, 1)]) }),
+      steps: (line) => (line.dryRun ? { next: install({ ...line, dryRun: false }), lines: [] } : { next: login(line), also: [repair(line)], lines: [login(line), repair(line)] }),
+    },
+    {
+      name: "install, an install whose address stays silent",
+      command: "install",
+      kind: "look",
+      reached: "run",
+      ending: creating(`${INSTALLED}, but its URL does not respond yet`, 1),
+      wait: true,
+      account: made({ installed: installedOf([MADE]) }),
+      steps: (line) => (line.dryRun ? { next: install({ ...line, dryRun: false }), lines: [] } : { next: login(line), also: [repair(line)], lines: [login(line), repair(line)] }),
+    },
+    {
+      name: "install, an install whose program states no release",
+      command: "install",
+      kind: "look",
+      reached: "run",
+      ending: creating("poplin is installed. Its version is unknown"),
+      account: made({ installed: { ...installedOf([MADE]), release: undefined } }),
+      steps: (line) => (line.dryRun ? { next: install({ ...line, dryRun: false }), lines: [] } : { next: login(line), lines: [login(line)], fixed: [updateLine(ADDRESS)] }),
+    },
+    { name: "install, a stray --repair", command: "install", kind: "stray", reached: "usage", account: emptyAccount, words: "--repair", steps: (line) => ({ next: install(line), lines: [repair(line)] }) },
+    { name: "install, a stray --force", command: "install", kind: "stray", reached: "usage", account: emptyAccount, words: "--force", steps: (line) => ({ next: install(line), lines: [uninstall(line)] }) },
+    { name: "install, a stray --remove", command: "install", kind: "stray", reached: "usage", account: emptyAccount, words: "--remove", steps: (line) => ({ next: install(line), lines: [uninstall(line)] }) },
+    { name: "install, no provider named", command: "install", kind: "unnamed", reached: "missing_answer", account: emptyAccount, steps: (line) => ({ next: install(line) }) },
+    { name: "repair, nothing", command: "repair", kind: "look", reached: "no_install", account: scene({ state: "none", ...at }), steps: (line) => ({ next: install(line) }) },
+    {
+      name: "repair, data left behind",
+      command: "repair",
+      kind: "look",
+      reached: "no_install",
+      account: scene({ state: "leftover", ...at, words: "Records named poplin are in this account." }),
+      steps: (line) => ({ next: install(line, { wording: "repair" }), also: [install(line, { adopt: true, wording: "repair" })], lines: [install(line, { adopt: true, wording: "repair" })] }),
+    },
+    { name: "repair, a started install", command: "repair", kind: "look", reached: "unfinished", account: scene({ state: "started", ...at, where: { kind: "none" } }), steps: (line) => ({ next: install(line) }) },
+    { name: "repair, a held name", command: "repair", kind: "look", reached: "name_held", account: scene(held), steps: (line) => ({ next: repair(line) }) },
+    { name: "repair, an install started for another place", command: "repair", kind: "look", reached: "unfinished", account: scene(elsewhere), steps: (line) => ({ next: install({ ...line, at: elsewhere.where }) }) },
+    {
+      name: "repair, records of another version",
+      command: "repair",
+      kind: "look",
+      reached: "another_version",
+      account: scene(WHOLE, { repaired: { ok: false, why: "another", words: "The host says why." } }),
+      steps: (line) => ({ next: repair(line, "newest") }),
+    },
+    {
+      name: "repair, an install that is behind",
+      command: "repair",
+      kind: "look",
+      reached: "another_version",
+      account: scene(WHOLE, { repaired: { ok: false, why: "behind", words: "The install is behind.", ways: [...ways] } }),
+      steps: (line) => ({ next: repair({ ...line, update: true }), also: [repair({ ...line, update: false }, { version: "0.1.0" })] }),
+    },
+    { name: "repair, an install that answers at another place", command: "repair", kind: "look", reached: "other_place", account: scene(WHOLE, repaired("elsewhere")), steps: (line) => ({ next: repair({ ...line, at: elsewhere.where }) }) },
+    {
+      name: "repair, a row only the newest poplin goes on from",
+      command: "repair",
+      kind: "look",
+      reached: "run",
+      ending: still(1, "The run is incomplete: 1 blocked", "A run would be incomplete: 1 blocked"),
+      account: scene(WHOLE, { repaired: repairedOf([newest], { ready: false }) }),
+      steps: (line) => ({ next: repair({ ...line, update: true }, "newest") }),
+    },
+    // A repair that mends: a dry run names the run, a run names the login, which its lines leave to the dashboard's line.
+    {
+      name: "repair, a repair that mends",
+      command: "repair",
+      kind: "look",
+      reached: "run",
+      ending: creating("The repair is complete"),
+      account: scene(WHOLE, { repaired: repairedOf([MADE]) }),
+      steps: (line) => (line.dryRun ? { next: repair({ ...line, dryRun: false }), lines: [] } : { next: login(line), lines: [] }),
+    },
+    {
+      name: "repair, nothing to mend",
+      command: "repair",
+      kind: "look",
+      reached: "run",
+      ending: still(0, "The install needs no repair", "The install needs no repair"),
+      account: scene(WHOLE, { repaired: repairedOf([]) }),
+      steps: (line) => ({ next: login(line), lines: [] }),
+    },
+    { name: "repair, a stray --remove", command: "repair", kind: "stray", reached: "usage", account: emptyAccount, words: "--remove", steps: (line) => ({ next: repair(line), lines: [uninstall(line)] }) },
+    { name: "repair, no provider named", command: "repair", kind: "unnamed", reached: "missing_answer", account: emptyAccount, steps: (line) => ({ next: repair(line) }) },
+    { name: "uninstall, a held name", command: "uninstall", kind: "look", reached: "name_held", account: scene(held), steps: (line) => ({ next: repair(line) }) },
+    { name: "uninstall, another place", command: "uninstall", kind: "look", reached: "other_place", account: scene(elsewhere), steps: (line) => ({ next: uninstall({ ...line, at: elsewhere.where }) }) },
+    {
+      name: "uninstall, a removal that finds the install at another place",
+      command: "uninstall",
+      kind: "look",
+      reached: "other_place",
+      account: scene(WHOLE, { removed: (): Removed<Where> => ({ ok: false, why: "other_place", words: "The install answers elsewhere. Nothing changed.", where: elsewhere.where }) }),
+      steps: (line) => ({ next: uninstall({ ...line, at: elsewhere.where }) }),
+    },
+    {
+      name: "uninstall, a word that is not the plan's",
+      command: "uninstall",
+      kind: "look",
+      reached: "not_confirmed",
+      account: scene(WHOLE, { removed: () => ({ ok: false, why: "not_confirmed", words: "The confirmation does not match. Nothing changed." }) }),
+      words: "--confirm wrong",
+      steps: (line) => ({ next: uninstall(line), lines: [] }),
+    },
+    // A removal that goes through: a dry run names the run, a run names nothing more; both name the logout of each machine, a fixed command.
+    {
+      name: "uninstall, a removal that goes through",
+      command: "uninstall",
+      kind: "look",
+      reached: "run",
+      ending: () => ({ apply: { code: 0, changes: 1, said: "The install is removed: 1 resource type removed" }, "dry-run": { code: 0, changes: 1, said: "A run would remove 1 resource type" } }),
+      account: scene(WHOLE, { removed: () => removedOf(LEFT.slice(0, 1)) }),
+      steps: (line) => (line.dryRun ? { next: uninstall({ ...line, dryRun: false }), lines: [], fixed: [FIXED.logout] } : { next: NONE, lines: [], fixed: [FIXED.logout] }),
+    },
+    {
+      name: "uninstall, a removal that is blocked",
+      command: "uninstall",
+      kind: "look",
+      reached: "run",
+      ending: still(1, "The run is incomplete: 0 resource types removed, 1 blocked", "A run would be incomplete: 1 blocked"),
+      account: scene(WHOLE, { removed: () => removedOf([blockedRow], { ready: false, blocked: [{ what: "right_lacking", right: "Store: Edit", words: "The token lacks Store: Edit", address: "https://host.example.com/tokens" }] }) }),
+      steps: (line) => ({ next: uninstall(line), lines: [] }),
+    },
+    { name: "uninstall, no provider named", command: "uninstall", kind: "unnamed", reached: "missing_answer", account: emptyAccount, steps: (line) => ({ next: uninstall(line) }) },
+  ];
+
+  /** Every choice of a line, crossed: each switch on its own, so the dry run meets the update and the data kept. */
+  const CHOICES: readonly Choices[] = fastCartesian([
+    ["none", "example.com", "open"] as const,
+    [false, true] as const,
+    [false, true] as const,
+    [false, true] as const,
+    [false, true] as const,
+    ["none", "plain", "windows"] as const,
+    ["one provider", "two providers", "no provider in the build"] as const,
+  ]).map(([place, account, dryRun, keepData, update, user, providers]): Choices => ({ place, account, dryRun, keepData, update, user, providers }));
+
+  /**
+   * Why a cell is impossible by construction, or nothing where it runs: a removal takes no user, where an install's `--user` is its first and a repair's `--add-user` the one it lets in; the data kept is a removal's choice,
+   * and the update a repair's; a line that names no provider has none of the provider's options, so its place stays open and it chooses no account; a dry run takes no proof, so the word that is not the plan's meets no dry run.
+   */
+  function skipped(scene: Scene, c: Choices): string | undefined {
+    const reasons: readonly (readonly [boolean, string])[] = [
+      [c.user !== "none" && scene.command === "uninstall", "a removal takes no user"],
+      [c.keepData && scene.command !== "uninstall", "the data kept is a removal's choice"],
+      [c.update && scene.command !== "repair", "the update is a repair's choice"],
+      [scene.kind === "unnamed" && (c.place !== "open" || c.account), "a line that names no provider has none of the provider's options"],
+      [scene.words === "--confirm wrong" && c.dryRun, "a dry run takes no proof"],
+    ];
+
+    return reasons.find(([holds]) => holds)?.[1];
+  }
+
+  /** The words of a line's choices: the place and the account as the stand-in takes them, then each switch, then the user a repair lets in, then the scene's own words. */
+  function wordsOf(scene: Scene, c: Choices): string {
+    const place = { none: ["--no-place"], "example.com": ["--place", "example.com"], open: [] }[c.place];
+    const user = c.user === "none" || scene.command !== "repair" ? [] : ["--add-user", shellWord(USERS[c.user].login)];
+    const switches = [...(c.dryRun ? ["--dry-run"] : []), ...(c.keepData ? ["--keep-data"] : []), ...(c.update ? ["--update"] : [])];
+
+    return [...place, ...(c.account ? ["--account", "first"] : []), ...switches, ...user, ...(scene.words === undefined ? [] : [scene.words])].join(" ");
+  }
+
+  /**
+   * The line of a scene under the choices, as typed after `poplin`: the provider's word where the line names one, which a repair's does only where the package carries two; an install's first user is the line's user,
+   * and it waits only where the scene says.
+   */
+  function lineOf(scene: Scene, c: Choices): string {
+    const named = scene.kind !== "unnamed";
+    const provider = named && (scene.command !== "repair" || c.providers === "two providers") ? " stand-in" : "";
+    const words = wordsOf(scene, c);
+    const wait = c.dryRun || scene.wait === true ? "" : " --no-wait";
+    if (scene.command === "install") return `install${provider} ${words} --user ${shellWord(USERS[c.user].login)}${wait} --yes`.replace("  ", " ");
+
+    return `${scene.command === "repair" ? "doctor --repair" : "uninstall"}${provider} ${words} --yes`.replace("  ", " ");
+  }
+
+  /** The line as the parser reads it, which the writer renders every expected command from: the provider the package settles, the place as the stand-in reads it, and the choices. */
+  function readAs(scene: Scene, c: Choices): Line {
+    const sole = c.providers === "one provider";
+    const provider = c.providers === "no provider in the build" || (scene.kind === "unnamed" && !sole) ? undefined : PROVIDER;
+    const said = { account: c.account ? "first" : undefined, alias: undefined };
+    const at = { none: { kind: "none", ...said }, "example.com": { kind: "place", name: "example.com", ...said }, open: said }[c.place];
+
+    return {
+      provider,
+      several: c.providers === "two providers",
+      at: provider === undefined ? undefined : at,
+      dryRun: c.dryRun,
+      keepData: c.keepData,
+      update: c.update,
+      user: c.user === "none" || scene.command !== "repair" ? undefined : USERS[c.user].login,
+      platform: USERS[c.user].platform,
+    };
+  }
+
+  /**
+   * What a run prints, and the stop it comes to, where it stops before the scene: a build with no provider says so and names the line again; a place left open stops a run that asks nothing for it, with no command in its fix;
+   * a repair with one provider and none named lacks the place too.
+   */
+  function stoppedBefore(scene: Scene, c: Choices, own: Next): (Printed & { readonly reached: string }) | undefined {
+    if (c.providers === "no provider in the build") return { next: own, reached: "no_provider" };
+
+    if (scene.kind === "unnamed") return { next: own, reached: "missing_answer", ...(scene.command === "repair" && c.providers === "one provider" ? { lines: [] } : {}) };
+
+    return c.place === "open" && scene.kind === "look" ? { next: own, lines: [], reached: "missing_answer" } : undefined;
+  }
+
+  /** What a run of the scene prints under the choices, and the stop or ending it comes to, with what the ending is seen by in the mode the line runs in: the scene's, but where the run stops before the scene; a stray is refused once the place is read. */
+  function expectedOf(scene: Scene, c: Choices, line: Line): Printed & { readonly reached: string; readonly ending?: Said } {
+    const before = stoppedBefore(scene, c, render(stepOf(scene.command === "uninstall" ? "remove" : scene.command), line));
+    if (before !== undefined) return before;
+
+    const ending = scene.ending?.(c)[c.dryRun ? "dry-run" : "apply"];
+
+    return { ...scene.steps(line, c), reached: scene.reached, ...(ending === undefined ? {} : { ending }) };
+  }
+
+  /** The providers the run is built with: the scene's account under the stand-in, another beside it where the package carries two, or none. */
+  function providersOf(c: Choices, account: Account): Installer<unknown, unknown>[] {
+    if (c.providers === "no provider in the build") return [];
+
+    return [standIn(account), ...(c.providers === "two providers" ? [standIn(emptyAccount(), "other-host")] : [])] as Installer<unknown, unknown>[];
+  }
+
+  /** Where a command ends in a text: at the text's end, at the bracket that closed it, or at the full stop or comma of a sentence, which the text's end or a space follows. */
+  const ENDS = /^(?:$|\)|[.,](?:$|\s))/;
+
+  /** Where a fixed command ends in a text: where any command does, or where a sentence goes on after a space, as `on each machine` does; a space before a dash is an option's, which makes it another command. */
+  const FIXED_ENDS = /^(?:$|\)|[.,](?:$|\s)|\s+(?:$|[^\s-]))/;
+
+  /** Whether a command that fills a text up to `at` ends there. Anything else after it, `--update`, `.org`, or the notice of an option left out, makes it another command, which is held to its own rendering. */
+  function endsAt(text: string, at: number): boolean {
+    return ENDS.test(text.slice(at));
+  }
+
+  /** The text with every whole occurrence of a rendering taken out, poplin's own words with nothing of a name before them. One that goes on past the rendering's end stays, so that it is read as the stray it is. */
+  function cutWhole(text: string, rendering: string): string {
+    let rest = "";
+    let from = 0;
+    for (const match of text.matchAll(startsOf(rendering))) {
+      const end = match.index + rendering.length;
+      rest += text.slice(from, endsAt(text, end) ? match.index : end);
+      from = end;
+    }
+
+    return rest + text.slice(from);
+  }
+
+  /**
+   * The text with every occurrence of a fixed command taken out, poplin's own words with nothing of a name before them, whole with its options alone: one an option or a domain's next label goes on after stays,
+   * so the check is passed only with the options the scene names.
+   */
+  function cutFixed(text: string, command: string): string {
+    return text.split(startsOf(command)).reduce((rest, piece, index) => (index === 0 ? piece : `${rest}${FIXED_ENDS.test(piece) ? "" : command}${piece}`), "");
+  }
+
+  /** How many objects a run changed, or a dry run would, as the rows of its JSON value say: each under `did` in a run and `will` in a dry run. */
+  function changesOf(value: Record<string, unknown>): number {
+    const rows = Array.isArray(value.rows) ? (value.rows as Record<string, unknown>[]) : [];
+
+    return rows.filter((row) => ["make", "change", "remove"].includes(String(row.did ?? row.will))).length;
+  }
+
+  /** The choices that are off; a cell with any other has that switch on. */
+  const OFF: Choices = { place: "none", account: false, dryRun: false, keepData: false, update: false, user: "none", providers: "one provider" };
+
+  /** Every string in a value, read for the commands it carries. */
+  function stringsIn(value: unknown): string[] {
+    if (typeof value === "string") return [value];
+
+    if (Array.isArray(value)) return value.flatMap(stringsIn);
+
+    return value !== null && typeof value === "object" ? Object.values(value).flatMap(stringsIn) : [];
+  }
+
+  /** The stop or the ending a run came to, as its JSON value says: the problem of a stop, `run` for a run. */
+  function cameTo(value: Record<string, unknown>): string {
+    if (typeof value.problem === "string") return value.problem;
+
+    return typeof value.run === "string" ? "run" : "nothing";
+  }
+
+  // Control: the cut must take a command out only where it ends and where it begins as poplin's own; one that goes on, by a domain's next label, an option, or a notice, or one another runner's name runs into,
+  // must stay for the stray check, which reads it as a command, or the guard passes what it is for.
+  test("the cut takes a command out where a text ends it, and leaves one that goes on or that another name runs into", () => {
+    const expected = "npx poplin install stand-in --place example.com";
+    const whole = [`Fix: ${expected}`, `(${expected})`, `then run ${expected}.`, `To reuse them: ${expected}, with the options`];
+    const goesOn = [`Fix: ${expected}.org --update`, `Fix: ${expected} --update`, `Fix: ${expected}; append --add-user <email> yourself`, `Fix: ${expected}.org`, `Fix: p${expected}`];
+
+    expect([whole.map((text) => cutWhole(text, expected)), goesOn.map((text) => cutWhole(text, expected)), commandsIn(`Fix: p${expected}`).length]).toEqual([
+      ["Fix: ", "()", "then run .", "To reuse them: , with the options"],
+      goesOn,
+      1,
+    ]);
+  });
+
+  // Control: a command whose words stand more than one space apart is a command, and so is a publish by its path alone, so that no stray rides along by its spacing or its spelling.
+  test("a command written with two spaces between its words, or a path alone after the program, is read as one", () => {
+    const commands = [
+      "npx poplin  install stand-in --no-place",
+      "npx  poplin doctor  --repair",
+      "poplin\tlist",
+      "npx poplin ./dist --site report",
+      "npx poplin .",
+      "poplin docs/dist",
+      "poplin ~",
+      "poplin --dry-run install stand-in",
+      "poplin --add-user you@example.com doctor --repair --no-place",
+      "poplin --site report ./dist",
+      "poplin --server example.com login",
+      "poplin --title 'Team report' ./dist",
+      'poplin --machine "Office laptop" login',
+      "poplin --title='Team report' ./dist",
+      "poplin --title 'Team'\\''s report' ./dist",
+      "poplin 'C:\\new\\report'",
+      "poplin C:\\report",
+      'Run "poplin doctor" then "done"',
+      "Try 'poplin list' or 'help'",
+      'Then run poplin doctor", he said',
+      'Then run poplin --machine "Office laptop" login" then "ok"',
+      'He said "run poplin --machine \'Office laptop\' login" then "done".',
+      `Publish by hand: ${BY_HAND}`,
+      `Publish by hand: poplin ${FOLDER_PLACEHOLDER}`,
+      "Fix: npx poplin",
+    ];
+    const sentences = ["Then run poplin install.", "Fix: npx poplin update.", "Try (poplin list)", "npx poplin update, then", "Then run poplin publish.", "Fix: poplin delete."];
+    const none = ["this poplin 0.0.0", "my-poplin install", "poplin installs nothing"];
+
+    expect([commands, sentences, none].map((texts) => texts.map((text) => commandsIn(text).length))).toEqual([commands.map(() => 1), sentences.map(() => 1), none.map(() => 0)]);
+  });
+
+  // Drift: the finished install's last line, the publish by hand, is the runner's form with a placeholder, which the guard did not read as a command; it is printed on a terminal that can be asked, which no cell
+  // of the scenes is, so it is held here: the guard reads it as the command it is, and the fixed cut takes it out whole.
+  test("the finished install's publish by hand, on a terminal that asks, is a command to the guard and a fixed command the cut takes out whole", async () => {
+    const ran = await runLine("install stand-in --no-place --user you@example.com --yes", { ...emptyAccount(), installed: installedOf([MADE]) }, { asks: true, env: HELD });
+    const line = [...ran.out, ...ran.err].find((text) => text.startsWith("Publish by hand:"));
+
+    expect([line, commandsIn(line ?? "").length, commandsIn(cutFixed(line ?? "", BY_HAND))]).toEqual([`Publish by hand: ${BY_HAND}`, 1, []]);
+  });
+
+  // Control: a fixed command is taken out whole with its options alone; the check with the repair's flag, or the update with a server, is another command, as is one another runner's name runs into,
+  // which must stay for the stray check.
+  test("the fixed cut takes a command out where a sentence goes on, and leaves one an option goes on or another name runs into", () => {
+    const whole = [`Next: ${FIXED.logout} on each machine`, `(${FIXED.check})`, `then run ${FIXED.update}.`, `${updateLine(ADDRESS)}`];
+    const goesOn = [`Fix: ${FIXED.check} --repair stand-in`, `Fix: ${FIXED.check}  --repair stand-in`, `To update: ${FIXED.update} --server ${ADDRESS}`, `To update: ${updateLine(ADDRESS)}.org`, `Fix: p${FIXED.check}`];
+    const cutters = [FIXED.check, FIXED.check, FIXED.update, updateLine(ADDRESS), FIXED.check];
+
+    expect([whole.map((text, at) => cutFixed(text, [FIXED.logout, FIXED.check, FIXED.update, updateLine(ADDRESS)][at] ?? "")), goesOn.map((text, at) => cutFixed(text, cutters[at] ?? ""))]).toEqual([
+      ["Next:  on each machine", "()", "then run .", ""],
+      goesOn,
+    ]);
+  });
+
+  /** The pairs of switches a scene admits, each on in some cell, that no cell of the scene has on together; a scene with no cell is one pair. */
+  function uncrossedIn(scene: Scene): string[] {
+    const cells = CHOICES.filter((c) => skipped(scene, c) === undefined);
+    if (cells.length === 0) return [`${scene.name}: no cell`];
+
+    const on = (c: Choices, key: keyof Choices): boolean => c[key] !== OFF[key];
+    const admitted = (Object.keys(OFF) as (keyof Choices)[]).filter((key) => cells.some((c) => on(c, key)));
+
+    return admitted.flatMap((one) => admitted.filter((other) => other > one && !cells.some((c) => on(c, one) && on(c, other))).map((other) => `${scene.name}: ${one} with ${other}`));
+  }
+
+  // Control: every scene keeps cells, and every switch it admits meets every other it admits in some cell, so a reason that skips one pair alone is seen.
+  test("every scene runs under some choices, with each switch it admits crossed with each other", () => {
+    expect(SCENES.flatMap(uncrossedIn)).toEqual([]);
+  });
+
+  for (const scene of SCENES) {
+    const cells = CHOICES.filter((c) => skipped(scene, c) === undefined);
+
+    test.each(cells.map((c) => [JSON.stringify(c), c] as const))(`${scene.name}, with %s`, async (_name, c) => {
+      const line = lineOf(scene, c);
+      const read = readAs(scene, c);
+      const options = { env: HELD, platform: read.platform, providers: providersOf(c, scene.account(c)), ...(scene.wait === true ? { statuses: [503] } : {}) };
+      // Once for a person and once for a program: the terminal's lines and the one JSON value are held to the same rendering, and both runs come to the same end.
+      const [plain, json] = [await runLine(line, scene.account(c), options), await runLine(`${line} --json`, scene.account(c), options)];
+      const { next, also = [], lines = [next, ...also], fixed = [], reached, ending } = expectedOf(scene, c, read);
+      const renderings = [...new Set([next, ...also, ...lines].flatMap(commanded))];
+      const value = jsonOf(json);
+      const { next: valued, ...rest } = value;
+      const shown = [...plain.out, ...plain.err];
+      const texts = [...shown, ...json.err, ...stringsIn(rest)];
+      // Every command printed is one of the writer's renderings, whole, or a fixed command the scene names, whole with its options: with each of those taken out of a text, no command of poplin's is left in it.
+      const strays = texts.flatMap((text) => commandsIn(fixed.reduce(cutFixed, renderings.reduce(cutWhole, text))).map((stray) => `${stray} in: ${text}`));
+      const carried = [...lines.flatMap(commanded).map((rendering) => shown.some((text) => cutWhole(text, rendering) !== text)), ...fixed.map((command) => shown.some((text) => cutFixed(text, command) !== text))];
+      const seen = ending === undefined ? undefined : { run: value.run, code: json.code, changes: changesOf(value), said: shown.some((text) => text.includes(ending.said)) };
+      const expected = ending === undefined ? undefined : { run: c.dryRun ? "dry-run" : "apply", code: ending.code, changes: ending.changes, said: true };
+
+      expect({ reached: cameTo(value), next: valued, strays, carried, codes: plain.code === json.code, seen }).toEqual({ reached, next, strays: [], carried: carried.map(() => true), codes: true, seen: expected });
+    });
+  }
 });

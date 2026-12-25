@@ -80,6 +80,9 @@ export interface Given {
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
+/** The questions a reading leaves open, in the order they are asked: at least one, since a reading with none open is an answer. */
+export type Questions<Where> = readonly [Question<Where>, ...Question<Where>[]];
+
 /** One answer the provider still needs. A run that may ask shows `ask` and hands the reply to `answer`; one that may not names `give`. */
 export interface Question<Where> {
   /** The answer's name in a list for a program, such as `where`. */
@@ -101,15 +104,45 @@ export interface Question<Where> {
   answer(text: string): Read<Where>;
 }
 
-/** The provider's own answers, read once: where the install goes, or the questions still open, or one line that says what is written wrong. */
-export type Read<Where> =
+/**
+ * The provider's own answers, read once: where the install goes, or the questions still open, or one line that says what is written wrong.
+ *
+ * `Partly` is what the line gave beside the place, where the place itself is still open: the selectors the provider's `placeWords` words as well, so a stop at the question repeats them.
+ */
+export type Read<Where, Partly = Where> =
   | { readonly ok: true; readonly where: Where }
-  | { readonly ok: false; readonly why: "open"; readonly open: readonly Question<Where>[] }
-  | { readonly ok: false; readonly why: "refused"; readonly refused: string };
+  | {
+      readonly ok: false;
+      readonly why: "open";
+      readonly open: Questions<Where>;
 
-/** What a run reaches the world through: the platform's own, or stand-ins. `now` is the clock, in milliseconds since the epoch, and `sleep` waits for so many milliseconds; its `why` is the line a person is shown meanwhile. */
+      /** The place as far as the answers go: the place itself where every question still open is of something else, such as a key; else what was given beside it. A run that stops at a question names it in the command that goes on. */
+      readonly at?: Where | Partly;
+    }
+  | {
+      readonly ok: false;
+      readonly why: "refused";
+      readonly refused: string;
+
+      /** What the line gave beside the refusal, as far as it was read, where one answer is missing among its siblings: the line that goes on keeps the others. */
+      readonly at?: Where | Partly;
+    };
+
+/** How long a step may take once the run was stopped, in milliseconds: a call that gives an upload up, or the cleanup of what a step wrote before the stop; well inside `LAST_WORDS_MS`, so the run still reports. */
+export const AFTER_STOP_MS = 4000;
+
+/** How long a stopped run has to end by itself, in milliseconds, before the process ends it: the two calls that give an upload up, and two seconds to report. */
+export const LAST_WORDS_MS = 2 * AFTER_STOP_MS + 2000;
+
+/**
+ * What a run reaches the world through: the platform's own, or stand-ins. `fetch` is stopped with the run; `fetchDespiteStop` is not, and is bounded by the signal the request names alone: a cleanup of what a step
+ * wrote before the stop, so a stop leaves nothing of the run's behind, and `stopped` says whether the run was stopped, which a step reads once such a cleanup is done. `now` is the clock, in milliseconds since the
+ * epoch, and `sleep` waits for so many milliseconds; its `why` is the line a person is shown meanwhile.
+ */
 export interface Reach {
   readonly fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+  readonly fetchDespiteStop: (input: string | URL | Request, init: RequestInit & { readonly signal: AbortSignal }) => Promise<Response>;
+  readonly stopped: AbortSignal;
   readonly now: () => number;
   readonly sleep: (milliseconds: number, why?: string) => Promise<void>;
 }
@@ -122,28 +155,30 @@ export type Blocked =
 /**
  * What `find` read with a token, as one value. `place` is the provider's own: the command hands it back and never reads or prints it, since it holds the token.
  *
- * `none` is nothing of the product; `leftover` is data of the product's names and no install, which a run takes only once a person said to; `started` is an install begun and not finished, which a run goes on with.
+ * `none` is nothing of the product; `leftover` is data of the product's names and no install, which a run takes only once a person said to.
+ * `started` is an install begun and not finished, which a run goes on with: `where` is the place it goes on at, as the provider read it off what was begun, which the command named next carries.
  * `whole` is an install that is set: its version where it can be read, its dashboard's address, and the newest release where the project's website answered.
  * `held` is a name the install needs, held by something that is not the product's, or by an install the provider cannot take as one, which its words say; `blocked` is a person having to act first.
- * `after` is the command its words name for once a person did what they say: the one that ran, `again`, or an install or a repair. `notes` are on a state a run can go on from: what is switched off that a run does not stop for.
+ * `after` is the command its words name for once a person did what they say: the one that ran, `again`, or an install or a repair; `where` is the place that command carries, as for `started`.
+ * `notes` are on a state a run can go on from: what is switched off that a run does not stop for.
  * `choice` is a token that shows more than one place: the question's answer is a `Where` to find with again; `refused` is a token that is refused or shows no such domain, or a provider that gave no answer.
- * A `refused` of `other_place` is an install begun and not finished, for another place than the one named: `give` is the option of the place it was started for, as a line gives it and as its words name it.
+ * A `refused` of `other_place` is an install begun and not finished, for another place than the one named: `where` is the place it was started for, which the command that goes on names in its own words.
  */
 export type Found<Where, Place> =
   | { readonly state: "none"; readonly place: Place; readonly notes: readonly Blocked[] }
-  | { readonly state: "leftover"; readonly place: Place; readonly notes: readonly Blocked[]; readonly words: string; readonly address: string }
-  | { readonly state: "started"; readonly place: Place; readonly notes: readonly Blocked[] }
+  | { readonly state: "leftover"; readonly place: Place; readonly notes: readonly Blocked[]; readonly words: string; readonly address?: string }
+  | { readonly state: "started"; readonly place: Place; readonly notes: readonly Blocked[]; readonly where: Where }
   | { readonly state: "whole"; readonly place: Place; readonly version: string | undefined; readonly address: string; readonly newest: string | undefined }
-  | { readonly state: "held"; readonly words: string; readonly address: string; readonly after: "again" | "install" | "repair" }
+  | { readonly state: "held"; readonly words: string; readonly address: string; readonly after: "again" | "install" | "repair"; readonly where: Where }
   | { readonly state: "blocked"; readonly blocked: readonly Blocked[] }
   | { readonly state: "choice"; readonly question: Question<Where> }
   | { readonly state: "refused"; readonly why: "token" | "no_domain" | "unreachable"; readonly words: string }
-  | { readonly state: "refused"; readonly why: "other_place"; readonly words: string; readonly give: string };
+  | { readonly state: "refused"; readonly why: "other_place"; readonly words: string; readonly where: Where };
 
 /** What a run can go on from: nothing there, a start not finished, or data left behind that a person said to use. */
-export type Startable<Place> =
-  | Extract<Found<never, Place>, { readonly state: "none" | "started" }>
-  | (Omit<Extract<Found<never, Place>, { readonly state: "leftover" }>, "state"> & { readonly state: "adopted" });
+export type Startable<Place, Where = unknown> =
+  | Extract<Found<Where, Place>, { readonly state: "none" | "started" }>
+  | (Omit<Extract<Found<Where, Place>, { readonly state: "leftover" }>, "state"> & { readonly state: "adopted" });
 
 /** Whether a run changes anything. A dry run reads, and says what a run with the same answers would do. */
 export type Run = "dry-run" | "apply";
@@ -168,7 +203,25 @@ export interface Row {
   readonly detail: string;
   readonly right?: string;
   readonly extra?: string;
+
+  /** What the row says to run after, where it says to run something: the command words it at the place of the run, with the choices of its line, so the row's text names no command line. */
+  readonly after?: Then;
 }
+
+/** A repair a row or a refusal says to run after: this poplin's, the newest poplin's, or the poplin of one version, with or without the update. The command words it at the place of the run, with the choices of its line. */
+export interface Then {
+  readonly step: "repair";
+  readonly poplin: "this" | "newest" | { readonly version: string };
+  readonly update: boolean;
+}
+
+/** One way on from an install whose records this poplin does not read as they are: its words, and the repair they name, which the command words. */
+export interface Way extends Then {
+  readonly words: string;
+}
+
+/** The two ways on from an install behind the newest release, in the order they are told: the repair by the poplin of the install's own version, which mends it as it is; then the repair that updates, by this poplin. */
+export type Ways = readonly [asIs: Way & { readonly update: false; readonly poplin: { readonly version: string } }, updated: Way & { readonly update: true; readonly poplin: "this" }];
 
 /** Something only a person can do, at the provider's own pages: what to do there, and the address to open. */
 export interface Step {
@@ -214,14 +267,23 @@ export interface Unanswered<Where> {
 }
 
 /** What a removal starts from: an install that is set, one begun and not finished, data of the product's names that no install holds, or no install, where an earlier removal may have left an object behind. */
-export type Removable<Place> = Extract<Found<never, Place>, { readonly state: "whole" | "started" | "leftover" | "none" }>;
+export type Removable<Place> = Extract<Found<unknown, Place>, { readonly state: "whole" | "started" | "leftover" | "none" }>;
 
 /**
  * How a removal goes. A dry run lists what a run with the same `data` would do, and removes nothing.
  *
  * `data` is whether the sites' files and the records go too. A run carries `confirmed`, what the person typed as proof of which install is meant.
  */
-export type Removal = { readonly run: "dry-run"; readonly data: "remove" | "keep" } | { readonly run: "apply"; readonly confirmed: string; readonly data: "remove" | "keep" };
+export type Removal = { readonly run: "dry-run"; readonly data: "remove" | "keep" } | { readonly run: "apply"; readonly confirmed: string | undefined; readonly data: "remove" | "keep" };
+
+/**
+ * The words of one option in a command a run names next: the flag and its value, as one word where the value begins with a dash, which a line would otherwise read as an option.
+ *
+ * @returns `[flag, value]`, or `[flag=value]` for a value that begins with a dash
+ */
+export function optionWords(flag: string, value: string): readonly string[] {
+  return value.startsWith("-") ? [`${flag}=${value}`] : [flag, value];
+}
 
 /**
  * What a removal does, or a dry run would do, to one kind of object.
@@ -240,26 +302,34 @@ export interface RemovalRow {
   readonly count?: number;
   readonly bytes?: number;
   readonly right?: string;
+  /** On a row that names something only a person can do, which a run that found nothing else still reports. */
+  readonly byHand?: true;
 }
 
 /**
- * What a removal came to: its rows, the same for a dry run and the run after it, and `confirm`, what a person types to say this install is meant.
+ * What a removal came to: its rows, the same for a dry run and the run after it, and `confirm`, what a person types to say the plan is meant: nothing where the plan takes nothing a name vouches for.
  *
  * `ready` is true for a dry run that a run would go through after, and for a run that left nothing it was to remove.
- * The second shape removed nothing: no answer, an install of another place than the one named, a `confirmed` that is not this install's `confirm`, or an account that changed since it was looked at.
+ * The other shapes removed nothing: no answer, a `confirmed` that is not the plan's `confirm`, or an account that changed since it was looked at;
+ * or an install of another place than the one named, `where` being the install's own place, which this command names in its own words, every selector the line gave kept.
  */
-export type Removed =
-  | { readonly ok: true; readonly rows: readonly RemovalRow[]; readonly blocked: readonly Blocked[]; readonly confirm: string; readonly ready: boolean }
-  | { readonly ok: false; readonly why: "unreachable" | "other_place" | "not_confirmed" | "changed"; readonly words: string };
+export type Removed<Where> =
+  | { readonly ok: true; readonly rows: readonly RemovalRow[]; readonly blocked: readonly Blocked[]; readonly confirm: string | undefined; readonly ready: boolean }
+  | { readonly ok: false; readonly why: "unreachable" | "not_confirmed" | "changed"; readonly words: string }
+  | { readonly ok: false; readonly why: "other_place"; readonly words: string; readonly where: Where };
 
 /** An install that is set, as `find` answers it: the one state a repair goes on from. */
 export type Whole<Place> = Extract<Found<never, Place>, { readonly state: "whole" }>;
 
-/** What a repair is asked for: whether it changes anything, whether it first brings an install that is behind to the newest release, and the email of one more person to let log in, or `undefined` for none. */
+/**
+ * What a repair is asked for: whether it changes anything, whether it first brings an install that is behind to the newest release, and the email of one more person to let log in, or `undefined` for none.
+ * `rotate` is whether a key the line's variables gave for the install's files replaces the one the install holds: a repair's own line does, and the check an install runs on an install that is whole does not.
+ */
 export interface Mend {
   readonly run: Run;
   readonly update: boolean;
   readonly addUser: Login | undefined;
+  readonly rotate: boolean;
 }
 
 /**
@@ -267,20 +337,21 @@ export interface Mend {
  *
  * `rows` are the same objects in the same order for a dry run and the run after it, the user a repair adds among them. `ready` is true for a run that left nothing undone, and for a dry run of one that would.
  * `address` is where the install's dashboard is.
- * The second shape is a repair that changed nothing: the provider gave no answer, or refused the token at the install; the install answers at `elsewhere` than the place named;
- * its records are of `another` poplin than this one, or it runs a newer release than the newest this one reads; or it `changed` since it was found, and is no whole install now.
- * `behind` is an install behind the newest release whose records this code does not read as they are. Its `ways` on follow its words, each a sentence that ends in its command, so that the caller can write an option after one:
- * first the product of the install's own version, which mends it as it is, then the repair that updates.
+ * The other shapes are a repair that changed nothing: the provider gave no answer, or refused the token at the install; its records are of `another` poplin than this one, or it runs a newer release than the newest this one reads;
+ * or it `changed` since it was found, and is no whole install now. The install answers at `elsewhere` than the place named: `where` is its own place, which the repair names in its own words, every selector the line gave kept.
+ * `behind` is an install behind the newest release whose records this code does not read as they are. Its `ways` on follow its words, each with the repair it names, which the command words at the place of the run with the choices of its line:
+ * first the poplin of the install's own version, which mends it as it is, then the repair that updates.
  */
-export type Repaired =
+export type Repaired<Where> =
   | { readonly ok: true; readonly rows: readonly Row[]; readonly steps: readonly Step[]; readonly blocked: readonly Blocked[]; readonly address: string; readonly ready: boolean }
-  | { readonly ok: false; readonly why: "unreachable" | "token" | "elsewhere" | "another" | "changed"; readonly words: string }
-  | { readonly ok: false; readonly why: "behind"; readonly words: string; readonly ways: readonly string[] };
+  | { readonly ok: false; readonly why: "unreachable" | "token" | "another" | "changed"; readonly words: string }
+  | { readonly ok: false; readonly why: "elsewhere"; readonly words: string; readonly where: Where }
+  | { readonly ok: false; readonly why: "behind"; readonly words: string; readonly ways: Ways };
 
 /**
  * One provider, as the command works through it. `Where` is the provider's own answer of where the install goes, and `Place` what it found with a token: the command holds both and looks into neither.
  */
-export interface Installer<Where, Place> {
+export interface Installer<Where, Place, Partly = Where> {
   /** The provider as it is typed after the command, which is the name of its built file. */
   readonly id: string;
 
@@ -309,10 +380,13 @@ export interface Installer<Where, Place> {
   token(text: string): Token | undefined;
 
   /** Read its own options and variables, once. */
-  read(given: Given): Read<Where>;
+  read(given: Given): Read<Where, Partly>;
 
-  /** The option that names the place of `where` again, word by word as a command line gives it: `--domain`, `example.com`. The account is no part of it. */
-  placeWords(where: Where): readonly string[];
+  /**
+   * The words of the place, as the line of a command of the work carries them: an install's line names where the files go, a repair's and a removal's read that from what is installed.
+   * What was given beside an open place is worded the same, without the place.
+   */
+  placeWords(where: Where | Partly, work: NonNullable<OptionRow["work"]>): readonly string[];
 
   /**
    * What its form for a new token asks of a person, at that place, for the work the token is made for: a repair makes less than an install, and a removal leaves some of what an install made.
@@ -325,10 +399,10 @@ export interface Installer<Where, Place> {
   find(token: Token, where: Where, reach: Reach, work: "install" | "repair" | "remove"): Promise<Found<Where, Place>>;
 
   /** Make the install, or with a dry run say what a run would make. `say` is told each row as it is settled. A run that lacks an answer of the provider's own makes nothing, and asks for it. */
-  install(found: Startable<Place>, where: Where, login: Login, run: Run, reach: Reach, say: (row: Row) => void): Promise<Installed | Unanswered<Where>>;
+  install(found: Startable<Place, Where>, where: Where, login: Login, run: Run, reach: Reach, say: (row: Row) => void): Promise<Installed | Unanswered<Where>>;
 
   /** Remove the install and nothing else, or with a dry run list what a run would remove. `say` is told each row as it is settled. */
-  remove(found: Removable<Place>, where: Where, removal: Removal, reach: Reach, say: (row: RemovalRow) => void): Promise<Removed>;
+  remove(found: Removable<Place>, where: Where, removal: Removal, reach: Reach, say: (row: RemovalRow) => void): Promise<Removed<Where>>;
 
   /**
    * Mend an install that is set, with the token alone, or with a dry run say what a run would change. It needs no login of the install, and reads the install's own settings from its records.
@@ -339,5 +413,5 @@ export interface Installer<Where, Place> {
    *
    * @param where - the place a person named, which must be the install's own
    */
-  repair(found: Whole<Place>, where: Where, mend: Mend, reach: Reach, say: (row: Row) => void): Promise<Repaired>;
+  repair(found: Whole<Place>, where: Where, mend: Mend, reach: Reach, say: (row: Row) => void): Promise<Repaired<Where>>;
 }

@@ -6,8 +6,10 @@ import { INSTALL_OBJECTS } from "../../../../src/shared/install/install-objects"
 import { mintKeys, type WantedKey } from "../../../../src/shared/install/key/mint";
 import { keyPolicies, uploadKeyPolicies } from "../../../../src/shared/install/key/rights";
 import { reportOf, type Synced } from "../../../../src/shared/install/sync";
+import { riderOf } from "../../../../src/shared/install/first/waits";
 import { withFake } from "../support/fake-cloudflare";
 import { ACCOUNT, type Account, answer, emptyAccount, KEY_VALUE_START, TOKEN } from "../support/fake-install";
+import { refusal } from "../support/replies";
 
 /** The name every kept key of an install has. */
 const NAME = INSTALL_OBJECTS.keyName;
@@ -235,6 +237,65 @@ describe("mintKeys", () => {
         expect(held.tokens.map((token) => token.name).sort()).toEqual([...left].sort());
         // The write runs once at most, each wanted key is answered for in its order, and nothing that is said holds a value or a secret made of one.
         expect([seen.length <= 1, outcomes.map(({ key }) => key.name), said.includes(KEY_VALUE_START), said.includes(SECRET_START), logs.flatMap((log) => log.mock.calls)]).toEqual([true, wanted.map((key) => key.name), false, false, []]);
+      },
+    );
+  });
+
+  // Drift: a stop during the making of a key was an answer cut short: the function went on to the next key, and then to the write, after the person had stopped the run; the next call of the run surfaced the stop,
+  // so a test through the whole run passed all the same. Pinned here, where the catch is.
+  test("a stop during the making of the first key is passed on by mintKeys itself: no second key is made, and no write follows", async () => {
+    const held = emptyAccount();
+    const run = new AbortController();
+    const seen: number[] = [];
+
+    await withFake(
+      (asked) => {
+        if (asked.method === "POST" && asked.path.endsWith("/tokens")) run.abort();
+
+        return answer(held, asked);
+      },
+      async (connection, asked) => {
+        const minting = mintKeys({ ...connection, key: TOKEN, stopped: run.signal }, ACCOUNT, [KEPT, UPLOAD], async (texts) => {
+          seen.push(texts.length);
+
+          return WRITTEN;
+        });
+
+        await expect(minting).rejects.toMatchObject({ name: "AbortError" });
+        expect([asked.filter((entry) => entry.method === "POST").length, seen]).toEqual([1, []]);
+      },
+    );
+  });
+
+  // Drift: a create the rider made again after a wait, as it does for any answer that names one, made a second token, whose id alone came back: the first stayed in the account, held by nothing, and the run said
+  // the key was kept. A busy answer comes before Cloudflare makes anything, so that one the rider waits out, and the key is made after the wait.
+  test.each<[string, () => Response, number, number[], unknown]>([
+    ["a busy answer is waited out, and the key is made after the wait", () => refusal(429, 971, "Please wait", { "retry-after": "12" }), 2, [12_000], KEPT_CLEAN],
+    [
+      "a failure of Cloudflare's own that names a wait is the key's answer, and nothing waits",
+      () => refusal(503, 971, "Service unavailable", { "retry-after": "12" }),
+      1,
+      [],
+      { ok: false, made: false, why: { ok: false, failure: "refused", status: 503, errors: [{ code: 971, message: "Service unavailable" }] } },
+    ],
+  ])("a create through a rider, sent once: %s", async (_what, answered, posts, waits, minted) => {
+    const held = emptyAccount();
+    const slept: number[] = [];
+    const ride = riderOf(async (milliseconds) => void slept.push(milliseconds));
+    let first = true;
+
+    await withFake(
+      (asked) => {
+        if (asked.method !== "POST" || !asked.path.endsWith("/tokens") || !first) return answer(held, asked);
+        first = false;
+
+        return answered();
+      },
+      async (connection, asked) => {
+        const outcomes = await mintKeys({ ...connection, key: TOKEN, ride }, ACCOUNT, [KEPT], async () => WRITTEN);
+        const names = held.tokens.map((token) => token.name);
+
+        expect([outcomes.map(({ minted: outcome }) => outcome), asked.filter((entry) => entry.method === "POST").length, slept, names]).toEqual([[minted], posts, waits, posts === 2 ? [NAME] : []]);
       },
     );
   });

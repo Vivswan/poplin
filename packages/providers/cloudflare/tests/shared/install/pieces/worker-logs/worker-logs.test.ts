@@ -112,8 +112,9 @@ describe("syncLogs", () => {
     );
   });
 
-  // Drift: the write carries the observability as it was read. Made again by the connection's rider after a wait, it would put back a setting somebody changed meanwhile.
-  test("a write Cloudflare asks to wait for is left to the SDK's own tries: the rider of an install command's connection waits for nothing and sends it no further time", async () => {
+  // Drift: the write carries the observability as it was read. Made again by the connection's rider after a wait, it would put back a setting somebody changed meanwhile; made again by the SDK after the wait Cloudflare
+  // named, it slept a run a person had stopped through that wait, past the time a stopped run has.
+  test("a write Cloudflare asks to wait for is sent once: neither the rider nor the SDK makes it again, and the answer that asks to wait is the write's", async () => {
     const slept: number[] = [];
     const ride = riderOf(async (milliseconds) => void slept.push(milliseconds));
 
@@ -122,7 +123,7 @@ describe("syncLogs", () => {
       async (connection, asked) => {
         const synced = await syncLogs({ ...connection, ride }, WORKER, true, "apply");
 
-        expect([synced.ok ? "" : synced.failure, slept, calls(asked).filter((call) => call.startsWith("PATCH")).length]).toEqual(["rate-limited", [], 3]);
+        expect([synced.ok ? "" : synced.failure, slept, calls(asked).filter((call) => call.startsWith("PATCH")).length]).toEqual(["rate-limited", [], 1]);
       },
     );
   });

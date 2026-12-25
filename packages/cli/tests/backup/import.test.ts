@@ -412,7 +412,7 @@ describe("import", () => {
     ];
 
     const runs = [];
-    for (const zip of zips) runs.push(await bench.run(`import ${zip}`));
+    for (const zip of zips) runs.push(await bench.run(`import '${zip}'`));
 
     expect(runs.map((ran) => [ran.code, ran.out, ran.err.length])).toEqual(Array(4).fill([1, [], 1]));
     expect(runs.map((ran) => ran.err[0])).toEqual([

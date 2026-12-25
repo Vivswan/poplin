@@ -1,6 +1,7 @@
 // Run one command line: read it, find who to talk to, run the command, print what it came to, and choose the exit code.
 
 import { WHOAMI_ANSWER } from "../../../core/src/actions/access/manage-tokens";
+import { AFTER_STOP_MS } from "../../../core/src/install/installer";
 import type { AddressLayout } from "../../../core/src/sites/address-layout";
 import { type Client, createClient } from "../client/client";
 import { currentLogin, TOKEN_VARIABLES } from "../local/current-login";
@@ -34,9 +35,6 @@ import { showLine } from "./text";
 import { runUpdate } from "./install/update";
 import { guardedScreen, written } from "./line/util";
 import { readByInstall } from "./sites/wire";
-
-/** How long each call may take that a stopped command gives its upload up with, in milliseconds: 4 seconds. */
-export const AFTER_STOP_TIMEOUT_MS = 4000;
 
 /** How a note starts that says what to run about the note before it: it is shown with no mark, as the hint under an error is. */
 const LEAD = /^(?:Fix|See|Next): /;
@@ -128,7 +126,7 @@ async function connect(request: { readonly server?: string }, io: Io): Promise<S
 
   const install = { server, token, fetch: io.fetch };
   const client = createClient({ ...install, timeoutMs: io.timeoutMs, stopped: io.stopped, told: (line) => io.screen.aside("note", line), pause: io.pause });
-  const afterStop = createClient({ ...install, timeoutMs: Math.min(io.timeoutMs ?? AFTER_STOP_TIMEOUT_MS, AFTER_STOP_TIMEOUT_MS) });
+  const afterStop = createClient({ ...install, timeoutMs: Math.min(io.timeoutMs ?? AFTER_STOP_MS, AFTER_STOP_MS) });
 
   return { client, afterStop, io, server, layout: layoutAskedOnce(client), source: current.source };
 }

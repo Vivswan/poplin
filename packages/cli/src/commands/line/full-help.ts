@@ -3,7 +3,7 @@
 import { installHelp } from "../../install/first/help";
 import type { Provider } from "../../install/records";
 import { uninstallHelp } from "../../install/remove/help";
-import { repairHelp } from "../../install/repair/report";
+import { repairHelp } from "../../install/repair/help";
 import { type Look, PLAIN_LOOK } from "../../local/screen";
 import { COMMANDS } from "../command-table";
 import { helpText } from "./help";

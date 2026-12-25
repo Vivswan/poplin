@@ -10,7 +10,7 @@ import { SHARED_OPTIONS } from "../../../src/install/first/parse";
 import { uninstallHelp } from "../../../src/install/remove/help";
 import { UNINSTALL_OPTIONS } from "../../../src/install/remove/parse";
 import { REPAIR_OPTIONS } from "../../../src/install/repair/parse";
-import { repairHelp } from "../../../src/install/repair/report";
+import { repairHelp } from "../../../src/install/repair/help";
 import { pasted } from "../../../src/local/invoked";
 import { foldedText, type Look } from "../../../src/local/screen";
 import { emptyAccount, standIn } from "../../install/support/stand-in";

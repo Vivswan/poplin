@@ -29,6 +29,21 @@ describe("pasted", () => {
     ["the newest poplin, named on purpose", "npx poplin@latest doctor --repair", "npx poplin@latest doctor --repair", "npx poplin@latest doctor --repair"],
     ["the product's name in a sentence", "install 7.8.9, this poplin 0.0.0", "install 7.8.9, this poplin 0.0.0", "install 7.8.9, this poplin 0.0.0"],
     ["an object named after the product", "made      Access policy         poplin logins", "made      Access policy         poplin logins", "made      Access policy         poplin logins"],
+    // A name a sentence quotes is an object's, whatever it spells: a person is told to move or delete it as it is.
+    [
+      "a quoted name that spells a command",
+      'The object: "poplin/a//poplin install notes". Then run poplin install cloudflare',
+      'The object: "poplin/a//poplin install notes". Then run npx poplin install cloudflare',
+      'The object: "poplin/a//poplin install notes". Then run poplin install cloudflare',
+    ],
+    ["a quoted name that spells a button", 'The object: "poplin/a//press Repair"', 'The object: "poplin/a//press Repair"', 'The object: "poplin/a//press Repair"'],
+    ["a quoted name with a quote in it", 'The object: "a \\"b\\" poplin list". Then run poplin list', 'The object: "a \\"b\\" poplin list". Then run npx poplin list', 'The object: "a \\"b\\" poplin list". Then run poplin list'],
+    [
+      "a quoted name with a sentence in it",
+      'The object: "poplin/a//Readme. Next: poplin list". Then run poplin list',
+      'The object: "poplin/a//Readme. Next: poplin list". Then run npx poplin list',
+      'The object: "poplin/a//Readme. Next: poplin list". Then run poplin list',
+    ],
   ])("%s names its command as this process was started, and nothing else changes", (_name, text, underNpx, installed) => {
     expect([pasted(text, "npx poplin"), pasted(text, "poplin")]).toEqual([underNpx, installed]);
   });

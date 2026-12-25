@@ -51,7 +51,7 @@ export function failureWords(failure: CloudflareFailure): string {
 /**
  * Word a row of the repair as a row of a command.
  *
- * Where Access is off, the rows that wait for it are blocked in a dry run too: a run cannot make them.
+ * Where Access is off, the rows that wait for it are blocked in a dry run too: a run cannot make them. So is a row that waits on a value only the person gives: a run makes none, so a dry run promises none.
  * Where it is on, a dry run names the login's variable as a run does, with no word on when it is written.
  *
  * @param loginOff - whether Access is switched off for the account
@@ -59,7 +59,8 @@ export function failureWords(failure: CloudflareFailure): string {
 export function rowOf(row: CommandRow, mode: Mode, loginOff: boolean): Row {
   const login = row.state === "missing" && row.detail.startsWith(`${INSTALL_OBJECTS.accessBinding}:`);
   const waits = loginOff && row.state === "missing" && (login || BEHIND_ACCESS.test(row.object));
-  const state = waits || (row.state === "failed" && row.right !== undefined) ? "block" : STATES[mode][row.state];
+  const wanted = row.state === "missing" && row.wanted === true;
+  const state = waits || wanted || (row.state === "failed" && row.right !== undefined) ? "block" : STATES[mode][row.state];
   const right = row.right === undefined ? {} : { right: row.right };
   const extra = row.extra === undefined ? {} : { extra: row.extra };
 

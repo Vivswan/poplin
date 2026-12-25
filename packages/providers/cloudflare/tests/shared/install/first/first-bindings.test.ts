@@ -26,7 +26,7 @@ async function keptNames(): Promise<string[]> {
 test("every binding this repository's Worker keeps by name has a first value: the bucket, the database by its id, the Workflow named after the Worker, and the Worker's own name", async () => {
   expect(firstBindings(await keptNames())?.(MADE)).toEqual([
     { type: "r2_bucket", bucket_name: "poplin-sites", name: "SITES" },
-    { type: "d1", id: "database-1", name: "DB" },
+    { type: "d1", database_id: "database-1", name: "DB" },
     { type: "workflow", workflow_name: "poplin-jobs", class_name: "PoplinJobs", name: "JOBS" },
     { type: "plain_text", text: "poplin", name: "WORKER_NAME" },
   ]);

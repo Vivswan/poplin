@@ -115,7 +115,7 @@ export const usageRoutes = new Hono<Shared>().get("/usage", async (context) => {
   if (!config.ok) return refused(context, config);
 
   const { values } = config;
-  const { usage: host } = context.get("host");
+  const { usage: host, storage } = context.get("host");
   const now = install.now();
   const day = dayOf(now);
   const [totals, use, answer] = await Promise.all([install.database.readTotals(), install.database.readDayUse(day), askHost(host, now)]);
@@ -123,17 +123,20 @@ export const usageRoutes = new Hono<Shared>().get("/usage", async (context) => {
   const unwritten = host.unwrittenRows?.(day) ?? { read: 0, written: 0 };
   const { limits, links } = host;
   const hostLine = hostLines(answer.ok);
+  // The host's storage figures are of the bucket it made: an install whose files are in a bucket of the person's own has none to show, and no page of the host's to lead to.
+  const ownBucket = storage?.kind === "own-bucket";
+  const storageLine = hostLines(answer.ok && !ownBucket);
   const lines: readonly Line[] = [
-    { what: "stored", used: totals.bytes, limit: sizeBytes(values.max_total_size), setting: "max_total_size", about: false, link: answer.ok ? null : links.storage },
-    ...hostLine("host_stored", figures.storedBytes, limits.storedBytes, links.storage),
+    { what: "stored", used: totals.bytes, limit: sizeBytes(values.max_total_size), setting: "max_total_size", about: false, link: answer.ok || ownBucket ? null : links.storage },
+    ...storageLine("host_stored", figures.storedBytes, limits.storedBytes, links.storage),
     // Asked after the database answered above, so the size is the one it had then.
     ...sizeLine(host),
     ...hostLine("host_database_size", figures.databaseBytes, limits.accountDatabaseBytes, links.database),
     { what: "sites", used: totals.sites, limit: values.max_sites === "none" ? null : values.max_sites, setting: "max_sites", about: false, link: null },
     { what: "trashed", used: totals.trashed_sites, limit: null, setting: null, about: false, link: null },
     { what: "files", used: totals.files, limit: null, setting: null, about: false, link: null },
-    ...hostLine("host_files", figures.files, null, links.storage),
-    ...hostLine("host_uploads", figures.unfinishedUploads, null, links.storage),
+    ...storageLine("host_files", figures.files, null, links.storage),
+    ...storageLine("host_uploads", figures.unfinishedUploads, null, links.storage),
     { what: "requests", used: use.requests, limit: values.requests_per_day, setting: "requests_per_day", about: false, link: answer.ok ? null : links.requests },
     ...hostLine("host_requests", figures.requests, limits.requestsPerDay, links.requests),
     ...hostLine("host_errors", figures.errors, null, links.requests),
@@ -141,8 +144,8 @@ export const usageRoutes = new Hono<Shared>().get("/usage", async (context) => {
     ...hostLine("host_slowest", figures.slowestMs, limits.processingMs, links.requests),
     rowsLine("rows_read", { own: use.rows.read + unwritten.read, host: figures.rowsRead }, limits.rowsReadPerDay, links.database),
     rowsLine("rows_written", { own: use.rows.written + unwritten.written, host: figures.rowsWritten }, limits.rowsWrittenPerDay, links.database),
-    ...hostLine("storage_writes", figures.storageWrites, limits.storageWritesPerMonth, links.storage),
-    ...hostLine("storage_reads", figures.storageReads, limits.storageReadsPerMonth, links.storage),
+    ...storageLine("storage_writes", figures.storageWrites, limits.storageWritesPerMonth, links.storage),
+    ...storageLine("storage_reads", figures.storageReads, limits.storageReadsPerMonth, links.storage),
     ...hostLine("jobs_started", figures.jobsStarted, null, links.jobs),
     ...hostLine("jobs_done", figures.jobsDone, null, links.jobs),
     ...hostLine("jobs_failed", figures.jobsFailed, null, links.jobs),

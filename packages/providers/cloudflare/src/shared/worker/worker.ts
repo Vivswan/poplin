@@ -26,7 +26,6 @@ import type { Install } from "@poplin/core/src/actions/records";
 import type { Database } from "@poplin/core/src/database/database";
 import { AllowanceSpent } from "@poplin/core/src/database/driver";
 import { clientAddress } from "../limits/client-address";
-import { FREE_LIMITS } from "../limits/free-limits";
 import { jobsEntrypoint } from "../jobs/workflow";
 import { INSTALL_OBJECTS } from "../install/install-objects";
 import type { Bindings } from "./bindings";
@@ -147,7 +146,8 @@ async function answerDashboard(request: Request, instance: Instance, held: Held,
     signOut: LOGOUT_PATH,
     rules: instance.rules,
     logs: instance.logs,
-    freeLimits: FREE_LIMITS,
+    freeLimits: instance.freeLimits,
+    storage: instance.storage,
     usage: instance.usage,
     update: instance.updating.self,
     latest,
@@ -219,12 +219,21 @@ async function answerFailure(request: Request, env: Bindings, error: unknown, fa
   return plain(request, 503, TRY_AGAIN);
 }
 
+/**
+ * What of the bindings an instance's storage is built from, as one text that is compared in memory and never printed, logged, or answered: the variable's value and the key's whole text,
+ * so that a key whose secret alone was replaced signs the next request.
+ */
+function storagePrint(env: Bindings): string {
+  return JSON.stringify([env.STORAGE ?? null, env.STORAGE_KEY ?? null]);
+}
+
 /** What the instance is given, with the runtime's own clock and `fetch` wherever a part is left out. */
 function outsideOf(given: Partial<Outside>): Outside {
   return {
     now: given.now ?? Date.now,
     fetch: given.fetch ?? ((url, init) => fetch(url, init)),
     cloudflare: given.cloudflare,
+    bucket: given.bucket,
     latest: given.latest ?? { fetch: (address, init) => fetch(address, init) },
   };
 }
@@ -269,7 +278,13 @@ export function createWorker(given: Partial<Outside> = {}, starting: typeof star
     }
   }
 
+  let startedFor: string | undefined;
   function start(env: Bindings): Promise<Started> {
+    // A deployment that changes the bindings alone may reuse this isolate: an instance started on other storage bindings signs with a key the install has replaced, so it is dropped, and one starts from the bindings given.
+    const print = storagePrint(env);
+    if (startedFor !== print) started = undefined;
+
+    startedFor = print;
     started ??= attempt(env);
 
     return started;

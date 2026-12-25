@@ -12,6 +12,7 @@
 // Every update states one variable of its own, `LAST_UPDATE`: the version the install ran, the version it takes, the schema its database is at, and when.
 // It comes in with the code or not at all, so the new code reads which version it can go back to.
 // A release never states the key's own binding, nor either of those: one that does is refused, as one that names a binding the Worker lacks.
+// One binding a Worker lacks by design: `SITES`, on an install that keeps its files in a bucket of the person's own, which `STORAGE` names. Such a Worker inherits what it has, `STORAGE` and its key among them, and gains no bucket.
 // A read of the bindings that lacks the Worker's own name is a read in part, and an upload after it would drop every binding it did not list: nothing is sent, and the update can be asked for again.
 // The upload is whole or not at all. Code that throws as it loads is refused by Cloudflare, and the Worker goes on running what it ran.
 //
@@ -29,6 +30,7 @@ import { LAST_UPDATE, type LastUpdate } from "@poplin/core/src/records/update";
 import { BaseSchedules } from "cloudflare/resources/workers/scripts/schedules";
 import { BaseScriptAndVersionSettings } from "cloudflare/resources/workers/scripts/script-and-version-settings";
 import { BaseScripts } from "cloudflare/resources/workers/scripts/scripts";
+import { dequal } from "dequal";
 import { MAP_FILE, MODULE_FILE } from "../publish/bundle-manifest";
 import { type KeptKey, keyed } from "../../install/key/kept-key";
 import { type CloudflareResult, type Connection, callCloudflare } from "../../install/client";
@@ -55,6 +57,9 @@ const SERVER_FAILURE = 500;
 
 /** The bindings no release states: the key's, the variable an update states itself, and the release every upload states. */
 const OWN_BINDINGS: ReadonlySet<string> = new Set([INSTALL_OBJECTS.keyBinding, LAST_UPDATE_BINDING, INSTALL_OBJECTS.releaseBinding]);
+
+/** The kept binding a Worker that holds this other one lacks by design: the bucket, on an install whose files are in a bucket of the person's own. */
+const UNBOUND_BESIDE = { binding: INSTALL_OBJECTS.bucketBinding, beside: INSTALL_OBJECTS.storageBinding } as const;
 
 /** What the version an upload makes says made it, after the release's version. */
 const MADE_BY = { update: "by its own update", install: "by its install", repair: "by a repair" } as const;
@@ -154,9 +159,10 @@ function firstOf(sender: Sender, lacking: readonly string[]): readonly SentBindi
 function updateMetadata(sending: Pick<Sending, "bundle" | "update" | "logsKept" | "sender">, current: { readonly bindings: readonly string[]; readonly observability: unknown }): string | undefined {
   const { bundle, update, logsKept, sender } = sending;
   const released = statedOf(bundle);
+  const unbound = current.bindings.includes(UNBOUND_BESIDE.beside) ? UNBOUND_BESIDE.binding : undefined;
   const first = firstOf(
     sender,
-    bundle.deploy.bindings.flatMap((binding) => (binding.kind === "kept" && !current.bindings.includes(binding.name) ? [binding.name] : [])),
+    bundle.deploy.bindings.flatMap((binding) => (binding.kind === "kept" && binding.name !== unbound && !current.bindings.includes(binding.name) ? [binding.name] : [])),
   );
   if (first === undefined || released === undefined) return undefined;
 
@@ -174,10 +180,10 @@ function sendFiles(connection: Connection, worker: OwnWorker, bundle: CheckedBun
   const inherit = sending.inherit ? ({ bindings_inherit: "strict" } as const) : {};
 
   // The SDK names a content type of its own for this call. Unset, the form's own type goes out, with the boundary its parts are read by.
-  // The upload is sent once, by the SDK and by a connection's rider alike: a second try would name the bindings read before the first, and drop one added since.
+  // The upload is sent once, by the SDK and by a connection's rider alike, after a busy answer's wait too: a second sending would name the bindings read before the first, and drop one added since.
   const once: Connection = { ...connection, ride: undefined };
 
-  return callCloudflare(once, (api) => new BaseScripts(api).update(worker.script, { account_id: worker.accountId, ...inherit, metadata: {} }, { body, headers: { "Content-Type": null }, maxRetries: 0 }));
+  return callCloudflare(once, (api) => new BaseScripts(api).update(worker.script, { account_id: worker.accountId, ...inherit, metadata: {} }, { body, headers: { "Content-Type": null } }), "once");
 }
 
 /** Read Cloudflare's answer to an upload: a refusal that is about the code sent is a value, and every other failure stays one. */
@@ -207,8 +213,8 @@ async function put(key: KeptKey | undefined, worker: OwnWorker, sending: Sending
 
   if (!sent.value.taken) return { ok: false, refusal: "version_refused", status: sent.value.status, load: sent.value.load };
 
-  const [wanted, current] = [new Set(bundle.deploy.crons), new Set(sending.crons)];
-  if (wanted.size === current.size && [...wanted].every((cron) => current.has(cron))) return { ok: true };
+  const wanted = new Set(bundle.deploy.crons);
+  if (dequal(wanted, new Set(sending.crons))) return { ok: true };
 
   const scheduled = await keyed(key, RIGHT, (connection) => putCrons(connection, worker, [...wanted]));
 

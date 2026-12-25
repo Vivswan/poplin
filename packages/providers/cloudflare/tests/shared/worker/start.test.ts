@@ -4,11 +4,14 @@
 import { reset } from "cloudflare:test";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { sha256Of } from "@poplin/core/src/storage/storage";
+import { fakeS3 } from "@poplin/core/tests/storage/support/fake-s3";
+import { objectKey } from "@poplin/core/tests/storage/support/storage-contract";
+import { OWN_BUCKET_LIMITS } from "../../../src/shared/limits/free-limits";
 import { type Outside, startInstance } from "../../../src/shared/worker/start";
 import { emptyAccount, KEY_VALUE_START, TOKEN } from "../install/support/fake-install";
 import type { Asked } from "../install/support/replies";
 import { EXAMPLE_ACCOUNT } from "./support/example-bindings";
-import { ADMIN, accessHeaders, api, ask, BINDINGS, cloudflareOf, done, instance, page, send, tokenOf, type World, world } from "./support/install";
+import { ADMIN, accessHeaders, api, ask, BINDINGS, cloudflareOf, done, instance, page, publish, send, tokenOf, type World, world } from "./support/install";
 
 /** A key in the form the reader takes, and nothing like one Cloudflare makes. */
 const KEY = "kept-key-of-the-test";
@@ -190,5 +193,107 @@ describe("the upload key of an instance", () => {
     const places = tickets.map((ticket) => (URL.canParse(ticket.url) ? new URL(ticket.url).origin : ticket.url.replace(upload.id, ":upload")));
 
     expect([places, text.includes(SECRET)]).toEqual([[direct ? `https://${EXAMPLE_ACCOUNT}.r2.cloudflarestorage.com` : "/api/uploads/:upload/file?path=index.html"], false]);
+  });
+});
+
+describe("an install whose files are in a bucket of the person's own", () => {
+  /** The bucket as the install wrote it onto the Worker, with uploads going to it straight. */
+  const OWN_BUCKET = { bucket: "my-bucket", endpoint: "https://s3.example.com", region: "us-east-1", addressing: "path", prefix: "poplin/", direct_uploads: true } as const;
+
+  /** The key as the install wrote it, in the secret. */
+  const OWN_KEY = { id: "AKIAEXAMPLE", secret: "example-secret-of-the-bucket-test" } as const;
+
+  /** The bindings of such an install: no bucket of the install's, the variable, and the key. */
+  function ownEnv(changes: Partial<Record<"STORAGE" | "STORAGE_KEY", unknown> & { readonly SITES: Parameters<typeof startInstance>[0]["SITES"] }> = {}): Parameters<typeof startInstance>[0] {
+    return { ...KEYED, SITES: undefined, STORAGE: OWN_BUCKET, STORAGE_KEY: JSON.stringify(OWN_KEY), ...changes };
+  }
+
+  function bucketOf(): ReturnType<typeof fakeS3> {
+    return fakeS3({ accessKeyId: OWN_KEY.id, secret: OWN_KEY.secret, region: OWN_BUCKET.region }, OWN_BUCKET.bucket, () => w.clock.now);
+  }
+
+  // Drift: the Worker reads the bucket and its key from two variables an install wrote, and reaches the bucket through the outside.
+  // A store that read R2's binding, or wrote above the folder, would serve nothing or write into a stranger's data with no line saying why.
+  test("the instance starts on the two variables, keeps its files under the folder through the bucket's API, and hands the Settings screen the bucket and the limits that are left", async () => {
+    const fake = bucketOf();
+    const started = await startInstance(ownEnv(), { ...outsideOf(w, []), bucket: (request) => fake.fetch(request) }, async () => "a visitor");
+    if (!started.ok) throw new Error(`the instance did not start: ${started.failure.kind}`);
+
+    const key = objectKey("sites/abc/index.html");
+    const bytes = new TextEncoder().encode("<h1>hi</h1>");
+    await started.instance.install.store.write(key, { stream: new Blob([bytes]).stream(), size: bytes.byteLength }, { contentType: "text/html" });
+    const read = await started.instance.install.store.read(key);
+    const text = read.kind === "found" ? await new Response(read.body).text() : read.kind;
+
+    expect([started.instance.storage, started.instance.freeLimits, [...fake.objects.keys()], text]).toEqual([
+      { kind: "own-bucket", bucket: "my-bucket", endpoint: "https://s3.example.com", prefix: "poplin/", direct_uploads: true },
+      OWN_BUCKET_LIMITS,
+      ["poplin/sites/abc/index.html"],
+      "<h1>hi</h1>",
+    ]);
+  });
+
+  // Drift: the row's text is made in the console from the fact the Worker hands it; a Worker that handed none would show no row, and the person could not tell which bucket an install writes to.
+  // A publish whose files pass through the Worker writes to the bucket through the same entry: a Worker that dropped the bucket's fetch on its way in would reach the runtime's, which the tests' runtime refuses.
+  // Where uploads go to the bucket straight, the tickets name the bucket, not the Worker.
+  test("the Settings screen names the bucket, the folder, and the way an upload goes; a publish reaches the bucket through the Worker's own entry; the tickets of a direct install name the bucket", async () => {
+    const fake = bucketOf();
+    const token = await tokenOf(w, "admin");
+    const through = instance(w, undefined, undefined, (request) => fake.fetch(request));
+    const env = ownEnv({ STORAGE: { ...OWN_BUCKET, direct_uploads: false } });
+    await publish(through, token, { name: "notes" }, [page("<h1>notes</h1>")], api(through, token, (input, init) => ask(through, input, init, env)));
+
+    const direct = instance(w, undefined, undefined, (request) => fake.fetch(request));
+    const session = await accessHeaders(w);
+    const settings = await ask(direct, `${ADMIN}/data/settings`, { headers: session }, ownEnv());
+    const body = (await settings.json()) as { readonly storage: { readonly text: string } | null };
+    const calls = api(direct, token, (input, init) => ask(direct, input, init, ownEnv()));
+    const file = page("<h1>later</h1>");
+    const begun = await done<{ upload: { id: string } }>(await calls.uploads.$post({ query: {}, json: { name: "later", files: [{ path: file.path, size: file.body.byteLength, content_type: file.type, sha256: await sha256Of(file.body) }] } }));
+    const tickets = await done<{ tickets: { url: string }[] }>(await calls.uploads[":upload"].tickets.$post({ param: { upload: begun.upload.id }, query: {}, json: { paths: [file.path] } }));
+
+    expect([fake.asked.includes("put"), [...fake.objects.keys()].every((key) => key.startsWith("poplin/")), settings.status, body.storage?.text, tickets.tickets.map((ticket) => new URL(ticket.url).origin)]).toEqual([
+      true,
+      true,
+      200,
+      "my-bucket at s3.example.com, under poplin/, uploads straight to it",
+      [OWN_BUCKET.endpoint],
+    ]);
+  });
+
+  /** The variable with uploads going through the Worker, which is how a publish reaches the bucket here. */
+  const THROUGH = { ...OWN_BUCKET, direct_uploads: false } as const;
+
+  // Drift: a deployment that changes the bindings alone may reuse the isolate, so an instance built on the first request's bindings would sign with a key the install has replaced, for the life of the isolate.
+  // Each part is moved alone, the other two as they were: a print that read the key's id and not its secret kept an instance signing with the old secret for the life of the isolate.
+  test.each([
+    ["the variable alone", {}, { STORAGE: THROUGH }, OWN_KEY],
+    ["the key's id alone", { STORAGE: THROUGH }, { STORAGE: THROUGH, STORAGE_KEY: JSON.stringify({ ...OWN_KEY, id: "AKIAROTATED" }) }, { ...OWN_KEY, id: "AKIAROTATED" }],
+    ["the key's secret alone", { STORAGE: THROUGH }, { STORAGE: THROUGH, STORAGE_KEY: JSON.stringify({ ...OWN_KEY, secret: "rotated-secret-of-the-worker-test" }) }, { ...OWN_KEY, secret: "rotated-secret-of-the-worker-test" }],
+  ] as const)("an instance started on other storage bindings is dropped once %s moves: the key of the new bindings signs the next request, and the variable shows on the next Settings screen", async (_name, before, after, key) => {
+    const fake = fakeS3({ accessKeyId: key.id, secret: key.secret, region: OWN_BUCKET.region }, OWN_BUCKET.bucket, () => w.clock.now);
+    const worker = instance(w, undefined, undefined, (request) => fake.fetch(request));
+    const session = await accessHeaders(w);
+    const first = await ask(worker, `${ADMIN}/data/settings`, { headers: session }, ownEnv(before));
+    const token = await tokenOf(w, "admin");
+    const env = ownEnv(after);
+    await publish(worker, token, { name: "notes" }, [page("<h1>notes</h1>")], api(worker, token, (input, init) => ask(worker, input, init, env)));
+    const second = (await (await ask(worker, `${ADMIN}/data/settings`, { headers: session }, env)).json()) as { readonly storage: { readonly text: string } | null };
+
+    expect([first.status, fake.asked.includes("put"), fake.objects.size > 0, second.storage?.text]).toEqual([200, true, true, "my-bucket at s3.example.com, under poplin/, uploads through the install"]);
+  });
+
+  // Drift: an install writes the variable with the Worker and the key in the settings change after it; the variable without the key is an install that stopped between the two, and either in a shape the install
+  // never writes is no install's: each is a Worker that cannot start, and the start says which.
+  test.each([
+    ["the variable without its key", { STORAGE_KEY: undefined }, { kind: "unset" }],
+    ["the variable in a shape the install never writes", { STORAGE: { bucket: 7 } }, { kind: "binding", refused: [{ binding: "STORAGE", refusal: expect.stringMatching(/^bad-/) }] }],
+    ["a key in a shape the install never writes", { STORAGE_KEY: "not the key" }, { kind: "binding", refused: [{ binding: "STORAGE_KEY", refusal: "bad-shape" }] }],
+    ["the variable beside the bucket poplin made, which says two places for the files", { SITES: BINDINGS.SITES }, { kind: "binding", refused: [{ binding: "STORAGE", refusal: "beside-SITES" }] }],
+    ["neither the variable nor a bucket of the install's", { STORAGE: undefined }, { kind: "unset" }],
+  ])("%s: the start says so, and nothing of the key is in what it says", async (_name, changes, failure) => {
+    const started = await startInstance(ownEnv(changes), outsideOf(w, []), async () => "a visitor");
+
+    expect([started, JSON.stringify(started).includes(OWN_KEY.secret)]).toEqual([{ ok: false, failure }, false]);
   });
 });

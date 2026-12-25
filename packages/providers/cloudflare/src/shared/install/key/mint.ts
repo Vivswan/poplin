@@ -65,11 +65,13 @@ export type Minted =
   | { readonly ok: false; readonly made: false; readonly why: NotMade }
   | { readonly ok: false; readonly made: true; readonly kept: SyncFailure; readonly left: boolean };
 
-/** Delete one token of the account. A failure of any kind is `false`: the caller says what is left. */
+/** Delete one token of the account. A failure of any kind is `false`: the caller says what is left. A stop of the run is passed on. */
 async function remove(connection: Connection, accountId: string, id: string): Promise<boolean> {
   try {
     return (await callCloudflare(connection, (api) => new BaseTokens(api).delete(id, { account_id: accountId }))).ok;
   } catch {
+    connection.stopped?.throwIfAborted();
+
     return false;
   }
 }
@@ -100,6 +102,8 @@ async function removeOthers(connection: Connection, accountId: string, kept: rea
       }),
     );
   } catch {
+    connection.stopped?.throwIfAborted();
+
     return kept.map(() => false);
   }
 }
@@ -114,8 +118,11 @@ function withoutKeys(failure: SyncFailure, values: readonly string[]): SyncFailu
   return failure;
 }
 
-/** Hand the text of each new key to the caller's write. An exception is a failed write, and its text stays here. */
-async function kept<Key extends WantedKey>(keep: Keep<Key>, made: readonly Made<Key>[]): Promise<Synced> {
+/**
+ * Hand the text of each new key to the caller's write. An exception is a failed write, and its text stays here; a stop of the run is passed on, since a write the stop cut short was neither refused nor known to
+ * fail, and the keys it may have written are no key's to delete.
+ */
+async function kept<Key extends WantedKey>(keep: Keep<Key>, made: readonly Made<Key>[], stopped: AbortSignal | undefined): Promise<Synced> {
   try {
     const texts = await Promise.all(made.map(async ({ key, token }) => ({ key, ...(await key.text(token)) })));
     const written = await keep(texts.map(({ key, text }) => ({ key, text })));
@@ -123,17 +130,19 @@ async function kept<Key extends WantedKey>(keep: Keep<Key>, made: readonly Made<
 
     return withoutKeys(written, [...made.map(({ token }) => token.value), ...texts.flatMap(({ text, secrets }) => [text, ...secrets])]);
   } catch {
+    stopped?.throwIfAborted();
+
     return { ok: false, failure: "network", message: CUT_SHORT, report: reportOf([]) };
   }
 }
 
-/** Make one token. A create that is tried again makes a second token, and only the last one's id comes back: this call is sent once. */
+/** Make one token. A create that is tried again makes a second token, and only the last one's id comes back: this call is sent once, but for a busy answer, which comes before Cloudflare makes anything. */
 async function create(connection: Connection, accountId: string, wanted: WantedKey, groups: readonly ListedGroup[]): Promise<MadeKey | NotMade> {
   const { name } = wanted;
   const policies = wanted.policies(groups);
   if (!policies.ok) return noGroup(policies.missing);
 
-  const created = await callCloudflare(connection, (api) => new BaseTokens(api).create({ account_id: accountId, name, policies: policies.policies }, { maxRetries: 0 }));
+  const created = await callCloudflare(connection, (api) => new BaseTokens(api).create({ account_id: accountId, name, policies: policies.policies }), "once");
   if (!created.ok) return created;
 
   const { id, value } = created.value;
@@ -159,7 +168,12 @@ export async function mintKeys<Key extends WantedKey>(connection: Connection, ac
   const tried: { readonly key: Key; readonly token: MadeKey | NotMade }[] = [];
   for (const key of wanted) {
     // An answer that breaks off is that key not made: the keys made before it are still written, or deleted again. Its own token, should Cloudflare have made one, goes when the next key of the name is kept.
-    const token = await create(connection, accountId, key, groups.value).catch((): NotMade => ({ ok: false, failure: "no-value", message: `the answer about the new key was cut short, and a token named ${key.name} may be left there` }));
+    // A stop of the run is passed on, as from every catch of this file: a key the stop cut short is no key to tell of, and no key after it is made.
+    const token = await create(connection, accountId, key, groups.value).catch((): NotMade => {
+      connection.stopped?.throwIfAborted();
+
+      return { ok: false, failure: "no-value", message: `the answer about the new key was cut short, and a token named ${key.name} may be left there` };
+    });
     tried.push({ key, token });
   }
 
@@ -167,7 +181,7 @@ export async function mintKeys<Key extends WantedKey>(connection: Connection, ac
   const made = tried.flatMap(({ key, token }): Made<Key>[] => ("id" in token ? [{ key, token }] : []));
   if (made.length === 0) return tried.flatMap(({ key, token }) => ("id" in token ? [] : [{ key, minted: unmade(token) }]));
 
-  const written = await kept(keep, made);
+  const written = await kept(keep, made, connection.stopped);
   // The other keys are listed only once the new ones are kept, so one a failed create left behind on an earlier run goes with them.
   const named = made.map(({ key, token }) => ({ name: key.name, id: token.id }));
   const settled = written.ok ? await removeOthers(connection, accountId, named) : await Promise.all(named.map(({ id }) => remove(connection, accountId, id)));

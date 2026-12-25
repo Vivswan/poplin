@@ -45,6 +45,9 @@ type PathParts = Known & {
   /** What makes a call again while Cloudflare asks it to wait; absent outside an install command. */
   readonly ride?: Connection["ride"];
 
+  /** The run's stop, after which no call is made; absent outside a command. */
+  readonly stopped?: Connection["stopped"];
+
   /** The clock a new upload key's moment of making is read from, in milliseconds since the epoch; absent outside tests. */
   readonly now?: (() => number) | undefined;
 };
@@ -74,7 +77,7 @@ async function findAccount(parts: PathParts, connection: Connection): Promise<st
 async function prove(parts: PathParts, token: string): Promise<{ readonly connection: Connection; readonly placed: Placed } | DomainReading> {
   if (!TOKEN.test(token)) return REFUSED;
 
-  const connection: Connection = { key: token, baseUrl: parts.baseUrl, fetch: parts.fetch, sleep: parts.sleep, ride: parts.ride };
+  const connection: Connection = { key: token, baseUrl: parts.baseUrl, fetch: parts.fetch, sleep: parts.sleep, ride: parts.ride, stopped: parts.stopped, now: parts.now };
   const accountId = await findAccount(parts, connection);
   if (typeof accountId !== "string") return accountId;
 
@@ -86,7 +89,7 @@ function placedIn(parts: PathParts, accountId: string): Placed {
   const { layout } = parts;
   const firsts = firstValues(parts, { account_address: layout.account }, accountId);
 
-  return { script: parts.script, accountId, zoneId: undefined, key: parts.key, uploadKeyId: parts.uploadKeyId, now: parts.now, adminHost: layout.adminHost, privateSites: layout.privateHost, firstValues: firsts };
+  return { script: parts.script, accountId, zoneId: undefined, key: parts.key, uploadKeyId: parts.uploadKeyId, now: parts.now, adminHost: layout.adminHost, privateSites: layout.privateHost, firstValues: firsts, storage: parts.storage };
 }
 
 /**
@@ -144,7 +147,7 @@ function readOwn(parts: PathParts, accountId: string, kept: KeptKey, readSetting
 }
 
 /**
- * Give an install without a domain new keys, both made with a token a person pasted, and nothing else: no other object is changed.
+ * Give an install without a domain its keys anew, made with a token a person pasted, and nothing else: the kept key, and the upload key where the files are in the bucket poplin made; no other object is changed.
  *
  * @param parts - the install; with `key` or `uploadKeyId`, a key the install holds is said to be replaced
  * @returns a row a key, and a step for an older key that is still at Cloudflare; a token that does not prove itself is refused as a check refuses it

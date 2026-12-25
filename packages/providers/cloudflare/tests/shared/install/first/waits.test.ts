@@ -6,6 +6,7 @@ import { parseLogin } from "@poplin/core/src/auth/logins";
 import type { Token } from "@poplin/core/src/install/installer";
 import { BaseZones } from "cloudflare/resources/zones/zones";
 import { callCloudflare } from "../../../../src/shared/install/client";
+import { INSTALL_OBJECTS } from "../../../../src/shared/install/install-objects";
 import { installer } from "../../../../src/shared/install/first/installer";
 import { riderOf } from "../../../../src/shared/install/first/waits";
 import { withFake } from "../support/fake-cloudflare";
@@ -15,6 +16,9 @@ import { refusal, reply } from "../support/replies";
 
 /** What the one call of each case comes to once Cloudflare answers it. */
 const ZONE = { ok: true, value: { id: "zone-1" } };
+
+/** The command's clock in these cases: a fixed moment, moved on by each wait the rider took. */
+const NOW = Date.UTC(2026, 0, 1);
 
 /** The waits of a call that is asked to wait with no time named, until all of them are spent: each twice the one before, a minute at most, five minutes together. */
 const DOUBLING = [1000, 2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000, 60_000, 57_000];
@@ -33,11 +37,12 @@ async function ridden(times: number, answer: () => Response): Promise<{ readonly
     told.push(why ?? "");
   });
   const ran = { result: undefined as unknown, asks: 0 };
+  const now = (): number => NOW + slept.reduce((sum, wait) => sum + wait, 0);
 
   await withFake(
     (_entry, earlier) => (earlier < times ? answer() : reply({ id: "zone-1" })),
     async (connection, asked) => {
-      ran.result = await callCloudflare({ ...connection, ride }, (api) => new BaseZones(api).get({ zone_id: "zone-1" }));
+      ran.result = await callCloudflare({ ...connection, ride, now }, (api) => new BaseZones(api).get({ zone_id: "zone-1" }));
       ran.asks = asked.length;
     },
   );
@@ -52,7 +57,8 @@ describe("a call that is asked to wait", () => {
     ["waits a minute at most, however long the answer names", 2, { "retry-after": "600" }, [60_000, 60_000], 3, ZONE],
     ["waits a second at least", 1, { "retry-after": "0" }, [1000], 2, ZONE],
     ["waits one second, then twice the wait before, where the answer names no time", 3, {}, [1000, 2000, 4000], 4, ZONE],
-    ["reads a time that is no count of seconds as none", 1, { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" }, [1000], 2, ZONE],
+    ["waits the least for a time of day already past", 1, { "retry-after": "Thu, 01 Jan 2015 00:00:00 GMT" }, [1000], 2, ZONE],
+    ["reads a blank count of milliseconds as none, and the seconds beside it", 1, { "retry-after-ms": " ", "retry-after": "12" }, [12_000], 2, ZONE],
     ["gives up once it waited five minutes, with the answer that still asked", Number.POSITIVE_INFINITY, { "retry-after": "600" }, [60_000, 60_000, 60_000, 60_000, 60_000], 6, { ok: false, failure: "rate-limited", afterMs: 600_000 }],
     ["gives up after five minutes of doubled waits too", Number.POSITIVE_INFINITY, {}, DOUBLING, 11, { ok: false, failure: "rate-limited" }],
   ])("%s", async (_what, times, headers, waits, asks, ends) => {
@@ -62,14 +68,30 @@ describe("a call that is asked to wait", () => {
     expect(ran.told).toEqual(waits.map((wait) => `Cloudflare asked to wait. Retrying in ${wait / 1000} s`));
   });
 
-  // Drift: a rider that took every failure for a busy answer would wait five minutes on a token that lacks a permission, and one that took the SDK's tries of a failing Cloudflare away would stop a run at one bad gateway.
+  // Drift: a rider that took every failure for a busy answer would wait five minutes on a token that lacks a permission, and one that took the SDK's tries of a failing Cloudflare away would stop a run at one bad gateway;
+  // one that left a failure naming a wait to the SDK slept a stopped run through that wait, on a timer no person can end.
   test.each<[string, number, () => Response, number, unknown]>([
     ["a refusal is answered at once", Number.POSITIVE_INFINITY, () => refusal(403, 9109, "Unauthorized"), 1, { ok: false, failure: "refused", status: 403, errors: [{ code: 9109, message: "Unauthorized" }] }],
-    ["a failure of Cloudflare's own is still tried again by the SDK", 2, () => refusal(502, 971, "Bad gateway", { "retry-after-ms": "1" }), 3, ZONE],
+    ["a failure of Cloudflare's own that names no wait is still tried again by the SDK", 2, () => refusal(502, 971, "Bad gateway"), 3, ZONE],
+    ["a failure of Cloudflare's own whose wait header is blank names none, and is tried again by the SDK too", 2, () => refusal(502, 971, "Bad gateway", { "retry-after-ms": " " }), 3, ZONE],
   ])("%s, and nothing waits", async (_what, times, answer, asks, ends) => {
     const ran = await ridden(times, answer);
 
     expect([ran.result, ran.asks, ran.slept]).toEqual([ends, asks, []]);
+  });
+
+  test("a failure of Cloudflare's own that names a wait is the rider's: tried again after the wait it named, on the command's clock, never under a second", async () => {
+    const ran = await ridden(2, () => refusal(502, 971, "Bad gateway", { "retry-after-ms": "1" }));
+
+    expect([ran.result, ran.asks, ran.slept]).toEqual([ZONE, 3, [1000, 1000]]);
+  });
+
+  // Drift: a time of day in the header, which the standard allows, was no wait that could be read: the SDK read it for itself and slept what was left until it, on a timer no person can end. Read against the
+  // platform's clock, a command on a clock of its own waited the floor, or the whole time again for a second answer naming the same time.
+  test("a time of day a failure of Cloudflare's own names is the rider's wait too: what is left until it on the command's clock, and the least once it passed", async () => {
+    const ran = await ridden(2, () => refusal(503, 971, "Service unavailable", { "retry-after": "Thu, 01 Jan 2026 00:00:30 GMT" }));
+
+    expect([ran.result, ran.asks, ran.slept, ran.told]).toEqual([ZONE, 3, [30_000, 1000], ["Cloudflare asked to wait. Retrying in 30 s", "Cloudflare asked to wait. Retrying in 1 s"]]);
   });
 
   // Drift: the wait is the command's own, so that Ctrl-C ends it. A rider that caught what the wait threw, or took the next call, would go on asking after the person stopped the command.
@@ -130,7 +152,28 @@ describe.each([
     Object.assign(account, { refuse: `POST /accounts/${ACCOUNT}/tokens`, refuseAs: { status: 429, code: 971 } });
     const thrown = await installer.install(none, read.where, login.value, "apply", reach, () => undefined).catch((error: unknown) => error);
     const last = world.asked.at(-1);
+    const creations = world.asked.filter((entry) => entry.method === "POST" && entry.path === `/accounts/${ACCOUNT}/tokens`).length;
 
-    expect([thrown, last?.method, last?.path]).toEqual([interrupted, "POST", `/accounts/${ACCOUNT}/tokens`]);
+    expect([thrown, last?.method, last?.path, creations]).toEqual([interrupted, "POST", `/accounts/${ACCOUNT}/tokens`, 1]);
+  });
+
+  // Drift: a key's making is sent once, by the rider too, but for a busy answer. One the rider made again after any wait Cloudflare asked for made a second token, whose id alone came back; the first stayed in
+  // the account, held by nothing.
+  test("a failure of Cloudflare's own that names a wait, on a key's making, is that key's answer: nothing waits, and no second token is made", async () => {
+    const read = installer.read({ flags: new Map([[flag, value]]), env: {} });
+    const login = parseLogin("owner@example.com");
+    const account: Account = { ...emptyAccount(), bindings: [], noWorker: true };
+    const world = await worldOf(account);
+    const creation = `/accounts/${ACCOUNT}/tokens`;
+    if (!read.ok || !login.ok) throw new Error("the test's place or login was refused");
+
+    const none = await installer.find(installer.token(TOKEN) as Token, read.where, world.reach, "install");
+    if (none.state !== "none") throw new Error(`the test's install could not start: ${none.state}`);
+
+    Object.assign(account, { refuse: `POST ${creation}`, refuseAs: { status: 503, code: 971 }, refuseAfter: 12 });
+    const made = await installer.install(none, read.where, login.value, "apply", world.reach, () => undefined);
+    const creations = world.asked.filter((entry) => entry.method === "POST" && entry.path === creation).map((entry) => (entry.body as { readonly name: string }).name);
+
+    expect([made.ok && made.ready, creations, world.slept, account.tokens]).toEqual([false, [INSTALL_OBJECTS.keyName, INSTALL_OBJECTS.uploadKeyName], [], []]);
   });
 });

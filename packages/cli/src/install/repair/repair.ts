@@ -8,57 +8,51 @@ import type { Token, Whole } from "../../../../core/src/install/installer";
 import { exitCode } from "../../commands/exit-codes";
 import type { Io } from "../../commands/records";
 import { askToken, askWhere, type Browser, givenToken, lookFor, STOPPED } from "../ask";
-import { runCommand, type Show, stopped } from "../ends";
-import type { Careful, InstallEnds, Next, Provider, Stop } from "../records";
-import { carefulOf, NEXT, placeOf, repairFor, rowWording, type Unsettled, updateWords, userOption } from "../report";
+import { type Retry, runCommand, type Show, stopped } from "../ends";
+import { after, render, STEP } from "../line/command";
+import type { InstallEnds, Line } from "../records";
+import { rowValue, rowWording, type Unsettled, withThen } from "../report";
+import { repairHelp } from "./help";
 import { parseRepair, REPAIR_COMMAND, type RepairPlan } from "./parse";
-import { foundWords, repairedLines, repairedValue, repairHelp, stopOf, unmended } from "./report";
+import { foundWords, repairedLines, repairedValue, stopOf, unmended } from "./report";
 
 /** What the look for an install is called while it runs. */
 const LOOKING = "Checking the account for an install";
 
-/** The careful choice the command takes. */
-const CAREFUL = ["--dry-run"] as const;
+/** The command as it is typed after `poplin`, and what runs it again: this line, with its update and its user. */
+const COMMAND = { name: REPAIR_COMMAND, again: (line: Line) => render(STEP.repair, line) } as const;
 
-/** A plan with every answer in: where the install is, and the token. */
+/** A plan with every answer in: where the install is, the token, and the line at that place. */
 interface Request {
   readonly plan: RepairPlan;
   readonly where: unknown;
   readonly token: Token;
+  readonly line: Line;
 }
 
-/**
- * The command as it is typed after `poplin`, what runs it again, and the careful choice it takes.
- *
- * @param update - whether the line asked for the newest release: the same command again asks for it too
- * @param repair - the way the line names a repair as a next step: `NEXT.repair` before its words are read, and then the way that keeps the user it was given to add
- */
-function commandOf(update: boolean, repair: typeof NEXT.repair): { readonly name: string; readonly again: (provider: Provider | undefined, careful: readonly Careful[], place: readonly string[]) => Next; readonly careful: readonly Careful[] } {
-  return { name: REPAIR_COMMAND, again: (_provider, careful, place) => repair("this", careful, [...updateWords(update), ...place]), careful: CAREFUL };
-}
-
-/** Bring a plan to a request: read the token that is piped, or ask for each answer the plan lacks. A stop holds the place the run knew by then. `secrets` takes a secret reply, so no later line shows it. */
-async function settled(plan: RepairPlan, ends: InstallEnds, browser: Browser, secrets: Set<string>): Promise<Request | Unsettled> {
+/** Bring a plan to a request: read the token that is piped, or ask for each answer the plan lacks. A stop holds the line at the place the run knew by then. `secrets` takes a secret reply, so no later line shows it. */
+async function settled(plan: RepairPlan, line: Line, ends: InstallEnds, browser: Browser, secrets: Set<string>): Promise<Request | Unsettled> {
   if (plan.asking === "never") {
     const token = await givenToken(plan.token, plan.provider, ends.input);
 
-    return typeof token === "object" ? { stop: token, place: placeOf(plan.provider, plan.where) } : { plan, where: plan.where, token };
+    return typeof token === "object" ? { stop: token, line } : { plan, where: plan.where, token, line };
   }
 
-  const where = plan.where.known ? plan.where : await askWhere(plan.where.open, ends.screen, secrets);
-  if (where === undefined) return { stop: STOPPED, place: [] };
+  const where = plan.where.known ? plan.where : await askWhere(plan.where.open, ends.screen, secrets, plan.where.at);
+  if ("ended" in where) return { stop: STOPPED, line: { ...line, at: where.at } };
 
+  const at = { ...line, at: where.where };
   const token = plan.token ?? (await askToken({ provider: plan.provider, where: where.where, work: "repair", rights: plan.rights }, ends.screen, browser));
 
-  return token === undefined ? { stop: STOPPED, place: placeOf(plan.provider, where.where) } : { plan, where: where.where, token };
+  return token === undefined ? { stop: STOPPED, line: at } : { plan, where: where.where, token, line: at };
 }
 
 /**
  * Look for the install with the token; a token that shows more than one place is asked which.
  *
- * @returns the whole install and the place it was found at, or why there is none to repair
+ * @returns the whole install and the place it was found at; or why there is none to repair, with the line at the place the run knew by then, which a stop's next step carries
  */
-async function look(request: Request, ends: InstallEnds, show: Show, repair: typeof NEXT.repair, secrets: Set<string>): Promise<{ readonly found: Whole<unknown>; readonly where: unknown } | Stop> {
+async function look(request: Request, ends: InstallEnds, show: Show, secrets: Set<string>, placed: (where: unknown) => void): Promise<{ readonly found: Whole<unknown>; readonly where: unknown } | Unsettled> {
   const { plan, token, where } = request;
   const looked = await lookFor(
     { provider: plan.provider, token, where, asking: plan.asking, work: "repair" },
@@ -68,42 +62,62 @@ async function look(request: Request, ends: InstallEnds, show: Show, repair: typ
       found: (found) => {
         if (found.state === "whole") show.line("note", foundWords(found));
       },
+      placed,
     },
     secrets,
   );
-  if ("problem" in looked) return looked;
+  const line = { ...request.line, at: looked.where };
+  if ("stop" in looked) return { stop: looked.stop, line };
 
-  return looked.found.state === "whole" ? { found: looked.found, where: looked.where } : stopOf(looked.found, plan.provider, carefulOf(plan.run), placeOf(plan.provider, looked.where), plan.update, repair);
+  if (looked.found.state === "whole") return { found: looked.found, where: looked.where };
+
+  return { stop: stopOf(looked.found, line), line };
 }
 
 /** Settle a plan's open answers, find the install, and mend it or say what a run would change. The token is hidden from the moment it is read. */
-async function planned(plan: RepairPlan, io: Io, ends: InstallEnds, show: Show, secrets: Set<string>): Promise<number> {
+async function planned({ plan, line }: { readonly plan: RepairPlan; readonly line: Line }, io: Io, ends: InstallEnds, show: Show, secrets: Set<string>, retry: Retry): Promise<number> {
   const { provider, run, update } = plan;
-  const user = userOption(plan.addUser, io.machine.platform);
-  const repair = repairFor(user);
-  const line = { command: commandOf(update, repair), careful: carefulOf(run), provider, run };
-  const request = await settled(plan, ends, io, secrets);
-  if ("stop" in request) return stopped(request.stop, show, { ...line, place: request.place });
+  const command = { command: COMMAND, progress: { run } };
+  const request = await settled(plan, line, ends, io, secrets);
+  if ("stop" in request) return stopped(request.stop, show, { ...command, line: request.line });
 
   secrets.add(request.token);
-  const at = { ...line, place: placeOf(provider, request.where) };
-  const ground = await look(request, ends, show, repair, secrets);
-  if ("problem" in ground) return stopped(ground, show, at);
+  // The run keeps `retry` at the latest place it resolved, a person's answer to the account question included: a stop from outside its steps names the repair again there, with the user of the line.
+  const placed = (where: unknown): Line => {
+    const at = { ...request.line, at: where };
+    retry.line = at;
+    retry.progress ??= { run };
+
+    return at;
+  };
+  placed(request.where);
+  const ground = await look(request, ends, show, secrets, placed);
+  if ("stop" in ground) return stopped(ground.stop, show, { ...command, line: ground.line });
+
+  // The place the look settled on: every step named from here carries it.
+  const at = placed(ground.where);
 
   const doing = run === "dry-run" ? "Planning the repair" : "Repairing the install";
   show.working(doing);
 
   const worded = rowWording(run);
-  const repaired = await provider.repair(ground.found, ground.where, { run, update, addUser: plan.addUser }, ends.reach, (row) => {
+  // A row that says to run something after names this line's repair, at the place of the run with its choices and its user.
+  const thenWorded = withThen((then) => after(then, at));
+  const rows: Record<string, unknown>[] = [];
+  retry.progress = { run, rows };
+  const mended = await provider.repair(ground.found, ground.where, { run, update, addUser: plan.addUser, rotate: true }, ends.reach, (said) => {
+    const row = thenWorded(said);
+    rows.push(rowValue(row, run));
     const { tone, text, hang } = worded(row);
     show.line(tone, text, hang);
     show.working(doing);
   });
-  if (!repaired.ok) return stopped(unmended(repaired, at.careful, at.place, update, user.words, repair), show, at);
+  if (!mended.ok) return stopped(unmended(mended, at), show, { ...command, line: at });
 
-  for (const line of repairedLines(repaired, run)) show.line(line.tone, line.text);
+  const repaired = { ...mended, rows: mended.rows.map(thenWorded) };
+  for (const shown of repairedLines(repaired, run, at)) show.line(shown.tone, shown.text);
 
-  show.value(repairedValue(repaired, run, ground.found, { words: [...updateWords(update), ...at.place], repair }));
+  show.value(repairedValue(repaired, run, ground.found, at));
 
   return exitCode({ kind: repaired.ready ? "done" : "failed" });
 }
@@ -116,5 +130,5 @@ async function planned(plan: RepairPlan, io: Io, ends: InstallEnds, show: Show, 
  * @returns the exit code: 0 nothing is left undone, or a dry run says a run would leave nothing; 1 something is, or would be, or no whole install is there; 2 written wrong or an answer missing; 5 no answer. Nothing throws
  */
 export function runRepair(words: readonly string[], io: Io, ends: InstallEnds): Promise<number> {
-  return runCommand({ ...commandOf(words.includes("--update"), NEXT.repair), parse: parseRepair, help: repairHelp, json: (plan) => plan.json, run: planned }, words, io, ends);
+  return runCommand({ ...COMMAND, parse: parseRepair, help: repairHelp, json: (plan) => plan.json, run: planned }, words, io, ends);
 }

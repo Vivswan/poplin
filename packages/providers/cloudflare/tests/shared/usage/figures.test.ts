@@ -88,7 +88,7 @@ const FIGURES_OF: Readonly<Record<string, readonly (keyof typeof FIGURES)[]>> = 
 
 /** What every reading is made with. */
 function asking(connection: Parameters<Parameters<typeof withFake>[1]>[0]): Parameters<typeof readFigures>[0] {
-  return { key: { connection }, accountId: ACCOUNT, workflow: WORKFLOW };
+  return { key: { connection }, accountId: ACCOUNT, workflow: WORKFLOW, bucket: true };
 }
 
 /** The dataset a question asks for: the one its query names, or the list of the running jobs. */
@@ -126,6 +126,21 @@ function answer(asked: Asked, missing: readonly string[] = []): Response {
 }
 
 describe("Cloudflare's own figures of an account", () => {
+  // Drift: an install whose files are in a bucket of the person's own has no bucket at Cloudflare. A question about one would show another bucket's figures, or none, and spend two of the invocation's calls on it.
+  test("an install whose files are in a bucket of the person's own asks neither question of the storage, and shows no figure of it", async () => {
+    await withFake(
+      (asked) => answer(asked),
+      async (connection, asked) => {
+        const figures = await readFigures({ ...asking(connection), bucket: false }, NOW);
+
+        expect([figures, asked.map(datasetOf).sort()]).toEqual([
+          { ok: true, value: without(["r2StorageAdaptiveGroups", "r2OperationsAdaptiveGroups"]) },
+          [RUNNING, "d1AnalyticsAdaptiveGroups", "d1StorageAdaptiveGroups", "workersInvocationsAdaptive", "workflowsAdaptiveGroups"].sort(),
+        ]);
+      },
+    );
+  });
+
   // Drift: each figure is a sum over an account's Workers, databases, and buckets, in the UTC day or month.
   // A sum over one group, an operation billed in the wrong class, a heartbeat counted as a job, microseconds shown as milliseconds, or a local day would show a figure Cloudflare's own page does not.
   test("seven questions, each with the kept key and the account, come to the day's requests, errors, rows and jobs, the sizes, the month's storage calls by class, and the jobs running", async () => {
@@ -199,7 +214,7 @@ describe("Cloudflare's own figures of an account", () => {
     await withFake(
       (asked) => answer(asked),
       async (_connection, asked) => {
-        expect([await readFigures({ key: undefined, accountId: ACCOUNT, workflow: WORKFLOW }, NOW), asked.length]).toEqual([{ ok: false, refusal: "no_key" }, 0]);
+        expect([await readFigures({ key: undefined, accountId: ACCOUNT, workflow: WORKFLOW, bucket: true }, NOW), asked.length]).toEqual([{ ok: false, refusal: "no_key" }, 0]);
       },
     );
   });

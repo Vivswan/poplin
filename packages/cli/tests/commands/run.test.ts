@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
 import type { Code } from "../../../app/src/api/respond";
+import { AFTER_STOP_MS, LAST_WORDS_MS } from "../../../core/src/install/installer";
 import type { Login as Email } from "../../../core/src/auth/logins";
 import { OWN_SCHEMA } from "../../../core/src/database/open";
 import { answered, INSTALL_VERSION, NOW, ORIGIN } from "../../../app/tests/api/support/install";
@@ -157,7 +158,7 @@ describe("run", () => {
     [SITE, "LABEL", ["GET /api/sites/LABEL"]],
     [SITE, "notes", ["GET /api/sites/notes"]],
     [PATHS, "https://private.example.net/LABEL/", ["GET /api/whoami", "GET /api/sites/LABEL"]],
-    [PATHS, "sites.example.net/ID/pages/1.html?x=1#top", ["GET /api/whoami", "GET /api/sites/ID"]],
+    [PATHS, "'sites.example.net/ID/pages/1.html?x=1#top'", ["GET /api/whoami", "GET /api/sites/ID"]],
     [PATHS, "https://sites.example.net/notes/guide", ["GET /api/whoami", "GET /api/sites/notes"]],
     [PATHS, "LABEL", ["GET /api/sites/LABEL"]],
     [PAGE, "https://notes-site.example.com/", "https://poplin.example.com"],
@@ -235,7 +236,7 @@ describe("run", () => {
     const byPublicName = (await bench.run("show docs")).out;
     bench.sent.length = 0;
 
-    const typed = [`https://${label}-p-poplin.example.com/pages/1.html?x=1#top`, `${label}-u-poplin.example.com/`, `"<https://${label}-u-poplin.EXAMPLE.com./>"`, `${label}-p-poplin`];
+    const typed = [`'https://${label}-p-poplin.example.com/pages/1.html?x=1#top'`, `${label}-u-poplin.example.com/`, `"<https://${label}-u-poplin.EXAMPLE.com./>"`, `${label}-p-poplin`];
     for (const address of typed) expect((await bench.run(`show ${address}`)).out).toEqual(shown);
 
     expect((await bench.run("show https://docs-page.example.com/guide")).out).toEqual(byPublicName);
@@ -976,4 +977,9 @@ describe("run", () => {
     expect(echoed.err[0]).toBe("Invalid argument: Bearer [token]");
     expect(JSON.stringify(jsonOf(echoed))).not.toContain(token);
   });
+});
+
+// Drift: the cleanup a step makes after a stop was bounded by the whole time the process gives a stopped command, so a cleanup that stalled let the process end before the command reported anything.
+test("a step after a stop is bounded well inside the time a stopped command has, with two seconds left to report after the two calls that give an upload up", () => {
+  expect([AFTER_STOP_MS < LAST_WORDS_MS, LAST_WORDS_MS - 2 * AFTER_STOP_MS]).toEqual([true, 2000]);
 });

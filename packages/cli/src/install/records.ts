@@ -6,7 +6,7 @@
 // A provider is held as it was loaded and never looked into: its own answer of where the install goes, and what it found with a token, are its own.
 
 import type { Login } from "../../../core/src/auth/logins";
-import type { Blocked, Installer, Question, Reach, Token } from "../../../core/src/install/installer";
+import type { Blocked, Installer, Questions, Reach, Then, Token } from "../../../core/src/install/installer";
 import type { Screen } from "../local/screen";
 
 /** A provider whose own answers the command holds and never reads. */
@@ -40,17 +40,21 @@ export interface Missing {
   readonly give: string;
 }
 
+/** Where the install is, as a run on a terminal carries it: the provider's own answer, or the questions still open with what the line gave beside them (`at`). */
+export type Known = { readonly known: true; readonly where: unknown } | { readonly known: false; readonly open: Questions<unknown>; readonly at?: unknown };
+
 /**
  * The command line, read. A run that asks nothing holds every answer; one on a terminal holds each answer given, and asks for the rest.
  *
- * `where` on a terminal is the provider's own answer, or the questions it still has. `token` there is the one the variable held, and `rights` what a person is asked to make one with.
+ * `where` on a terminal is the provider's own answer, or the questions it still has, with the place itself beside them (`at`) where every question is of something else, such as a key.
+ * `token` there is the one the variable held, and `rights` what a person is asked to make one with.
  */
 export type Plan = { readonly provider: Provider; readonly json: boolean } & (
   | { readonly asking: "never"; readonly mode: InstallMode<never>; readonly where: unknown; readonly login: Login; readonly token: GivenToken }
   | {
       readonly asking: "terminal";
       readonly mode: InstallMode<"ask">;
-      readonly where: { readonly known: true; readonly where: unknown } | { readonly known: false; readonly open: readonly Question<unknown>[] };
+      readonly where: Known;
       readonly login: Login | undefined;
       readonly token: Token | undefined;
       readonly rights: Rights;
@@ -58,23 +62,70 @@ export type Plan = { readonly provider: Provider; readonly json: boolean } & (
 );
 
 /** Everything a run needs, each answer checked where it was read. */
-export type InstallRequest = { readonly provider: Provider; readonly json: boolean; readonly where: unknown; readonly login: Login; readonly token: Token } & Asking;
+export type InstallRequest = { readonly provider: Provider; readonly json: boolean; readonly where: unknown; readonly login: Login; readonly token: Token; readonly line: Line } & Asking;
 
 /**
  * What to run after a command ended: the step as one word for a program, and its command line.
  *
- * The line holds the place the run knows, so it runs as written where nothing can be asked, and no other answer of the line before it: no token, no account, no proof, no consent. It keeps each careful choice of that line where the same command goes on.
- * A stop that says the install is at another place holds none, or the place its own sentence names, as after a repair on an install that was started for another place. A consent, as `--adopt` is, is never on the line: a person adds it.
+ * The line holds the place the run knows, so it runs as written where nothing can be asked, and no other answer of the line before it: no token, no proof, no consent; the account and an install's subdomain where the line chose them,
+ * since the next run's environment holds the rest. It keeps each careful choice of that line where the same command goes on.
+ * A stop that says the install is at another place carries that place, as the provider's sentence names it, so the command goes on there. A consent, as `--adopt` is, is never on the line: a person adds it.
  * `install`, `repair`, and `uninstall` are the three commands; `login` logs a computer in to an install that is whole; `none` is an end with nothing left to run.
  * `add` is an option the line leaves out, which a person adds by hand: the user of a repair, on Windows, where the email holds a character one of its shells gives a meaning.
  */
-export type Next = { readonly step: "install" | "repair" | "uninstall" | "login"; readonly command: string; readonly add?: string } | { readonly step: "none"; readonly command: null };
+export type Next =
+  | { readonly step: "install"; readonly command: string }
+  | { readonly step: "repair"; readonly command: string; readonly add?: string }
+  | { readonly step: "uninstall"; readonly command: string }
+  | { readonly step: "login"; readonly command: string }
+  | { readonly step: "none"; readonly command: null };
 
-/** A choice of a line that makes its run do less: keep the data, or change nothing. A line that goes on without it would remove or change what the line before left alone. */
-export type Careful = "--keep-data" | "--dry-run";
+/** A step that is a command to run: every step but the end with nothing left. */
+export type Commanded = Exclude<Next, { readonly step: "none" }>;
 
-/** Whether an install that is there needs mending, as a repair's dry run read it; `unread` where the provider refused that read, with the sentence it refused in. */
-type Mending = { readonly mend: "nothing" | "something" } | { readonly mend: "unread"; readonly unread: string };
+/**
+ * A command's line as the parser read it once: what every command named next keeps of it. The one writer of a command line takes it, and nothing else.
+ *
+ * `provider` is the one the line named, or the only one the package carries; `undefined` where the package carries several and the line named none, or where the build carries none.
+ * `several` is whether the package carries more than one provider: a repair's line must name its provider then, and so does the repair a run names.
+ * `at` is the place as the provider read it, whole or as far as the line gave it; `undefined` where it gave none. A run that resolves the place at a question carries the line on with it.
+ * `dryRun`, `keepData`, and `update` are the line's choices that make a run do less, or more: each command named next keeps the ones it takes.
+ * `user` is the person a repair lets in. The first user of an install's line is none of this, until the run that did not use that person names the repair that lets them in.
+ * `platform` is the machine's `process.platform`, which says how the user is written for its shell.
+ */
+export interface Line {
+  readonly provider: Provider | undefined;
+  readonly several: boolean;
+  readonly at: unknown;
+  readonly dryRun: boolean;
+  readonly keepData: boolean;
+  readonly update: boolean;
+  readonly user: Login | undefined;
+  readonly platform: string;
+}
+
+/**
+ * A step a run names, which the writer renders from a line: the install, by this poplin or the newest, with the consent to adopt where the sentence names it, and worded as a repair's line is where no record establishes the storage;
+ * the repair, by this poplin, the newest, or the one of a version; the removal; the login at an address; or the end with nothing left to run.
+ */
+export type Step =
+  | { readonly kind: "install"; readonly poplin?: "newest" | undefined; readonly adopt?: true; readonly wording?: "repair" }
+  | { readonly kind: "repair"; readonly poplin?: Then["poplin"] }
+  | { readonly kind: "uninstall" }
+  | { readonly kind: "login"; readonly address: string }
+  | { readonly kind: "none" };
+
+/** What runs a command again: the command's own step, from the line as the run has it by then. */
+export type Again = (line: Line) => Commanded;
+
+/**
+ * What an install that stands needs, with the step beside it: nothing, and the login is the step; something a repair would change, and that repair is; or a check that could not read it, with the provider's words, and
+ * the repair after the refusal is.
+ */
+type Mending =
+  | { readonly mend: "nothing"; readonly next: Extract<Next, { readonly step: "login" }> }
+  | { readonly mend: "something"; readonly next: Extract<Next, { readonly step: "repair" }> }
+  | { readonly mend: "unread"; readonly unread: string; readonly next: Extract<Next, { readonly step: "repair" }> };
 
 /**
  * Why a command stopped before its work was done. `exit` is the command's exit code.
@@ -89,27 +140,38 @@ export type Stop =
   | { readonly problem: "usage"; readonly exit: 2; readonly lines: readonly string[] }
   | { readonly problem: "missing_answer"; readonly exit: 2; readonly missing: readonly Missing[] }
   | { readonly problem: "no_provider"; readonly exit: 1; readonly lines: readonly string[] }
-  | ({ readonly problem: "already_installed"; readonly exit: 1; readonly version: string | undefined; readonly address: string; readonly newest: string | undefined; readonly next: Next } & Mending)
-  | { readonly problem: "no_install" | "unfinished" | "another_version"; readonly exit: 1; readonly words: string; readonly next: Next }
-  | { readonly problem: "leftover"; readonly exit: 1; readonly words: string; readonly address: string }
-  | { readonly problem: "name_held"; readonly exit: 1; readonly words: string; readonly address: string; readonly next: Next }
+  | ({
+      readonly problem: "already_installed";
+      readonly exit: 1;
+      readonly version: string | undefined;
+      readonly address: string;
+      readonly newest: string | undefined;
+      readonly remove: Extract<Next, { readonly step: "uninstall" }>;
+    } & Mending)
+  | { readonly problem: "no_install"; readonly exit: 1; readonly words: string; readonly next: Next }
+  | { readonly problem: "unfinished"; readonly exit: 1; readonly words: string; readonly next: Extract<Next, { readonly step: "install" }> }
+  | { readonly problem: "another_version"; readonly exit: 1; readonly words: string; readonly next: Extract<Next, { readonly step: "repair" }> }
+  | { readonly problem: "leftover"; readonly exit: 1; readonly words: string; readonly address?: string }
+  | { readonly problem: "name_held"; readonly exit: 1; readonly words: string; readonly address: string; readonly next: Commanded }
   | { readonly problem: "blocked"; readonly exit: 1; readonly blocked: readonly Blocked[] }
-  | { readonly problem: "token_refused" | "no_domain" | "answer_refused" | "stopped" | "crashed" | "other_place" | "not_confirmed" | "changed"; readonly exit: 1; readonly words: string }
+  | { readonly problem: "token_refused" | "no_domain" | "answer_refused" | "stopped" | "crashed" | "not_confirmed" | "changed"; readonly exit: 1; readonly words: string }
+  | { readonly problem: "other_place"; readonly exit: 1; readonly words: string; readonly next: Commanded }
   | { readonly problem: "unreachable"; readonly exit: 5; readonly words: string };
 
 /**
- * What the words after an install command ask for: the help, the version, the list of providers, a refusal, or the command's plan to run.
+ * What the words after an install command ask for: the help, the version, the list of providers, a refusal, or the command's plan to run; each but the help and the version with the line as it was read,
+ * and whether it asked for the one JSON value, which a plan carries itself.
  *
  * `pick` is a line on a terminal that names no provider: `named` reads the same line for the provider the person chose.
- * A `stop` holds the provider the line that goes on from it names: the one it names as its subcommand, or the only one the package carries; `undefined` where neither says which.
+ * A `stop`'s line holds the provider the line that goes on from it names, the one it names or the only one the package carries, and every choice the line gave.
  */
 export type Parsed<Planned> =
   | { readonly kind: "help"; readonly provider: Provider | undefined }
   | { readonly kind: "version" }
-  | { readonly kind: "list"; readonly json: boolean }
-  | { readonly kind: "pick"; readonly json: false; readonly named: (provider: Provider) => Parsed<Planned> }
-  | { readonly kind: "stop"; readonly stop: Stop; readonly json: boolean; readonly provider: Provider | undefined }
-  | { readonly kind: "plan"; readonly plan: Planned };
+  | { readonly kind: "list"; readonly json: boolean; readonly line: Line }
+  | { readonly kind: "pick"; readonly json: false; readonly line: Line; readonly named: (provider: Provider) => Parsed<Planned> }
+  | { readonly kind: "stop"; readonly stop: Stop; readonly json: boolean; readonly line: Line }
+  | { readonly kind: "plan"; readonly plan: Planned; readonly line: Line };
 
 /** What the words after `poplin install` ask for. */
 export type ParsedInstall = Parsed<Plan>;

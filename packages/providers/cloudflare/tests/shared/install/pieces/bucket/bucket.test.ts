@@ -2,9 +2,11 @@
 // Without these an install could make a second bucket beside poplin's, take a bucket of a longer name for it, change something in a run that was only to read, or fail on a name Cloudflare frees a minute later.
 
 import { expect, test } from "bun:test";
+import { riderOf } from "../../../../../src/shared/install/first/waits";
 import { planBucket, syncBucket } from "../../../../../src/shared/install/pieces/bucket/bucket";
 import { withFake } from "../../support/fake-cloudflare";
 import { ACCOUNT, type Account, answer, emptyAccount, TOKEN } from "../../support/fake-install";
+import { refusal } from "../../support/replies";
 
 /** The call that makes a bucket. */
 const CREATE = `POST /accounts/${ACCOUNT}/r2/buckets`;
@@ -27,8 +29,14 @@ interface Outcome {
   readonly trace: string[];
 }
 
+/** How a sync is run: `ridden`, through a connection with a rider, as an install's is; `first` answers an ask before the account does, where it answers at all. */
+interface Running {
+  readonly ridden?: true;
+  readonly first?: (asked: { readonly method: string; readonly path: string }) => Response | undefined;
+}
+
 /** Run a sync against an account at the fake API, on a clock that takes no time. */
-async function synced(account: Account, mode: "plan" | "apply"): Promise<Outcome> {
+async function synced(account: Account, mode: "plan" | "apply", running: Running = {}): Promise<Outcome> {
   let result: Awaited<ReturnType<typeof syncBucket>> | undefined;
   const trace: string[] = [];
   const sleep = async (milliseconds: number, why?: string): Promise<void> => void trace.push(`wait ${milliseconds}: ${why}`);
@@ -37,10 +45,10 @@ async function synced(account: Account, mode: "plan" | "apply"): Promise<Outcome
     (asked) => {
       if (asked.method !== "GET") trace.push(`${asked.method} ${asked.path} ${JSON.stringify(asked.body)}`);
 
-      return answer(account, asked);
+      return running.first?.(asked) ?? answer(account, asked);
     },
     async (connection) => {
-      result = await syncBucket({ ...connection, key: TOKEN, sleep }, ACCOUNT, mode);
+      result = await syncBucket({ ...connection, key: TOKEN, sleep, ...(running.ridden === true ? { ride: riderOf(sleep) } : {}) }, ACCOUNT, mode);
     },
   );
   if (result === undefined) throw new Error("the sync did not run");
@@ -97,4 +105,29 @@ test.each([
   const { synced: done, trace } = await synced({ ...emptyAccount(), refuse: CREATE, refuseAs }, "apply");
 
   expect([trace, done]).toMatchObject([[CREATED], { ok: false, status: refuseAs.status, errors: [{ code: refuseAs.code }] }]);
+});
+
+// Drift: a conflict that names a wait was read as a busy answer. A rider waited the time it named and sent the create again: the held name lost its own wait, and another code its refusal, which says what to mend.
+test.each([
+  ["the held name: its own wait of 15 s, not the 12 s named", { refuseAs: NAME_HELD, refuseTimes: 1 }, [CREATED, WAITED, CREATED], { ok: true, report: { created: ["poplin-sites"] } }],
+  ["another code: its refusal, and no wait", { refuseAs: { status: 409, code: 10004 } }, [CREATED], { ok: false, status: 409, errors: [{ code: 10004 }] }],
+])("a conflict that names a wait is the create's own, through a rider too, for %s", async (_what, refusing, trace, outcome) => {
+  const { synced: done, trace: traced } = await synced({ ...emptyAccount(), refuse: CREATE, refuseAfter: 12, ...refusing }, "apply", { ridden: true });
+
+  expect([traced, done]).toMatchObject([trace, outcome]);
+});
+
+// Drift: the handled status's connection took every answer naming a wait from the SDK, on a connection with no rider to wait it out: a create answered 503 with a wait, then taken, failed at the first answer.
+test("a failure of Cloudflare's own that names a wait, on a connection without a rider, is still tried again by the SDK: the create is taken on the second sending", async () => {
+  let answered = false;
+  const first = (asked: { readonly method: string }): Response | undefined => {
+    if (asked.method !== "POST" || answered) return undefined;
+    answered = true;
+
+    return refusal(503, 971, "Service unavailable", { "retry-after-ms": "1" });
+  };
+  const account = emptyAccount();
+  const { synced: done, trace } = await synced(account, "apply", { first });
+
+  expect([trace, done.ok && done.report.created, account.buckets]).toEqual([[CREATED, CREATED], ["poplin-sites"], [{ name: "poplin-sites" }]]);
 });

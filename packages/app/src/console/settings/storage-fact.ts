@@ -12,6 +12,15 @@ function hostOf(endpoint: string): string {
 }
 
 /**
+ * Name a bucket of the person's own as every screen and every command's row does.
+ *
+ * @returns its name, the host of its endpoint, and its folder: `my-bucket at s3.example.com, under poplin/`
+ */
+export function bucketText(bucket: { readonly bucket: string; readonly endpoint: string; readonly prefix: string }): string {
+  return `${bucket.bucket} at ${hostOf(bucket.endpoint)}, under ${bucket.prefix}`;
+}
+
+/**
  * Word the fact as the row says it.
  *
  * @returns one line: for an own bucket its name, its host, its prefix, and whether an upload's files go to it straight or through the install; for the host's bucket its name
@@ -19,7 +28,5 @@ function hostOf(endpoint: string): string {
 export function storageText(fact: StorageFact): string {
   if (fact.kind === "provider-bucket") return `${fact.bucket}, made by the install`;
 
-  const uploads = fact.direct_uploads ? "uploads straight to it" : "uploads through the install";
-
-  return `${fact.bucket} at ${hostOf(fact.endpoint)}, under ${fact.prefix}, ${uploads}`;
+  return `${bucketText(fact)}, ${fact.direct_uploads ? "uploads straight to it" : "uploads through the install"}`;
 }

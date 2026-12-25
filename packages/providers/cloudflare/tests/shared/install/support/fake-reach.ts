@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { OWN_SCHEMA } from "@poplin/core/src/database/open";
 import type { Reach } from "@poplin/core/src/install/installer";
+import { type FakeS3, fakeS3 } from "@poplin/core/tests/storage/support/fake-s3";
+import type { Where } from "../../../../src/shared/install/first/find";
 import { releaseDigest } from "@poplin/core/src/records/release";
 import { bundleManifest, MAP_FILE, MODULE_FILE } from "../../../../src/shared/release/publish/bundle-manifest";
 import { bundleAsset, MANIFEST_FILE } from "../../../../src/shared/release/publish/release-source";
@@ -36,6 +38,12 @@ interface Meets {
 
   /** Older versions the website names beside the release, each with the schema it states. */
   readonly older?: Readonly<Record<string, number>>;
+
+  /** A bucket of the person's own at the origins it answers at, the endpoint for the path addressing and the bucket's own host for the host addressing, answering every request sent to it; absent for a run whose files go to R2. */
+  readonly bucket?: { readonly origins: readonly string[]; readonly fetch: (request: Request) => Promise<Response> };
+
+  /** Bindings the release's manifest keeps beside the install's own, which this code has no first value for: a release no upload of this code places. */
+  readonly kept?: readonly string[];
 }
 
 /** A stand-in world: the reach to hand a run, every call it sent to Cloudflare, every other address it asked, each wait it asked for, in milliseconds, none of which takes time, and the line of each wait that had one. */
@@ -48,9 +56,9 @@ interface World {
 }
 
 /** The files of the release, by the last part of the address each is fetched at. */
-async function published(meets: Pick<Meets, "schema" | "older">): Promise<Readonly<Record<string, string | Uint8Array<ArrayBuffer>>>> {
+async function published(meets: Pick<Meets, "schema" | "older" | "kept">): Promise<Readonly<Record<string, string | Uint8Array<ArrayBuffer>>>> {
   const schema = meets.schema ?? OWN_SCHEMA;
-  const manifest = await bundleManifest({ version: RELEASE, schema, config: CONFIG, files: BUILT });
+  const manifest = keeping(await bundleManifest({ version: RELEASE, schema, config: CONFIG, files: BUILT }), meets.kept ?? []);
   const older = Object.entries(meets.older ?? {}).map(([version, stated]) => [version, { bundle: "0".repeat(64), schema: stated }]);
   const pins = { ...Object.fromEntries(older), [RELEASE]: { bundle: await releaseDigest(new TextEncoder().encode(manifest)), schema } };
 
@@ -60,6 +68,15 @@ async function published(meets: Pick<Meets, "schema" | "older">): Promise<Readon
     [bundleAsset(RELEASE, MODULE_FILE)]: BUILT[MODULE_FILE],
     [bundleAsset(RELEASE, MAP_FILE)]: BUILT[MAP_FILE],
   };
+}
+
+/** The manifest with bindings kept beside its own, as a release of a newer poplin states them. */
+function keeping(manifest: string, kept: readonly string[]): string {
+  if (kept.length === 0) return manifest;
+
+  const stated = JSON.parse(manifest) as { readonly deploy: { readonly bindings: readonly unknown[] } };
+
+  return JSON.stringify({ ...stated, deploy: { ...stated.deploy, bindings: [...stated.deploy.bindings, ...kept.map((name) => ({ name, kind: "kept" }))] } });
 }
 
 /**
@@ -74,6 +91,11 @@ export async function worldOf(account: Account, meets: Meets = {}): Promise<Worl
   const fetched: string[] = [];
   const slept: number[] = [];
 
+  const fileAt = (address: string): Response => {
+    const file = files[address.slice(address.lastIndexOf("/") + 1)];
+
+    return meets.website?.(address) ?? (file === undefined ? new Response("no such file", { status: 404 }) : new Response(file));
+  };
   const fetch: Reach["fetch"] = async (input, init) => {
     const address = input instanceof Request ? input.url : String(input);
     // The SDK asks its `fetch` once what a form is sent as.
@@ -82,16 +104,23 @@ export async function worldOf(account: Account, meets: Meets = {}): Promise<Worl
     if (address.startsWith(API)) {
       const request = new Request(input, init);
       const url = new URL(request.url);
-      const entry = { method: request.method, path: `${url.pathname.slice(new URL(API).pathname.length)}${url.search}`, key: request.headers.get("authorization"), body: await bodyOf(request) };
+      const entry = {
+        method: request.method,
+        path: `${url.pathname.slice(new URL(API).pathname.length)}${url.search}`,
+        key: request.headers.get("authorization"),
+        body: await bodyOf(request),
+        jurisdiction: request.headers.get("cf-r2-jurisdiction") ?? undefined,
+      };
       asked.push(entry);
 
       return account.store !== undefined && QUERY_ROUTE.test(url.pathname) ? answerQuery(account, entry) : answer(account, entry);
     }
 
-    fetched.push(address);
-    const file = files[address.slice(address.lastIndexOf("/") + 1)];
+    if (meets.bucket?.origins.some((origin) => address.startsWith(`${origin}/`)) === true) return meets.bucket.fetch(new Request(input, init));
 
-    return meets.website?.(address) ?? (file === undefined ? new Response("no such file", { status: 404 }) : new Response(file));
+    fetched.push(address);
+
+    return fileAt(address);
   };
 
   const told: string[] = [];
@@ -100,5 +129,38 @@ export async function worldOf(account: Account, meets: Meets = {}): Promise<Worl
     if (why !== undefined) told.push(why);
   };
 
-  return { asked, fetched, slept, told, reach: { fetch, now: () => 0, sleep } };
+  return { asked, fetched, slept, told, reach: { fetch, fetchDespiteStop: fetch, stopped: new AbortController().signal, now: () => 0, sleep } };
+}
+
+/**
+ * A bucket of the person's own in memory, taking the key given, and the world's hook that sends the bucket's requests to it: the look and the probe reach it as a bucket of the S3 API.
+ *
+ * @param key - the key the bucket takes; one that differs from the install's makes a bucket that refuses the install
+ */
+export function ownBucketOf(bucket: { readonly bucket: string; readonly endpoint: string; readonly region: string }, key: { readonly id: string; readonly secret: string }): { readonly fake: FakeS3; readonly meets: Pick<Meets, "bucket"> } {
+  const fake = fakeS3({ accessKeyId: key.id, secret: key.secret, region: bucket.region }, bucket.bucket, () => 0);
+  const endpoint = new URL(bucket.endpoint);
+
+  return { fake, meets: { bucket: { origins: [bucket.endpoint, `${endpoint.protocol}//${bucket.bucket}.${endpoint.host}`], fetch: (request) => fake.fetch(request) } } };
+}
+
+/** The key a request of either addressing names: the whole path under the bucket's own host, else the path after the bucket's name. */
+function keyOf(bucket: string, request: Request): string {
+  const url = new URL(request.url);
+
+  return decodeURIComponent(url.hostname.startsWith(`${bucket}.`) ? url.pathname.slice(1) : url.pathname.slice(`/${bucket}/`.length));
+}
+
+/** A lax bucket's answer to a write: the object kept under its key whatever the hash or the key's standing, as such a bucket keeps it, so that a read of it finds it. */
+export function laxTaken(fake: FakeS3, bucket: string, request: Request): Response {
+  fake.objects.set(keyOf(bucket, request), { bytes: new Uint8Array(1), type: null, etag: '"lax"', sha256: undefined });
+
+  return new Response(null, { status: 200, headers: { ETag: '"lax"' } });
+}
+
+/** What a world meets for a place: a bucket of the person's own in memory, taking the place's key, where the install goes to one; nothing where it goes to R2. */
+export function bucketOf(where: Pick<Where, "storage" | "storageKey">): Pick<Meets, "bucket"> {
+  if (where.storage.kind !== "s3" || where.storageKey === undefined) return {};
+
+  return ownBucketOf(where.storage.bucket, where.storageKey).meets;
 }

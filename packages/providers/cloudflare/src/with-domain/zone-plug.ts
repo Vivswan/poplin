@@ -3,6 +3,7 @@
 //   token -> the account's zones -> the zone of the install's domain -> records, routes, login methods, Access, the Worker's variables and keys, https redirect, guard rules, rate rule, bot switches, database, budget alert, certificate alert, Workflow
 //
 // The two keys are all an install keeps of Cloudflare's: a repair makes each with the token where the install has none that works, and writes them onto the Worker in the same change as the variables.
+// An install whose files are in a bucket of the person's own keeps no upload key: the bucket's own key, which the person gave, goes onto the Worker in that same change, beside the variable that names the bucket.
 // A token proves itself by showing the install's own zone inside the install's own account; any other token is refused before anything is read.
 // A check is the repair's own code with the changes left unsent, so the two cannot disagree on what a repair would do.
 // The link to the token form carries every permission an install needs. A piece that needs one of the others is no failure without it: its row says which to add.
@@ -19,11 +20,13 @@
 
 import type { DomainPlug, DomainReading, DomainRow, DomainState, DomainStep, ReadSettings } from "@poplin/app/src/console/domain/records";
 import type { KeyRefusal } from "@poplin/app/src/console/key/records";
+import { bucketText } from "@poplin/app/src/console/settings/storage-fact";
 import { type Login, type Logins, parseLogins } from "@poplin/core/src/auth/logins";
 import type { Hostname } from "@poplin/core/src/names/hostname";
 import type { RightGroup, TokenForm } from "@poplin/core/src/install/installer";
 import type { TokenFacts } from "@poplin/core/src/install/token-facts";
 import { alertAddresses } from "@poplin/core/src/records/settings";
+import { pagesOf } from "../shared/install/first/find";
 import { type KeptKey, keyed } from "../shared/install/key/kept-key";
 import { ACCESS_NOT_ENABLED, isAccessOff, readLoginFacts, syncAccess } from "../shared/install/pieces/access/access";
 import { CLOUDFLARE_METHOD, offeredMethods, PASSKEY_METHOD, syncLoginMethods } from "../shared/install/pieces/access/login-method";
@@ -34,11 +37,12 @@ import { syncZoneBots } from "./pieces/bots/bots";
 import { type CloudflareFailure, type Connection, findZones, listZones, type Zone } from "../shared/install/client";
 import { syncDatabase } from "../shared/install/pieces/database/database";
 import { syncDns } from "./pieces/dns/dns";
-import { INSTALL_OBJECTS } from "../shared/install/install-objects";
+import { INSTALL_KEYS, INSTALL_OBJECTS, KEY_KINDS } from "../shared/install/install-objects";
 import { syncJobs } from "../shared/install/pieces/jobs/jobs";
 import { syncLogs } from "../shared/install/pieces/worker-logs/worker-logs";
 import { HTTPS_SWITCH, syncHttps } from "./pieces/https/https";
 import { uploadKeyText } from "../shared/install/key/upload-key";
+import { KEY_VARIABLES, type OwnBucket, type StorageKey, storageKeyText } from "../shared/install/pieces/bucket/own-bucket";
 import { type HeldKey, type HeldKeys, type KeyRead, readBucket, readKeyStates } from "../shared/install/key/key-state";
 import { type Minted, mintKeys, removeKeys, type WantedKey } from "../shared/install/key/mint";
 import { type Bucket, keyPolicies, uploadKeyPolicies } from "../shared/install/key/rights";
@@ -114,14 +118,17 @@ const KEY_WORKS: ReadonlySet<DomainRow["state"]> = new Set(["present", "created"
 /** What a repair that wrote the variable tells the person to do next. */
 const LOGIN_READY = "The login is ready. Open your dashboard and log in:";
 
-/** The two keys of an install: the row each has, the name every key of its kind has at Cloudflare, which its row names, and the secret of the Worker that holds it. */
-const KEYS = {
-  kept: { object: "Key", name: INSTALL_OBJECTS.keyName, binding: INSTALL_OBJECTS.keyBinding },
-  upload: { object: "Upload key", name: INSTALL_OBJECTS.uploadKeyName, binding: INSTALL_OBJECTS.uploadKeyBinding },
-} as const;
+/** The rows of an install whose files are in a bucket of the person's own: the bucket, and the key that reaches it, which is the Worker's secret `STORAGE_KEY`. */
+const OWN_BUCKET_ROWS = { bucket: "Bucket", key: "Storage key" } as const;
 
-/** The two keys, in the order of their rows. */
-const KEY_KINDS = ["kept", "upload"] as const;
+/** What the key's row says where the Worker holds none and the line gave none. */
+const KEY_WANTED = `${INSTALL_OBJECTS.storageKeyBinding}: set ${KEY_VARIABLES.id} and ${KEY_VARIABLES.secret}, and run the repair again`;
+
+/** What the key's row says of a key the run was to write and the change of the Worker's settings did not take. */
+const KEY_UNWRITTEN_WITH = `${INSTALL_OBJECTS.storageKeyBinding}: not written, as the Worker variables' row says`;
+
+/** What the key's row says in a dry run of a key the run was given: the run tries the key first, as a dry run does not. */
+const KEY_TRIED = `${INSTALL_OBJECTS.storageKeyBinding}: written once the bucket takes a write, a read, and a delete with the key`;
 
 /** What a key's row says of a key a repair replaces: one Cloudflare takes no more, and one that works and was made before a right the install uses now. */
 const KEY_DIFFERS = { refused: "Cloudflare no longer takes the key the install holds", lacking: "the key the install holds lacks a permission the install uses now" } as const;
@@ -207,6 +214,8 @@ const RIGHTS = {
   "Certificate alert": [RIGHT.certificates],
   Key: [RIGHT.tokens, RIGHT.scripts],
   "Upload key": [RIGHT.tokens, RIGHT.scripts],
+  Bucket: [RIGHT.scripts],
+  "Storage key": [RIGHT.scripts],
   Forwarder: [RIGHT.scripts],
 } as const satisfies Readonly<Record<string, readonly Right[]>>;
 
@@ -231,6 +240,8 @@ const KEY_RIGHT: Readonly<Record<Piece, KeyRight | undefined>> = {
   "Certificate alert": "Notifications Write",
   Key: undefined,
   "Upload key": undefined,
+  Bucket: undefined,
+  "Storage key": undefined,
   Forwarder: "Workers Scripts Write",
   Workflow: "Workers Scripts Write",
 };
@@ -257,6 +268,8 @@ const PART: Readonly<Record<Piece | "Public word", DomainRow["part"]>> = {
   "Certificate alert": "rest",
   Key: "rest",
   "Upload key": "rest",
+  Bucket: "rest",
+  "Storage key": "rest",
   Forwarder: "reach",
   "Public word": "rest",
 };
@@ -323,16 +336,24 @@ const STATES: Readonly<Record<Mode, Readonly<Record<"created" | "changed" | "rem
 };
 
 /**
+ * Where the install keeps its files, as the plug writes and reads it.
+ *
+ * `r2` is the bucket the install made, whose upload key the plug mints. `s3` is a bucket of the person's own: `bucket` is the Worker's `STORAGE` variable, `held` whether the Worker holds the bucket's key now,
+ * and `key` a key the bucket took, which the run writes onto the Worker as `STORAGE_KEY` in one change with the variables: the install's, or the new one a repair's line gave; `undefined` for a run that writes none.
+ */
+export type PlacedStorage = { readonly kind: "r2" } | { readonly kind: "s3"; readonly bucket: OwnBucket; readonly held: boolean; readonly key: StorageKey | undefined };
+
+/**
  * Which install the plug is of.
  *
  * One that is set has `accountId`, the account the Worker runs in, never one a token's holder names.
  * One with nothing set has `first`: its first login, and the account the token was found in, where alone it is looked for. A repair also writes where the install answers, this login, and that account onto the Worker.
  * `key` is the install's kept key as its own Worker holds it, and `uploadKeyId` the id of the upload key that Worker holds. Without `key`, how both keys stand is read at Cloudflare with the token.
- * `kept` is the kept key ready to call Cloudflare with: an install that has it checks by itself, with no token.
+ * `kept` is the kept key ready to call Cloudflare with: an install that has it checks by itself, with no token. `storage` is where the install keeps its files.
  */
 export type Known =
-  | { readonly accountId: string; readonly first?: undefined; readonly key?: HeldKey; readonly uploadKeyId?: string | undefined; readonly kept?: KeptKey | undefined }
-  | { readonly accountId?: undefined; readonly first: { readonly login: Login; readonly accountId: string }; readonly key?: undefined; readonly uploadKeyId?: undefined; readonly kept?: undefined };
+  | { readonly accountId: string; readonly first?: undefined; readonly key?: HeldKey; readonly uploadKeyId?: string | undefined; readonly kept?: KeptKey | undefined; readonly storage: PlacedStorage }
+  | { readonly accountId?: undefined; readonly first: { readonly login: Login; readonly accountId: string }; readonly key?: undefined; readonly uploadKeyId?: undefined; readonly kept?: undefined; readonly storage: PlacedStorage };
 
 /** What the plug is built from. */
 type PlugParts = Known & {
@@ -353,6 +374,9 @@ type PlugParts = Known & {
 
   /** What makes a call again while Cloudflare asks it to wait; absent outside an install command. */
   readonly ride?: Connection["ride"];
+
+  /** The run's stop, after which no call is made; absent outside a command. */
+  readonly stopped?: Connection["stopped"];
 
   /** The clock a new upload key's moment of making is read from, in milliseconds since the epoch; absent outside tests. */
   readonly now?: (() => number) | undefined;
@@ -400,10 +424,13 @@ export interface Placed {
 
   /** The values a repair gives a Worker with nothing set; none on an install that is set. */
   readonly firstValues: Wanted;
+
+  /** Where the install keeps its files. */
+  readonly storage: PlacedStorage;
 }
 
-/** What the keys of an install are read and made from: where its Worker is, the keys that Worker holds, and the clock. */
-type KeyHolder = Pick<Placed, "script" | "accountId" | "zoneId" | "key" | "uploadKeyId" | "now">;
+/** What the keys of an install are read and made from: where its Worker is, the keys that Worker holds, where its files are, and the clock. */
+type KeyHolder = Pick<Placed, "script" | "accountId" | "zoneId" | "key" | "uploadKeyId" | "now" | "storage">;
 
 /** Which of an install's two keys. */
 type KeyKind = (typeof KEY_KINDS)[number];
@@ -431,11 +458,14 @@ interface Mended {
 /** The variables a run wants on the Worker. */
 type Wanted = Parameters<typeof syncVariables>[2];
 
+/** The secrets a run writes in the same change as the variables, beside the keys it makes. */
+type Secrets = NonNullable<Parameters<typeof syncVariables>[4]>;
+
 /** An object the table names. */
 type Piece = keyof typeof RIGHTS;
 
-/** A row before it says what its object is for. */
-type Found = Omit<DomainRow, "part" | "object"> & { readonly object: Piece | "Public word" };
+/** A row before it says what its object is for, each state's own shape kept, so `wanted` stands on a missing row alone. */
+type Found = DomainRow extends infer Row ? (Row extends DomainRow ? Omit<Row, "part" | "object"> & { readonly object: Piece | "Public word" } : never) : never;
 
 /** A piece that stopped: what was done before, the step that failed and the ones never reached, and whichever of Cloudflare's answer or the piece's own message says why. */
 interface Stopped {
@@ -726,7 +756,7 @@ export function firstValues(known: Known, zone: Readonly<Record<string, string>>
 
 /** The row of a key that failed: `what` came of it, why, and for a missing permission the one to add, unless another row of the run names it. */
 function keyFailed(kind: KeyKind, what: string, failure: CloudflareFailure | { readonly ok: false; readonly failure: string; readonly message: string }, right: Right | undefined): Found {
-  const { object, name } = KEYS[kind];
+  const { object, name } = INSTALL_KEYS[kind];
   const stopped: Stopped = { ...failure, report: reportOf([]) };
   const why = `${name}${what}: ${failureText(stopped)}`;
   if (right === undefined || !lacksRight(stopped)) return { object, state: "failed", detail: why };
@@ -736,7 +766,7 @@ function keyFailed(kind: KeyKind, what: string, failure: CloudflareFailure | { r
 
 /** The row of a key in a check the install makes by itself: the kept key stands, since the check is read with it, and the upload key is there where the install holds one. Cloudflare is not asked about either: the kept key reads no token of the account. */
 function heldRow(kind: KeyKind, placed: KeyHolder): Found {
-  const { object, name } = KEYS[kind];
+  const { object, name } = INSTALL_KEYS[kind];
 
   return { object, state: kind === "kept" || placed.uploadKeyId !== undefined ? "present" : "missing", detail: name };
 }
@@ -747,7 +777,7 @@ function heldRow(kind: KeyKind, placed: KeyHolder): Found {
  * @param variables - whether the run also reads the Worker's bindings for its variables, whose row then names the permission that reading lacks
  */
 function keyRead(kind: KeyKind, state: KeyRead, variables: boolean): Found {
-  const { object, name } = KEYS[kind];
+  const { object, name } = INSTALL_KEYS[kind];
   if (!state.ok && state.read === "bindings") return keyFailed(kind, "", state, variables ? undefined : RIGHT.scripts);
 
   if (!state.ok) return keyFailed(kind, "", state, RIGHT.tokens);
@@ -761,7 +791,7 @@ function keyRead(kind: KeyKind, state: KeyRead, variables: boolean): Found {
 
 /** The row of a key a run tried to make. */
 function mintedRow({ kind, replaces }: Minting, minted: Minted): Found {
-  const { object, name } = KEYS[kind];
+  const { object, name } = INSTALL_KEYS[kind];
   if (minted.ok) return { object, state: replaces ? "changed" : "created", detail: name };
 
   if (!minted.made) return keyFailed(kind, "", minted.why, RIGHT.tokens);
@@ -771,7 +801,7 @@ function mintedRow({ kind, replaces }: Minting, minted: Minted): Found {
 
 /** The upload key as a run makes it, or the row that says why it cannot: the key is of the install's one bucket, which is read from the Worker's bindings where the run has not read them. */
 async function uploadMinting(connection: Connection, placed: KeyHolder, making: Making & { readonly upload: boolean }): Promise<Minting | Found> {
-  const { object, name } = KEYS.upload;
+  const { object, name } = INSTALL_KEYS.upload;
   const read = making.bucket === undefined ? await readBucket(connection, placed) : ({ ok: true, value: making.bucket } as const);
   if (!read.ok) return keyFailed("upload", "", read, RIGHT.scripts);
 
@@ -787,28 +817,41 @@ async function uploadMinting(connection: Connection, placed: KeyHolder, making: 
   return { kind: "upload", replaces: making.upload, name, policies: (groups) => uploadKeyPolicies({ accountId: placed.accountId, bucket }, groups), text };
 }
 
+/** The secret of the bucket's own key, where a run was given one to write: the Worker's `STORAGE_KEY`, in one change with the variables. */
+function storageSecrets(placed: KeyHolder): Secrets {
+  const { storage } = placed;
+
+  return storage.kind === "s3" && storage.key !== undefined ? [{ name: INSTALL_OBJECTS.storageKeyBinding, text: storageKeyText(storage.key) }] : [];
+}
+
+/** The one change of a run that made no key: the variables with the secret of the bucket's own key, where the run was given one; none where it was not. */
+async function secretsAlone(connection: Connection, placed: KeyHolder, wanted: Wanted, given: Secrets): Promise<Synced | undefined> {
+  return given.length === 0 ? undefined : syncVariables(connection, placed, wanted, "apply", given);
+}
+
 /**
- * Make new keys with the token and write them onto the Worker, in one change with the variables a run wants there.
+ * Make new keys with the token and write them onto the Worker, in one change with the variables a run wants there and the secret of the bucket's own key where the run was given one.
  *
- * @returns the row of each key the run was to make, a step for each older key that is still at Cloudflare, and what the one change came to
+ * @returns the row of each key the run was to make, a step for each older key that is still at Cloudflare, and what the one change came to; no change is `undefined`, of a run that made no key and had no secret to write
  */
 async function mintInto(connection: Connection, placed: KeyHolder, wanted: Wanted, making: Making): Promise<Mended> {
   const rows: Mended["rows"] = {};
   const minting: Minting[] = [];
   if (making.kept !== undefined) {
-    minting.push({ kind: "kept", replaces: making.kept, name: KEYS.kept.name, policies: (groups) => keyPolicies(placed, groups), text: async ({ value }) => ({ text: value, secrets: [] }) });
+    minting.push({ kind: "kept", replaces: making.kept, name: INSTALL_KEYS.kept.name, policies: (groups) => keyPolicies(placed, groups), text: async ({ value }) => ({ text: value, secrets: [] }) });
   }
 
   const upload = making.upload === undefined ? undefined : await uploadMinting(connection, placed, { ...making, upload: making.upload });
   if (upload !== undefined && "kind" in upload) minting.push(upload);
   else if (upload !== undefined) rows.upload = upload;
 
-  if (minting.length === 0) return { rows, steps: [], written: undefined };
+  const given = storageSecrets(placed);
+  if (minting.length === 0) return { rows, steps: [], written: await secretsAlone(connection, placed, wanted, given) };
 
   const outcomes = await mintKeys(connection, placed.accountId, minting, (texts) => {
-    const secrets = texts.map(({ key, text }) => ({ name: KEYS[key.kind].binding, text }));
+    const secrets = texts.map(({ key, text }) => ({ name: INSTALL_KEYS[key.kind].binding, text }));
 
-    return syncVariables(connection, placed, wanted, "apply", secrets);
+    return syncVariables(connection, placed, wanted, "apply", [...given, ...secrets]);
   });
   const steps: DomainStep[] = [];
   let written: Synced | undefined;
@@ -817,7 +860,7 @@ async function mintInto(connection: Connection, placed: KeyHolder, wanted: Wante
     rows[key.kind] = mintedRow(key, minted);
     if (minted.ok || minted.made) written = minted.kept;
 
-    if (minted.ok && minted.stale) steps.push({ text: `An older key named ${key.name} may still be at Cloudflare. Delete it there:`, address: `https://dash.cloudflare.com/${placed.accountId}/api-tokens` });
+    if (minted.ok && minted.stale) steps.push({ text: `An older key named ${key.name} may still be at Cloudflare. Delete it there:`, address: pagesOf(placed.accountId).accountTokens });
   }
 
   return { rows, steps, written };
@@ -828,14 +871,18 @@ function replacesHeld(state: KeyRead): boolean | undefined {
   return state.ok && state.value !== "present" ? state.value !== "missing" : undefined;
 }
 
-/** What a repair does about the keys it read: a new one where none works and carries every right, and beside one that does, every key of its name that the install does not hold deleted. */
+/**
+ * What a repair does about the keys it read: a new one where none works and carries every right, and beside one that does, every key of its name that the install does not hold deleted.
+ * A bucket of the person's own has its own key, which the person gave: no upload key is made for it.
+ */
 async function mendKeys(connection: Connection, placed: KeyHolder, wanted: Wanted, states: Awaited<ReturnType<typeof readKeyStates>>): Promise<Mended> {
-  const making: Making = { kept: replacesHeld(states.kept), upload: replacesHeld(states.upload), bucket: states.bucket };
-  const mended: Mended = making.kept === undefined && making.upload === undefined ? { rows: {}, steps: [], written: undefined } : await mintInto(connection, placed, wanted, making);
+  const making: Making = { kept: replacesHeld(states.kept), upload: placed.storage.kind === "s3" ? undefined : replacesHeld(states.upload), bucket: states.bucket };
+  const nothingToMake = making.kept === undefined && making.upload === undefined && storageSecrets(placed).length === 0;
+  const mended: Mended = nothingToMake ? { rows: {}, steps: [], written: undefined } : await mintInto(connection, placed, wanted, making);
 
   for (const kind of KEY_KINDS) {
     const state = states[kind];
-    const { object, name } = KEYS[kind];
+    const { object, name } = INSTALL_KEYS[kind];
     if (!state.ok || state.value !== "present" || state.spare.length === 0) continue;
 
     if (await removeKeys(connection, placed.accountId, state.spare)) {
@@ -847,11 +894,36 @@ async function mendKeys(connection: Connection, placed: KeyHolder, wanted: Wante
     mended.rows[kind] = { object, state: "present", detail: name };
     mended.steps.push({
       text: `A key named ${name} that the install does not hold could not be deleted at Cloudflare. Press Repair again. The keys are listed there:`,
-      address: `https://dash.cloudflare.com/${placed.accountId}/api-tokens`,
+      address: pagesOf(placed.accountId).accountTokens,
     });
   }
 
   return mended;
+}
+
+/** The keys an install keeps, in the order of their rows: both, or on an install whose files are in a bucket of the person's own the kept key alone. */
+function keyKindsOf(placed: KeyHolder): readonly KeyKind[] {
+  return placed.storage.kind === "s3" ? ["kept"] : KEY_KINDS;
+}
+
+/**
+ * The rows of a bucket of the person's own: the bucket, and the key that reaches it, which the Worker holds as its secret.
+ *
+ * @param synced - what the one change of the Worker's settings came to; `undefined` where none was sent
+ * @returns the key's row: written by the change where the run was given one, left as it stands where none was given, and where the Worker holds none and the run was given none, how to give one
+ */
+function ownBucketRows(storage: Extract<PlacedStorage, { readonly kind: "s3" }>, mode: Mode, synced: Synced | undefined): Found[] {
+  const bucket: Found = { object: OWN_BUCKET_ROWS.bucket, state: "present", detail: bucketText(storage.bucket) };
+  const binding = INSTALL_OBJECTS.storageKeyBinding;
+  if (storage.key === undefined && storage.held) return [bucket, { object: OWN_BUCKET_ROWS.key, state: "present", detail: binding }];
+
+  if (storage.key === undefined) return [bucket, { object: OWN_BUCKET_ROWS.key, state: "missing", detail: KEY_WANTED, wanted: true }];
+
+  if (mode === "plan") return [bucket, { object: OWN_BUCKET_ROWS.key, state: storage.held ? "differs" : "missing", detail: KEY_TRIED }];
+
+  if (synced?.ok !== true) return [bucket, { object: OWN_BUCKET_ROWS.key, state: "failed", detail: KEY_UNWRITTEN_WITH }];
+
+  return [bucket, { object: OWN_BUCKET_ROWS.key, state: storage.held ? "changed" : "created", detail: binding }];
 }
 
 // The keys and the variables are one piece of work on the Worker: a key is made only where a repair finds none that works and carries every right, and then everything goes in one change.
@@ -862,10 +934,13 @@ async function workerPiece(progress: Progress, mode: Mode, placed: KeyHolder, co
   const states = progress.own === undefined ? await readKeyStates(held, connection, placed) : undefined;
   const mended = mode === "apply" && states !== undefined ? await mendKeys(connection, placed, wanted, states) : undefined;
   const written = mended?.written;
-  const run = written === undefined ? (): Promise<Synced> => syncVariables(connection, placed, wanted, mode) : async (): Promise<Synced> => written;
+  // A mint that failed wrote nothing: the variables still go, the bucket's own key among them, which no mint makes.
+  const run = written === undefined ? (): Promise<Synced> => syncVariables(connection, placed, wanted, mode, storageSecrets(placed)) : async (): Promise<Synced> => written;
   // With no variable to write, the keys' own rows say everything the change came to.
   const synced = wanted.length === 0 ? written : await piece(progress, mode, object, run);
-  progress.rows.push(...KEY_KINDS.map((kind) => mended?.rows[kind] ?? (states === undefined ? heldRow(kind, placed) : keyRead(kind, states[kind], wanted.length > 0))));
+  progress.rows.push(...keyKindsOf(placed).map((kind) => mended?.rows[kind] ?? (states === undefined ? heldRow(kind, placed) : keyRead(kind, states[kind], wanted.length > 0))));
+  if (placed.storage.kind === "s3") progress.rows.push(...ownBucketRows(placed.storage, mode, synced));
+
   progress.steps.push(...(mended?.steps ?? []));
 
   return synced;
@@ -892,15 +967,17 @@ async function wantedVariables(progress: Progress, mode: Mode, placed: Placed, c
   if (facts.value === undefined) progress.rows.push({ object: object(), state: "missing", detail: `${name}: ${NO_APPLICATION}` });
 
   const login = facts.value === undefined ? [] : [{ name, value: { team_domain: facts.value.teamDomain, audience: facts.value.audience } }];
+  const storage = placed.storage.kind === "s3" ? [{ name: INSTALL_OBJECTS.storageBinding, value: placed.storage.bucket }] : [];
 
-  return { variables: [...placed.firstValues, ...login], login: login.length > 0 };
+  return { variables: [...placed.firstValues, ...login, ...storage], login: login.length > 0 };
 }
 
 // The Worker checks a login against the application a repair made, so its audience tag is written onto the Worker once the application exists, in one change with the values of an install that has none.
 export async function variablesPiece(progress: Progress, mode: Mode, placed: Placed, connection: Connection, accessReady: boolean | undefined): Promise<void> {
   const wanted = await wantedVariables(progress, mode, placed, connection, accessReady);
   if (wanted === undefined) {
-    progress.rows.push(...KEY_KINDS.map((kind): Found => ({ object: KEYS[kind].object, state: "not-run", detail: "" })));
+    const objects = [...keyKindsOf(placed).map((kind) => INSTALL_KEYS[kind].object), ...(placed.storage.kind === "s3" ? Object.values(OWN_BUCKET_ROWS) : [])];
+    progress.rows.push(...objects.map((object): Found => ({ object, state: "not-run", detail: "" })));
 
     return;
   }
@@ -973,14 +1050,14 @@ function placedIn(parts: PlugParts, zone: Zone): Placed {
   const { accountId, id: zoneId } = zone;
   const firsts = firstValues(parts, { domain: layout.domain }, accountId);
 
-  return { script: parts.script, accountId, zoneId, key: parts.key, uploadKeyId: parts.uploadKeyId, now: parts.now, adminHost: layout.adminHostname, privateSites: privateSitesPattern(layout), firstValues: firsts };
+  return { script: parts.script, accountId, zoneId, key: parts.key, uploadKeyId: parts.uploadKeyId, now: parts.now, adminHost: layout.adminHostname, privateSites: privateSitesPattern(layout), firstValues: firsts, storage: parts.storage };
 }
 
 /** Prove a token: one that is malformed, refused, or shows no zone of the install's domain where the install is gets its refusal, and nothing of the install is read with it. */
 async function prove(parts: PlugParts, token: string): Promise<{ readonly connection: Connection; readonly zone: Zone; readonly placed: Placed } | DomainReading> {
   if (!TOKEN.test(token)) return REFUSED;
 
-  const connection: Connection = { key: token, baseUrl: parts.baseUrl, fetch: parts.fetch, sleep: parts.sleep, ride: parts.ride };
+  const connection: Connection = { key: token, baseUrl: parts.baseUrl, fetch: parts.fetch, sleep: parts.sleep, ride: parts.ride, stopped: parts.stopped, now: parts.now };
   const zone = await findZone(parts, connection);
   if ("ok" in zone) return zone;
 
@@ -989,7 +1066,7 @@ async function prove(parts: PlugParts, token: string): Promise<{ readonly connec
 
 /** The rows of a check the install made by itself, with the key's row as the pieces were answered: a key Cloudflare refused, or one that lacks a right, is one a repair replaces. */
 function keySettled(rows: readonly Found[], fault: "refused" | "lacking"): Found[] {
-  const key: Found = { object: "Key", state: "differs", detail: `${KEYS.kept.name}: ${fault === "refused" ? KEY_SAYS.key_refused : KEY_DIFFERS.lacking}` };
+  const key: Found = { object: "Key", state: "differs", detail: `${INSTALL_KEYS.kept.name}: ${fault === "refused" ? KEY_SAYS.key_refused : KEY_DIFFERS.lacking}` };
   if (!rows.some((row) => row.object === "Key")) return [...rows, key];
 
   return rows.map((row) => (row.object === "Key" ? key : row));
@@ -1239,21 +1316,22 @@ function commandRow(row: DomainRow, keyed: boolean): CommandRow {
 
 /** Word the rows of a check or a repair for a command line, each as `commandRow` words it. The row of the kept key among them says whether the install holds a key Cloudflare takes. */
 export function commandRows(rows: readonly DomainRow[]): CommandRow[] {
-  const keyed = rows.some((row) => row.object === KEYS.kept.object && KEY_WORKS.has(row.state));
+  const keyed = rows.some((row) => row.object === INSTALL_KEYS.kept.object && KEY_WORKS.has(row.state));
 
   return rows.map((row) => commandRow(row, keyed));
 }
 
 /**
- * Give an install new keys, both made with a token that has proven itself, and nothing else: no other object is changed.
+ * Give an install new keys, made with a token that has proven itself, and nothing else: no other object is changed. An install whose files are in a bucket of the person's own gets the kept key alone.
  *
  * @param replaces - for each key, whether the install holds one, which the new one stands in for
  * @returns a row a key, and a step for an older key that is still at Cloudflare. The older keys of each name are deleted once the new ones are on the Worker
  */
 export async function keyGiven(connection: Connection, placed: KeyHolder, replaces: Readonly<Record<KeyKind, boolean>>): Promise<DomainReading> {
-  const { rows, steps } = await mintInto(connection, placed, [], replaces);
+  const kinds = keyKindsOf(placed);
+  const { rows, steps } = await mintInto(connection, placed, [], Object.fromEntries(kinds.map((kind) => [kind, replaces[kind]])));
 
-  return { ok: true, rows: KEY_KINDS.flatMap((kind) => rows[kind] ?? []).map((row) => ({ ...row, part: PART[row.object] })), steps };
+  return { ok: true, rows: kinds.flatMap((kind) => rows[kind] ?? []).map((row) => ({ ...row, part: PART[row.object] })), steps };
 }
 
 /**

@@ -19,6 +19,7 @@ import * as v from "valibot";
 import { type KeptKey, keyed } from "../../install/key/kept-key";
 import { callCloudflare } from "../../install/client";
 import { readLastUpdate } from "./upload";
+import { PROGRAM } from "./release-mark";
 
 /** Cloudflare's name of the right every call here needs. */
 const RIGHT = "Workers Scripts Write";
@@ -118,11 +119,9 @@ export async function goBack(start: FailedStart): Promise<{ readonly from: strin
   if (before === undefined) return undefined;
 
   const went = { from: failed.version, to };
-  const annotations = { "workers/message": `poplin ${to} again: ${failed.version} could not change the database` };
+  const annotations = { "workers/message": `${PROGRAM} ${to} again: ${failed.version} could not change the database` };
   const deployed = await keyed(key, RIGHT, (connection) =>
-    callCloudflare(connection, (api) =>
-      new BaseDeployments(api).create(worker.script, { account_id: worker.accountId, strategy: "percentage", versions: [{ version_id: before, percentage: WHOLE }], annotations }, { maxRetries: 0 }),
-    ),
+    callCloudflare(connection, (api) => new BaseDeployments(api).create(worker.script, { account_id: worker.accountId, strategy: "percentage", versions: [{ version_id: before, percentage: WHOLE }], annotations }), "once"),
   );
   if (!deployed.ok) return undefined;
 

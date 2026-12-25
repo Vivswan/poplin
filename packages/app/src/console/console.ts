@@ -163,7 +163,16 @@ function admitted(parts: ConsoleParts): MiddlewareHandler<Shared> {
       context.set("rules", parts.rules);
       context.set("logs", parts.logs);
       context.set("takesCode", () => takesCode(parts, context.req.raw, parts.install.now));
-      context.set("host", { freeLimits: parts.freeLimits, storage: parts.storage, updating: { self: parts.update, counters: parts.counters }, latest: parts.latest, version: parts.version, usage: parts.usage, jobs: parts.jobs ?? inlineJobs, layout: parts.layout });
+      context.set("host", {
+        freeLimits: parts.freeLimits,
+        storage: parts.storage,
+        updating: { self: parts.update, counters: parts.counters },
+        latest: parts.latest,
+        version: parts.version,
+        usage: parts.usage,
+        jobs: parts.jobs ?? inlineJobs,
+        layout: parts.layout,
+      });
 
       return next();
     }

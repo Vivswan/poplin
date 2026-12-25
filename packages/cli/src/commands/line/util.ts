@@ -66,6 +66,32 @@ export function flagValue(flags: Flags, name: string): string | undefined {
   return value;
 }
 
+/** A string as JSON writes one, as a pattern: between double quotes, with any quote inside it escaped. */
+export const JSON_STRING = String.raw`"(?:[^"\\]|\\.)*"`;
+
+/** A name a sentence quotes, as JSON writes one. A text split by it keeps each quoted span as one piece, at the odd places. */
+const QUOTED_SPAN = new RegExp(`(${JSON_STRING})`);
+
+/** Split a text where a pattern matches outside its quoted spans: a quoted name is one token, whatever it holds. */
+export function splitOutsideQuotes(text: string, at: RegExp): string[] {
+  const lines = [""];
+  for (const [index, piece] of text.split(QUOTED_SPAN).entries()) {
+    const parts = index % 2 === 1 ? [piece] : piece.split(at);
+    lines[lines.length - 1] += parts[0] ?? "";
+    lines.push(...parts.slice(1));
+  }
+
+  return lines;
+}
+
+/** Rewrite the pieces of a text outside its quoted spans, each quoted name left as it is, whatever it spells. */
+export function rewriteOutsideQuotes(text: string, rewrite: (piece: string) => string): string {
+  return text
+    .split(QUOTED_SPAN)
+    .map((piece, index) => (index % 2 === 1 ? piece : rewrite(piece)))
+    .join("");
+}
+
 /**
  * Decide whether a word names a file or folder rather than a command or a site. The answer is the same on every system, and no disk is read.
  *

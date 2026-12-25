@@ -89,7 +89,7 @@ describe("callCloudflare", () => {
     { name: "a 429 once", status: 429, times: 1, asks: 2, ends: { ok: true, value: { id: "zone-1" } } },
     { name: "a 502 once", status: 502, times: 1, asks: 2, ends: { ok: true, value: { id: "zone-1" } } },
     { name: "a 429 twice", status: 429, times: 2, asks: 3, ends: { ok: true, value: { id: "zone-1" } } },
-    { name: "a 429 every time", status: 429, times: 3, asks: 3, ends: { ok: false, failure: "rate-limited" } },
+    { name: "a 429 every time", status: 429, times: 3, asks: 3, ends: { ok: false, failure: "rate-limited", afterMs: 1 } },
   ];
 
   // Drift: a repair is some thirty calls in a row and stops at the first that fails. Asked once, one busy answer ends it; asked without end, it spends the fifty requests a Worker may send.

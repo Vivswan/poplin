@@ -20,7 +20,7 @@ export const ACCOUNT_TOKEN = "token-the-account-owns-0123456789";
 export const KEPT = "kept-key-of-account-a-0123456789";
 
 /** The install's zone. */
-const ZONE = "zone-1";
+export const ZONE = "zone-1";
 
 /** The team domain of the account's Zero Trust organization. */
 export const TEAM = "team.cloudflareaccess.com";
@@ -145,8 +145,14 @@ export interface Account {
   /** The objects of the bucket named `poplin-sites`, each with its key and its size. */
   objects: Row[];
 
-  /** How many sites the database named `poplin` holds; left out, it has no table of sites, as one no Worker ever opened. */
+  /** How many sites the database named `poplin` holds, each with a folder of its own; left out, it has no table of sites, as one no Worker ever opened. */
   sites?: number;
+
+  /** The folders of the pending uploads that database holds beside its sites'; none unless given. */
+  pending?: readonly string[];
+
+  /** The folders of the removed sites that database still holds, until their files are gone; none unless given. */
+  leftovers?: readonly string[];
 
   /** The tables the database named `poplin` holds; left out, the ones a Worker made where `sites` is given, and none else. `failed` answers the question for them as a statement the database did not run. */
   tables?: readonly string[] | "failed";
@@ -165,6 +171,9 @@ export interface Account {
 
   /** The API tokens the account owns: every key made for an install, as Cloudflare lists it, with no value. */
   tokens: Row[];
+
+  /** Whether a listing of the tokens shows none of them, as Cloudflare answers a token that made none of the ones there. */
+  tokensUnseen?: boolean;
 
   /** The permission groups Cloudflare lists for the account. */
   groups: Row[];
@@ -212,7 +221,7 @@ export function emptyAccount(): Account {
     bindings: [
       { name: "WORKER_NAME", type: "plain_text", text: "poplin" },
       { name: "SITES", type: "r2_bucket", bucket_name: "poplin-sites" },
-      { name: "DB", type: "d1", id: "database-1" },
+      { name: "DB", type: "d1", database_id: "database-1" },
       { name: "ZONE", type: "json", json: { domain: "example.com" } },
     ],
     uploads: [],
@@ -462,32 +471,41 @@ function worker(account: Account, asked: Asked, parts: readonly string[]): Respo
 
 /** The objects of poplin's bucket: the list, and the removal of one by its key. Any other bucket holds none. */
 function objects(account: Account, asked: Asked, name: string, key: string | undefined): Response {
-  if (!account.buckets.some((bucket) => bucket.name === name)) return refusal(404, 10006, "The specified bucket does not exist.");
-
   if (name !== "poplin-sites") return reply([]);
 
   return key === undefined ? reply(account.objects) : stored(account.objects, asked, decodeURIComponent(key), "key");
 }
 
-/** The account's R2 buckets: the list, as one object that holds it, a new bucket of the name sent, a bucket's objects, and the removal of a bucket that holds none. */
+/**
+ * The account's R2 buckets, each in its jurisdiction, the account's own where its row names none: a request sees the buckets of the jurisdiction its header names, the account's own with no header, as at Cloudflare.
+ * The list, as one object that holds it; a new bucket of the name sent, in the jurisdiction named; a bucket's objects; and the removal of a bucket that holds none.
+ */
 function buckets(account: Account, asked: Asked, parts: readonly string[]): Response {
   const [name, part] = [parts[4], parts[5]];
+  const here = (bucket: Row): boolean => (bucket.jurisdiction ?? "default") === (asked.jurisdiction ?? "default");
+  const index = account.buckets.findIndex((bucket) => bucket.name === name && here(bucket));
+  if (name !== undefined && (part === "objects" || asked.method === "DELETE") && index < 0) return refusal(404, 10006, "The specified bucket does not exist.");
+
   if (name !== undefined && part === "objects") return objects(account, asked, name, parts[6]);
 
   if (name !== undefined && asked.method === "DELETE") {
     if (name === "poplin-sites" && account.objects.length > 0) return refusal(409, 10008, "The bucket you tried to delete is not empty.");
 
-    return stored(account.buckets, asked, name, "name");
+    account.buckets.splice(index, 1);
+
+    return reply({ name });
   }
 
-  if (asked.method === "POST") account.buckets.push({ ...(asked.body as Row) });
+  if (asked.method === "POST") account.buckets.push({ ...(asked.body as Row), ...(asked.jurisdiction === undefined ? {} : { jurisdiction: asked.jurisdiction }) });
 
-  return reply(asked.method === "POST" ? asked.body : { buckets: account.buckets });
+  return reply(asked.method === "POST" ? asked.body : { buckets: account.buckets.filter(here) });
 }
 
 /** The API tokens the account owns. A new one is active, and its value is answered this once and kept nowhere. No two tokens of a test run share an id. An expired one is listed only when the expired are asked for, as at Cloudflare. */
 function tokens(account: Account, asked: Asked, id: string | undefined): Response {
   if (id === "permission_groups") return reply(account.groups);
+
+  if (id === undefined && asked.method === "GET" && account.tokensUnseen === true) return stored([], asked, id);
 
   const every = id !== undefined || asked.method !== "GET" || asked.path.includes("include_expired=true");
   if (!every) return stored(account.tokens.filter((token) => token.status !== "expired"), asked, id);
@@ -511,7 +529,12 @@ function workflows(account: Account, asked: Asked, name: string | undefined): Re
   return reply({ name });
 }
 
-/** A question to the database: the names of its tables and the count of its sites are answered, and the test fails on anything that is no such read. */
+/** The folder of each of the database's sites: 16 characters, as the schema draws one, and no site's id, which is 12. */
+function folderOf(nth: number): string {
+  return `folder${String(nth + 1).padStart(10, "0")}`;
+}
+
+/** A question to the database: the names of its tables, the count of its sites, and the folders of the install are answered, and the test fails on anything that is no such read. */
 function queried(account: Account, asked: Asked): Response {
   const { sql } = asked.body as { readonly sql: string };
   if (sql === "SELECT name FROM sqlite_master WHERE type = 'table'") {
@@ -520,6 +543,14 @@ function queried(account: Account, asked: Asked): Response {
     const tables = account.tables ?? (account.sites === undefined ? [] : ["schema_steps", "sites"]);
 
     return reply([{ results: ["_cf_KV", ...tables].map((name) => ({ name })), success: true }]);
+  }
+
+  if (sql === "SELECT folder FROM sites UNION SELECT folder FROM uploads UNION SELECT folder FROM leftovers ORDER BY folder") {
+    if (account.sites === undefined) return refusal(400, 7500, "no such table: sites");
+
+    const folders = new Set([...Array.from({ length: account.sites }, (_, nth) => folderOf(nth)), ...(account.pending ?? []), ...(account.leftovers ?? [])]);
+
+    return reply([{ results: [...folders].sort().map((folder) => ({ folder })), success: true }]);
   }
 
   if (sql !== "SELECT count(*) AS sites FROM sites") throw new Error(`the fake database was asked something it has no answer for: ${sql}`);
