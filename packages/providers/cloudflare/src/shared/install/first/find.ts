@@ -747,7 +747,8 @@ async function atWorker(place: Place, bindings: readonly ListedBinding[], where:
     return question === undefined ? undefined : { state: "choice", question };
   };
   const address = dashboardOf(bindings);
-  if (address !== undefined) return asked("whole") ?? wholeAt(place, address, reach);
+  // A whole Worker at another place than the line named is told as whole, where it is, and its records are read by no work here: the question for the token comes before no such answer.
+  if (address !== undefined) return (samePlace(at, where) ? asked("whole") : undefined) ?? wholeAt(place, address, reach);
 
   const other = elsewhere(at, where, { stored, recorded }, rights.work);
   if (other !== undefined) return { state: "refused", why: "other_place", ...other };

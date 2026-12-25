@@ -59,7 +59,7 @@ export function stopOf(found: NotWhole, line: Line): Stop {
     return {
       problem: "no_install",
       exit: 1,
-      words: followed(found.words, `To reuse them: ${commandWords(reuse)}, with the storage options the install had (none for the provider's own storage)`),
+      words: followed(found.words, `To reuse them: ${commandWords(reuse)}, with the storage and database options the install had (none for the provider's own storage and database)`),
       next: render({ kind: "install", wording: "repair" }, line),
     };
   }

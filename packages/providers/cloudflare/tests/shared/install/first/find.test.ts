@@ -1344,6 +1344,11 @@ describe("an install whose records are in a database of the person's own", () =>
     };
     const asked = await look(whole, OWN_DB_UNTOKENED, "repair");
     const answered = asked.state === "choice" ? asked.question.answer(TOKEN_GIVEN) : undefined;
+    // A whole Worker at another place than the line named is told as whole, where it is, with no question: the work's own check says where the install is, and reads no record here. The removal's case
+    // is the one that asks at the same place, files in a bucket of the person's own beside the database.
+    const elsewhere = installer.read({ flags: new Map([["no-domain", true]]), env: {}, work: "repair" });
+    const ownStored = [...whole.filter((mark) => mark.name !== "SITES"), OWN_STORAGE];
+    const away = elsewhere.ok ? [await ask(whole, elsewhere.where, "repair"), await ask(ownStored, elsewhere.where, "remove"), await ask(whole, elsewhere.where, "install")] : elsewhere;
     // The install's line naming no database keeps the variable's token through the read, unchecked, for the look to check at a whole Worker on the person's database.
     const bare = installer.read({ flags: new Map([["domain", "example.com"]]), env: { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }, work: "install" });
     const kept = bare.ok ? await look(whole, bare.where, "install") : bare;
@@ -1380,7 +1385,7 @@ describe("an install whose records are in a database of the person's own", () =>
       "whole",
     ]);
     expect(answered?.ok ? answered.where.databaseToken : answered).toEqual({ value: TOKEN_GIVEN, from: "line" });
-    expect([bare.ok && bare.where.databaseToken, "state" in kept ? kept.state : kept]).toEqual([{ value: TOKEN_GIVEN, from: "variable" }, "whole"]);
+    expect([bare.ok && bare.where.databaseToken, "state" in kept ? kept.state : kept, away]).toEqual([{ value: TOKEN_GIVEN, from: "variable" }, "whole", ["whole", "whole", "whole"]]);
   });
 
   // Drift: a repair's and a removal's line cannot name where the records are, so a form of theirs that dropped the D1 right would drop it for an install on the database poplin made; the install's line names it, and its form drops it.

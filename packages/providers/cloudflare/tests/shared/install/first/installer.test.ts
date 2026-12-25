@@ -643,6 +643,33 @@ describe("a new install whose files go to a bucket of the person's own", () => {
     ]);
   });
 
+  // Drift: the schema steps ran into the empty database of the person's own before the bucket of theirs was probed, so a bucket that took no write left the database stamped, and the same line run again
+  // found a leftover and asked for --adopt.
+  test("a bucket whose key may list and not write stops a run on both own pieces before the subdomain is made and the database is stamped, and the same line runs again as new once the bucket takes the key", async () => {
+    const account = fresh({ subdomain: undefined });
+    const own = ownBucket();
+    const database = ownDatabase();
+    const both = placeOf({ flags: [["domain", "example.com"], ["subdomain", "my-name"], ...OWN_BUCKET_FLAGS, ...OWN_DATABASE_FLAGS], env: { ...KEY_ENV, ...TOKEN_ENV } });
+    const refusing = async (request: Request): Promise<Response> => (request.method === "PUT" ? new Response(null, { status: 403 }) : own.fake.fetch(request));
+    const readOnly = { ...database.meets, bucket: { origins: [OWN_BUCKET.endpoint], fetch: refusing } };
+    const stopped = await installed(account, "domain", APPLY, readOnly, both);
+    const [ran, unmade] = [database.fake.ran.length, account.subdomain];
+    const again = await installed(account, "domain", APPLY, { ...database.meets, ...own.meets }, both);
+    const told = (outcome: Outcome): string[] => shown(outcome.done).filter((row) => row.startsWith("Bucket |") || row.startsWith("Database") || row.startsWith("Account subdomain"));
+
+    expect([told(stopped), stopped.calls.writes, unmade, again.found.state, again.done.ok && again.done.ready, account.subdomain, told(again)[0]]).toEqual([
+      [`Bucket | fail | ${BUCKET_WORDS}: the key may list the bucket and not write to it`],
+      [],
+      undefined,
+      "none",
+      true,
+      "my-name",
+      "Account subdomain | make | my-name.workers.dev",
+    ]);
+    // The stopped run ran no step: the first row the run after it tells of the database's steps goes from schema 0.
+    expect([database.fake.ran.slice(ran).some((statement) => /schema_steps/i.test(statement.sql)), shown(again.done).includes(`Database steps | make | ${DATABASE_WORDS}: schema 0 to ${OWN_SCHEMA}`)]).toEqual([true, true]);
+  });
+
   // Drift: a bucket that refuses the key would otherwise be taken for an empty folder, and the run would go on to write onto a Worker that can serve nothing.
   // The bucket's own words quote the request, the key's id among them, so the line carries fixed words.
   test("a bucket that refuses the key stops the look in fixed words, before anything is made", async () => {

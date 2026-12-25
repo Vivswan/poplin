@@ -1,6 +1,7 @@
 // `poplin install cloudflare`: an install made with an account token, from a terminal, in one run.
 //
 //   the database     on `--database libsql`, read first and proven to take a write, before anything at Cloudflare changes: a database of the person's own, named in the options; none is made
+//   the bucket       on `--storage s3`, probed next, before the subdomain: a bucket of the person's own takes a write with the key, and the probe keeps nothing; its rows come at the bucket's turn below
 //   the subdomain    the account's own name at workers.dev: left, or made in an account that has none, under the name a person gives
 //   the release      releases.json at the project's website, then the release's files, each digest checked
 //   the records      on `--database libsql`, the schema steps the run applies to the person's database, once the subdomain is settled, and the settings it holds
@@ -47,7 +48,7 @@ import {
   storageValue,
   wholeKeyQuestion,
 } from "../pieces/bucket/own-bucket";
-import { folderOf, probeOwnBucket } from "../pieces/bucket/probe";
+import { folderOf, type Probed as BucketProbed, probeOwnBucket } from "../pieces/bucket/probe";
 import { type CloudflareFailure, type CloudflareResult, callCloudflare } from "../client";
 import { holderWords, readHolder, syncDatabase } from "../pieces/database/database";
 import {
@@ -526,9 +527,9 @@ function piecesOf(work: keyof typeof TOKEN_PIECES, beside: Pick<Where, "storage"
   return beside.database.kind === "libsql" ? { ...pieces, without: [...pieces.without, ...OWN_DATABASE_WITHOUT] } : pieces;
 }
 
-/** The token form's address for a removal, by where the Worker's records are, which the removal reads off the Worker: no D1 right for a database of the person's own. */
-function removalFormOf(where: Where): (records: "d1" | "libsql") => string {
-  return (records) => tokenFacts(where.kind === "domain" ? "domain" : "noDomain", MADE_FIRST, records === "libsql" ? OWN_DATABASE_WITHOUT : []).tokenLink;
+/** The token form's address for a removal, by where the Worker's files and records are, which the removal reads off the Worker: no R2 right for a bucket of the person's own, no D1 right for a database of theirs. */
+function removalFormOf(where: Where): (bound: { readonly files: "r2" | "s3"; readonly records: "d1" | "libsql" }) => string {
+  return (bound) => tokenFacts(where.kind === "domain" ? "domain" : "noDomain", bound.files === "s3" ? [] : MADE_FIRST, bound.records === "libsql" ? OWN_DATABASE_WITHOUT : []).tokenLink;
 }
 
 /** The words of a release this CLI cannot place. They name no command line: the step the CLI names next is the newest poplin's install at the place of the run, with the choices of its line, so a dry run names no live command. */
@@ -885,11 +886,11 @@ function keptUsersRow(login: Login, kept: SettingValues | undefined): Row | unde
 /**
  * Settle where the files go: the bucket the install makes, made or left; or the person's own, which stands as it is, with a row for whether an upload's files go to it straight.
  *
- * @param storing - where the files go, with the key of a bucket of the person's own, which the Worker is given with the variables
+ * @param storing - where the files go: the person's own bucket probed already, with the key the Worker is given with the variables, or the bucket poplin makes
  * @returns the files' place as the repair writes it; `undefined` once its row stopped the run
  */
-async function storagePiece(work: Work, storing: Storing, adopted: boolean, reach: Reach): Promise<PlacedStorage | undefined> {
-  if (storing.kind === "s3") return ownBucketPiece(work, storing.bucket, storing.key, reach);
+async function storagePiece(work: Work, storing: Probing, adopted: boolean): Promise<PlacedStorage | undefined> {
+  if (storing.kind === "s3") return ownBucketPiece(work, storing.bucket, storing.key, storing.probed);
 
   const { connection, accountId } = work.place;
   // The bucket is the one a Worker that stands binds, read where it binds it; one bound beyond the API's jurisdictions is none this run reads, and the run says so in place of making a second bucket.
@@ -928,19 +929,11 @@ async function boundBucketPiece(work: Work, bound: { readonly name: string; read
 }
 
 /**
- * The rows of a bucket of the person's own: the bucket as the probe found it, and whether an upload's files go to it straight. A bucket that does not answer fails the run, and nothing is made after it; the account's
- * subdomain, made before the probe, stands as any run's.
+ * The rows of a bucket of the person's own, once the subdomain is settled: the bucket as the probe found it before anything was made, and whether an upload's files go to it straight.
  *
- * @returns what the Worker is told of the bucket, with what the probe decided; `undefined` where the bucket did not answer
+ * @returns what the Worker is told of the bucket, with what the probe decided
  */
-async function ownBucketPiece(work: Work, bucket: NamedBucket, key: StorageKey, reach: Reach): Promise<PlacedStorage | undefined> {
-  const probed = await probeOwnBucket(bucket, key, reach, work.mode);
-  if (!probed.ok) {
-    note(work, { object: "Bucket", state: "fail", detail: `${bucketText(bucket)}: ${probed.why}` });
-
-    return undefined;
-  }
-
+function ownBucketPiece(work: Work, bucket: NamedBucket, key: StorageKey, probed: Extract<BucketProbed, { readonly ok: true }>): PlacedStorage {
   note(work, { object: "Bucket", state: "leave", detail: bucketText(bucket) });
   const tried = probed.direct ? WORDS.directOn : `${WORDS.directOff}${probed.why === undefined ? "" : `: ${probed.why}`}`;
   note(work, { object: "Direct uploads", state: "make", detail: work.mode === "plan" ? WORDS.directPlanned : tried });
@@ -1286,6 +1279,41 @@ function filesOf(storage: PlacedStorage): FirstMade["files"] {
   return storage.kind === "s3" ? { kind: "s3", storage: storage.bucket } : { kind: "r2", bucket: INSTALL_OBJECTS.bucket };
 }
 
+/** Where the files go, with a bucket of the person's own probed: the probe's answer, which the bucket's rows are written from once the subdomain is settled. */
+type Probing = Extract<Storing, { readonly kind: "r2" }> | (Extract<Storing, { readonly kind: "s3" }> & { readonly probed: Extract<BucketProbed, { readonly ok: true }> });
+
+/**
+ * Probe a bucket of the person's own before anything lasting is written, as the database of theirs is read before: a bucket that takes no write with the key stops the run on its row with the subdomain
+ * unmade and the database unstamped, so the same line runs again as new. The bucket poplin makes is read once the subdomain is settled, as it always was.
+ *
+ * @returns the storage with the probe's answer; `undefined` where the bucket's row stopped the run
+ */
+async function probedStoring(work: Work, storing: Storing, reach: Reach): Promise<Probing | undefined> {
+  if (storing.kind === "r2") return storing;
+
+  const probed = await probeOwnBucket(storing.bucket, storing.key, reach, work.mode);
+  if (probed.ok) return { ...storing, probed };
+
+  note(work, { object: "Bucket", state: "fail", detail: `${bucketText(storing.bucket)}: ${probed.why}` });
+
+  return undefined;
+}
+
+/**
+ * Hold the Worker's code to what the install needs of it, as the first step of the run: the code must read a database of the person's own and serve a bucket of theirs where the install keeps its records and
+ * its files there, before anything is read or written.
+ *
+ * @returns `true` to go on; `false` once the row stopped the run; the website unreachable
+ */
+async function codeHeld(work: Work, stood: { readonly recording: Recording; readonly storing: Storing; readonly reach: Reach; readonly taking: Taking }, release: Release): Promise<boolean | typeof UNREACHABLE> {
+  const needs = needsOf(stood.recording, stood.storing);
+  if (needs === undefined) return true;
+
+  const agreed = await codeAgreed(work, needs, stood.reach, stood.taking, release);
+
+  return agreed === "unreachable" ? UNREACHABLE : agreed;
+}
+
 /**
  * Make what the install's own repair cannot: the account's subdomain, the bucket, the database, and the Worker with its trigger and its address. Each stops the ones after it.
  *
@@ -1304,12 +1332,8 @@ async function madeFirst(
   const { free, target, release } = ready;
   const standing = stood.taking.state === "started";
   const adopted = stood.taking.state === "adopted";
-  // The Worker's code must read a database of the person's own and serve a bucket of theirs where the install keeps its records and its files there: held first, before anything is read or written.
-  const needs = needsOf(recording, stood.storing);
-  const agreed = needs === undefined ? true : await codeAgreed(work, needs, stood.reach, stood.taking, release);
-  if (agreed === "unreachable") return UNREACHABLE;
-
-  if (!agreed) return false;
+  const held = await codeHeld(work, stood, release);
+  if (held !== true) return held;
 
   const left = await leftOf(work, recording, stood.taking.state);
   if (left === false) return false;
@@ -1319,13 +1343,16 @@ async function madeFirst(
   const proven = recording.kind === "libsql" ? await ownDatabasePreflight(work, recording, stood.reach, stood.taking) : "made";
   if (proven === undefined) return false;
 
+  const probing = await probedStoring(work, stood.storing, stood.reach);
+  if (probing === undefined) return false;
+
   const named = await freeAddressPiece(work, free, where);
   if (named !== true) return named;
 
   const own = proven === "made" ? proven : await ownDatabaseRecords(work, proven, stood.reach);
   if (own === undefined) return false;
 
-  const storage = await storagePiece(work, stood.storing, adopted, stood.reach);
+  const storage = await storagePiece(work, probing, adopted);
   if (storage === undefined) return false;
 
   // The database poplin makes comes after the bucket, as it always has; the person's own is settled before it.

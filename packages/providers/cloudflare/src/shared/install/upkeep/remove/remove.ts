@@ -1214,13 +1214,20 @@ async function workerNow(found: Removable<Place>, where: Where): Promise<{ reado
  * Remove an install, or with a dry run list what a run would remove.
  *
  * @param where - the place the person named: its kind says which objects point at the Worker, and an install that is set must answer there
- * @param formOf - the address of the token's form, where a permission is added, by where the Worker's records are: no D1 right is asked for an install whose records are in a database of the person's own
+ * @param formOf - the address of the token's form, where a permission is added, by where the Worker's files and records are: no R2 right for a bucket of the person's own, no D1 right for a database of theirs
  * @param reach - what the run reaches a database of the person's own through
  * @param say - told each row as it is settled
  * @returns the rows in the order removed and what to type to confirm, where the plan asks a word; or why nothing was removed: no answer, an install of another place,
  * a run whose `confirmed` is not what its plan asks (a word for a plan that asks none included), or a Worker that came, went, or changed hands since the look
  */
-export async function removeInstall(found: Removable<Place>, where: Where, removal: Removal, formOf: (records: "d1" | "libsql") => string, reach: WorldReach, say: (row: RemovalRow) => void): Promise<Removed<Where>> {
+export async function removeInstall(
+  found: Removable<Place>,
+  where: Where,
+  removal: Removal,
+  formOf: (bound: { readonly files: "r2" | "s3"; readonly records: "d1" | "libsql" }) => string,
+  reach: WorldReach,
+  say: (row: RemovalRow) => void,
+): Promise<Removed<Where>> {
   const { place } = found;
   const read = await workerNow(found, where);
   if ("ok" in read) return read;
@@ -1231,7 +1238,7 @@ export async function removeInstall(found: Removable<Place>, where: Where, remov
   if (!zone.ok) return { ok: false, why: "unreachable", words: WORDS.unreachable };
 
   const { bound } = read;
-  const form = formOf(bound.records?.kind === "libsql" ? "libsql" : "d1");
+  const form = formOf({ files: bound.files?.kind === "s3" ? "s3" : "r2", records: bound.records?.kind === "libsql" ? "libsql" : "d1" });
   const work: Work = { mode: removal.run === "apply" ? "apply" : "plan", place, data: removal.data, kind: where.kind, zoneId: zone.value, form, token: where.databaseToken?.value, reach, rows: [], say };
   // Every list first: a run that started on one Cloudflare did not answer would remove around what it could not see.
   const looked = await lookAt(work, stands, bound);

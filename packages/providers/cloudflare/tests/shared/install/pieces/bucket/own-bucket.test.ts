@@ -96,6 +96,16 @@ describe("the Worker's variable and secret", () => {
 });
 
 describe("the options", () => {
+  // Drift: a repair and a removal read the bucket from the Worker; storage options left in their environment refused them, or named a bucket the Worker does not bind.
+  test("reads the storage options for an install alone: a repair's and a removal's line with them, or with their variables, is the bucket poplin makes", () => {
+    const flags: readonly (readonly [string, string])[] = [["storage", "s3"], ["bucket", "my-bucket"], ["endpoint", "https://s3.example.com"], ["region", "us-east-1"]];
+    const env = { POPLIN_STORAGE: "s3", POPLIN_BUCKET: "my-bucket", POPLIN_ENDPOINT: "https://s3.example.com", POPLIN_REGION: "us-east-1" };
+
+    const installs = answerOf(flags);
+
+    expect([readStorageAnswer({ flags: new Map(flags), env: {}, work: "repair" }), readStorageAnswer({ flags: new Map(), env, work: "remove" }), "kind" in installs ? installs.kind : installs]).toEqual([{ kind: "r2" }, { kind: "r2" }, "s3"]);
+  });
+
 
   // Drift: each answer is read once, here. A default that moved, a prefix left without its slash, or a variable taken over its option would reach the Worker's variable.
   test.each([

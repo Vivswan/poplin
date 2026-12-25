@@ -196,7 +196,7 @@ async function repaired(account: Account, kind: keyof typeof KINDS, mend: Partia
 
 /** The install under the domain whose files are in a bucket of the person's own, as the install's line and a repair's each name it: with the key the variables give, and without. */
 const OWN = {
-  install: placeOf([["domain", "example.com"], ["storage", "s3"], ["bucket", "my-bucket"], ["endpoint", "https://s3.example.com"], ["region", "us-east-1"]], KEY_ENV),
+  install: placeOf([["domain", "example.com"], ["storage", "s3"], ["bucket", "my-bucket"], ["endpoint", "https://s3.example.com"], ["region", "us-east-1"]], KEY_ENV, "install"),
   keyed: placeOf([["domain", "example.com"]], KEY_ENV),
   rotated: placeOf([["domain", "example.com"]], { POPLIN_STORAGE_KEY_ID: ROTATED_KEY.id, POPLIN_STORAGE_KEY_SECRET: ROTATED_KEY.secret }),
   bare: placeOf([["domain", "example.com"]]),
