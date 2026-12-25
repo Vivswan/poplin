@@ -1,16 +1,25 @@
-// The driver on a libSQL server: the contract suite over the server in memory, and what the driver makes of a server's answers.
+// The driver on a libSQL server: the contract suite over the test server on a file, and what the driver makes of a server's answers.
 // The same suite runs on a real server when POPLIN_LIBSQL_URL names one and POPLIN_LIBSQL_DROP_ALL is 1, with POPLIN_LIBSQL_TOKEN beside them for a server that asks for a token.
 // Every case of it begins by dropping everything that database holds, so the second variable names it as the suite's alone: a URL by itself, or any other value there, runs nothing.
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 
-import type { Statement } from "../../../src/database/driver";
+import { signedBy } from "../../../src/actions/access/reach";
+import { storeSettings } from "../../../src/actions/install/store-settings";
+import { checkNow } from "../../../src/actions/update/check-update";
+import type { Login } from "../../../src/auth/logins";
+import type { Actor } from "../../../src/auth/scopes";
+import { mintToken } from "../../../src/auth/tokens";
+import type { SqlDriver, Statement, StatementResult } from "../../../src/database/driver";
 import { LibsqlDriver, type LibsqlPlace } from "../../../src/database/libsql/driver";
+import { OWN_SCHEMA } from "../../../src/database/open";
+import { ADMIN, makeWorld } from "../../actions/support/actions-fixture";
 import { describeDatabase } from "../support/database-contract";
-import { fakeLibsql } from "./support/fake-libsql";
+import { begunSite, BY_ADA, DOCS, draft, REPORT, SETTINGS } from "../support/database-fixtures";
+import { closeFakes, type FakeLibsql, fakeLibsql } from "./support/fake-libsql";
 import { describeSqlDriver, sqlDatabaseOver } from "../support/sql-driver-contract";
 
-/** Where the server in memory is said to be, and the token it asks for. */
+/** Where the test server is said to be, and the token it asks for. */
 const PLACE: LibsqlPlace = { url: "http://127.0.0.1:8080", token: "token-1" };
 
 /** The address of a real server, where a variable names one. */
@@ -36,9 +45,25 @@ function standing(step: number): unknown {
   return { type: "and", conds: [{ type: "ok", step }, { type: "not", cond: { type: "is_autocommit" } }] };
 }
 
-/** A driver on a fresh server in memory. */
-function inMemory(): LibsqlDriver {
+/** A driver on a fresh test server. */
+function fresh(): LibsqlDriver {
   return new LibsqlDriver(PLACE, { fetch: fakeLibsql(PLACE.token).fetch });
+}
+
+/**
+ * What the other streams ran between two statements of a stream: from its `from` to its `to`.
+ *
+ * @throws {Error} the stream did not run `from` and then `to`: then nothing can be said of what ran between them
+ */
+function between(server: FakeLibsql, stream: number, from: string, to: string): string[] {
+  const first = server.ran.findIndex((step) => step.stream === stream && step.sql === from);
+  const last = server.ran.findIndex((step) => step.stream === stream && step.sql === to);
+  if (first === -1 || last <= first) throw new Error(`stream ${stream} ran no ${from} followed by ${to}`);
+
+  return server.ran
+    .slice(first, last)
+    .filter((step) => step.stream !== stream)
+    .map((step) => `${step.stream}: ${step.sql}`);
 }
 
 /** A driver on the real server, with everything its database held dropped in one transaction. */
@@ -51,8 +76,9 @@ async function emptied(place: LibsqlPlace): Promise<LibsqlDriver> {
   return driver;
 }
 
-describeDatabase("libSQL over HTTP", sqlDatabaseOver(inMemory));
-describeSqlDriver("libSQL over HTTP", inMemory);
+describeDatabase("libSQL over HTTP", sqlDatabaseOver(fresh));
+describeSqlDriver("libSQL over HTTP", fresh);
+afterAll(closeFakes);
 
 if (LIVE !== undefined) {
   const onServer = (): Promise<LibsqlDriver> => emptied(LIVE);
@@ -63,7 +89,11 @@ if (LIVE !== undefined) {
 
 describe("LibsqlDriver", () => {
   // Drift: the server promises no atomicity of a batch; the steps the driver sends spell it. A chain that let a statement run after a failed one, or committed after one, would keep half a change on a real server.
-  test("a batch goes to the pipeline as BEGIN IMMEDIATE, each statement and COMMIT under the step before it and the transaction standing, ROLLBACK under COMMIT unrun, then close", async () => {
+  // A read-only batch begun IMMEDIATE would take the server's write lock for a read.
+  test.each([
+    ["that may write", "BEGIN IMMEDIATE", undefined],
+    ["marked read-only", "BEGIN DEFERRED", { readOnly: true } as const],
+  ])("a batch %s goes to the pipeline as %s, each statement and COMMIT under the step before it and the transaction standing, ROLLBACK under COMMIT unrun, then close", async (_name, begin, options) => {
     const sent: Request[] = [];
     const server = fakeLibsql(PLACE.token);
     const driver = new LibsqlDriver(PLACE, {
@@ -74,7 +104,7 @@ describe("LibsqlDriver", () => {
       },
     });
 
-    await driver.batch([{ sql: "SELECT ?1 AS n", params: [1] }]);
+    await driver.batch([{ sql: "SELECT ?1 AS n", params: [1] }], options);
 
     expect(sent.map((request) => [request.method, request.url, request.headers.get("authorization")])).toEqual([["POST", "http://127.0.0.1:8080/v3/pipeline", "Bearer token-1"]]);
     expect(await sent[0]?.json()).toEqual({
@@ -84,7 +114,7 @@ describe("LibsqlDriver", () => {
           type: "batch",
           batch: {
             steps: [
-              { stmt: { sql: "BEGIN IMMEDIATE", args: [] } },
+              { stmt: { sql: begin, args: [] } },
               { condition: standing(0), stmt: { sql: "SELECT ?1 AS n", args: [{ type: "integer", value: "1" }] } },
               { condition: standing(1), stmt: { sql: "COMMIT", args: [] } },
               { condition: { type: "not", cond: { type: "ok", step: 2 } }, stmt: { sql: "ROLLBACK", args: [] } },
@@ -96,15 +126,87 @@ describe("LibsqlDriver", () => {
     });
   });
 
+  // Drift: a read-only batch begun IMMEDIATE would wait for the write lock: two page lookups at once would take turns, and a lookup beside a publish would wait for the publish to end.
+  // A read transaction begins at its first SELECT, so two readers overlap when the second's SELECT falls between the first's SELECT and COMMIT.
+  // The unmarked pair is the control: on the same server a second batch that may write waits, and reads the rows the first wrote.
+  test("two read-only batches read at once, one reads beside another stream's open write and sees the rows before it, and a batch that may write waits for the write to end", async () => {
+    const server = fakeLibsql(PLACE.token);
+    const driver = new LibsqlDriver(PLACE, { fetch: server.fetch });
+    await driver.batch([{ sql: "CREATE TABLE notes (id INTEGER PRIMARY KEY)", params: [] }]);
+    const writes = [1, 2, 3].map((id): Statement => ({ sql: "INSERT INTO notes (id) VALUES (?1)", params: [id] }));
+    const count: Statement = { sql: "SELECT count(*) AS n FROM notes", params: [] };
+    const read = (): Promise<readonly StatementResult[]> => driver.batch([count], { readOnly: true });
+
+    const [, [beside]] = await Promise.all([driver.batch(writes), read()]);
+    await driver.batch([{ sql: "DELETE FROM notes", params: [] }]);
+    const [[first], [second]] = await Promise.all([read(), read()]);
+    const [, [after]] = await Promise.all([driver.batch(writes), driver.batch([count])]);
+
+    expect([beside?.rows, first?.rows, second?.rows, after?.rows]).toEqual([[{ n: 0 }], [{ n: 0 }], [{ n: 0 }], [{ n: 3 }]]);
+    const writing = (stream: number): string[] => between(server, stream, "BEGIN IMMEDIATE", "COMMIT");
+
+    expect([writing(2).includes(`3: ${count.sql}`), between(server, 5, count.sql, "COMMIT").includes(`6: ${count.sql}`), writing(7)]).toEqual([true, true, []]);
+  });
+
+  // Drift: the read of a site by its folder decides whether a file stored after its upload ran out is deleted. Marked, it would read the rows before an open publish, and a file of live
+  // version 1 would go. The case needs the publish to hold the write lock first: the fake runs pipelines in the order sent, where a server takes two requests in either order.
+  test("the read of a site by its folder, sent beside a publish of that folder, waits for the publish and sees the site", async () => {
+    const database = await sqlDatabaseOver(fresh)();
+    await database.initSettings(SETTINGS, BY_ADA);
+    const begun = await begunSite(database, draft(REPORT, "public", DOCS));
+
+    const [published, found] = await Promise.all([database.publishUploadAsSite(begun.id, begun.site, BY_ADA), database.getSiteByFolder(begun.site.folder)]);
+
+    expect([published.kind, found?.folder]).toEqual(["done", begun.site.folder]);
+  });
+
+  // Drift: a change of the users is stored only while it keeps a login that works, judged from the settings as read. Marked, that read beside an open removal of a user would answer the users
+  // before it, and a change keeping the removed user alone would be stored: no login would work.
+  test("a change of the users sent beside the removal of one of them is judged by the users after the removal, and refused where it keeps none that works", async () => {
+    const [ada, bo] = [ADMIN.holder as Login, "bo@example.com" as Login];
+    const world = await makeWorld({ users: [ada, bo] }, fresh());
+    const { record } = await mintToken({ scope: "admin", note: "a test", now: world.clock.now });
+    await world.install.database.addToken(record, signedBy(ADMIN, world.clock.now));
+    const byToken: Actor = { scope: "admin", holder: record.id };
+
+    const [removed, stored] = await Promise.all([world.install.database.removeLogin(bo, signedBy(ADMIN, world.clock.now)), storeSettings(world.install, byToken, { users: [bo] })]);
+
+    expect([removed.kind, stored, (await world.install.database.readSettings())?.users]).toEqual(["done", { ok: false, code: "no_working_user", about: "users" }, [ada]]);
+  });
+
+  // Drift: a press keeps the website's answer unless it names the kept release; marked, its read beside the daily asking's write would answer none, and the release the asking kept would stay.
+  // The asking's write goes out the moment the press reads, so the read meets it open.
+  test("a press whose website answers no release, reading as the daily asking keeps one, waits for the asking and leaves none kept", async () => {
+    const inner = fresh();
+    const release = { version: "0.2.0", released: "2026-12-01", notes: "https://example.com/releases/tag/v0.2.0", schema: OWN_SCHEMA };
+    let asking: Promise<unknown> | undefined;
+    const racing: SqlDriver = {
+      batch: (statements, options) => {
+        if (asking === undefined && statements.length === 1 && statements[0]?.sql.includes('from "update_check"')) asking = world.install.database.keepUpdateCheck({ checked_at: world.clock.now, news: release });
+
+        return inner.batch(statements, options);
+      },
+    };
+    const world = await makeWorld({}, racing);
+    const none = { fetch: async () => new Response(JSON.stringify({ version: null })) };
+
+    const pressed = await checkNow(world.install, ADMIN, none, { takeMinute: async () => ({ ok: true }) });
+    // The read the wrapper matches is the one the press makes: the asking was staged, or the case says nothing.
+    if (asking === undefined) throw new Error("the press read the kept check in no batch the wrapper matched");
+    await asking;
+
+    expect([pressed, (await world.install.database.readUpdateCheck())?.news]).toEqual([{ ok: true, news: null }, null]);
+  });
+
   // Drift: no statement of core ends a transaction; one that did would leave the steps after it unrun with no failure named by any, and read as a batch that ran, it would answer rows never read.
   // What the statement itself committed stays: the server cannot take it back.
   test("a statement that ends the transaction leaves the steps after it unrun, and the batch is thrown as not one transaction", async () => {
-    await expect(inMemory().batch([{ sql: "COMMIT", params: [] }, { sql: "SELECT 1 AS n", params: [] }])).rejects.toThrow("the batch did not stay one transaction");
+    await expect(fresh().batch([{ sql: "COMMIT", params: [] }, { sql: "SELECT 1 AS n", params: [] }])).rejects.toThrow("the batch did not stay one transaction");
   });
 
   // Drift: a write with RETURNING answers rows and a count both on the server; a fake that answered the rows alone would let a statement read as a write of nothing.
   test("a write with RETURNING answers its rows and how many rows it changed", async () => {
-    const driver = inMemory();
+    const driver = fresh();
     await driver.batch([{ sql: "CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)", params: [] }]);
     const [result] = await driver.batch([{ sql: "INSERT INTO notes (id, text) VALUES (?1, ?2) RETURNING id", params: [7, "kept"] }]);
 
@@ -113,7 +215,7 @@ describe("LibsqlDriver", () => {
 
   // Drift: a whole number sent as a float is stored as REAL in a column that takes any type, and read back by another client as 1.0.
   test("a whole number is stored as an integer and one with a fraction as a real, and each comes back as it went", async () => {
-    const [result] = await inMemory().batch([{ sql: "SELECT typeof(?1) AS whole, typeof(?2) AS fraction, ?1 AS back, ?2 AS fraction_back", params: [3, 1.5] }]);
+    const [result] = await fresh().batch([{ sql: "SELECT typeof(?1) AS whole, typeof(?2) AS fraction, ?1 AS back, ?2 AS fraction_back", params: [3, 1.5] }]);
 
     expect(result?.rows).toEqual([{ whole: "integer", fraction: "real", back: 3, fraction_back: 1.5 }]);
   });
@@ -144,7 +246,7 @@ describe("LibsqlDriver", () => {
 
   // Drift: a blob is no value a column of poplin holds; one read as a row would carry a shape no statement of core reads.
   test("a value the driver does not read is refused at the answer, named", async () => {
-    await expect(inMemory().batch([{ sql: "SELECT X'0102' AS b", params: [] }])).rejects.toThrow("the database answered in a shape the driver does not read");
+    await expect(fresh().batch([{ sql: "SELECT X'0102' AS b", params: [] }])).rejects.toThrow("the database answered in a shape the driver does not read");
   });
 
   // Drift: an answer that carries no batch, or another batch than was sent, is a fault of the server; read as results, it would answer rows for statements that never ran.

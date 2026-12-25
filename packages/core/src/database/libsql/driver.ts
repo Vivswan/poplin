@@ -3,12 +3,15 @@
 // One batch is one request to the server's pipeline, and one transaction. The server runs a batch's steps in order under conditions and promises no atomicity of its own
 // (docs/HRANA_3_SPEC.md of the libsql repository, "Batches"), so the steps spell the transaction out, and the results are read only when COMMIT ran:
 //
-//   BEGIN IMMEDIATE
+//   BEGIN IMMEDIATE  BEGIN DEFERRED for a batch marked read-only
 //   each statement   when the step before it ran, and the stream is still inside the transaction
 //   COMMIT           the same
 //   ROLLBACK         when COMMIT did not run
+//
+// The server gives every stream a connection of its own (hrana/http/stream.rs of libsql-server) and runs the database in WAL mode, so a DEFERRED transaction that only reads goes on beside an
+// open write and never waits for the write lock. It refuses `PRAGMA query_only` with a value (query_analysis.rs), so a batch cannot turn query_only on for its connection: core checks the mark first.
 
-import type { SqlDriver, Statement, StatementResult } from "../driver";
+import type { BatchOptions, SqlDriver, Statement, StatementResult } from "../driver";
 import { type Condition, type Outcome, type Pipeline, readAnswer, type Step, toWireStatement } from "./wire";
 
 /** The path of the server's pipeline, which takes a batch of steps as one request. */
@@ -17,8 +20,11 @@ const PIPELINE = "/v3/pipeline";
 /** The header every request carries. */
 const JSON_BODY = { "content-type": "application/json" } as const;
 
-/** The step that begins the transaction. IMMEDIATE takes the write lock at once, so a batch that reads and then writes is never refused as busy halfway through. */
-const BEGIN: Step = { stmt: { sql: "BEGIN IMMEDIATE", args: [] } };
+/** The step that begins a transaction that may write. IMMEDIATE takes the write lock at once, so a batch that reads and then writes is never refused as busy halfway through. */
+const BEGIN_IMMEDIATE: Step = { stmt: { sql: "BEGIN IMMEDIATE", args: [] } };
+
+/** The step that begins a transaction that only reads. DEFERRED takes no write lock, and under WAL a read waits for no writer. */
+const BEGIN_DEFERRED: Step = { stmt: { sql: "BEGIN DEFERRED", args: [] } };
 
 /** What keeps the transaction, under the condition the batch gives it. */
 const COMMIT = "COMMIT";
@@ -52,8 +58,8 @@ function afterStep(step: number): Condition {
 }
 
 /** The steps of one batch: BEGIN, the statements, COMMIT, ROLLBACK, each but the first under its condition. */
-function stepsOf(statements: readonly Statement[]): Step[] {
-  const steps: Step[] = [BEGIN];
+function stepsOf(statements: readonly Statement[], readOnly: boolean): Step[] {
+  const steps: Step[] = [readOnly ? BEGIN_DEFERRED : BEGIN_IMMEDIATE];
   for (const statement of statements) steps.push({ condition: afterStep(steps.length - 1), stmt: toWireStatement(statement) });
   steps.push({ condition: afterStep(steps.length - 1), stmt: { sql: COMMIT, args: [] } });
   steps.push({ condition: { type: "not", cond: { type: "ok", step: steps.length - 1 } }, stmt: { sql: ROLLBACK, args: [] } });
@@ -101,10 +107,10 @@ export class LibsqlDriver implements SqlDriver {
     this.#fetch = options.fetch ?? ((request) => fetch(request));
   }
 
-  async batch(statements: readonly Statement[]): Promise<readonly StatementResult[]> {
+  async batch(statements: readonly Statement[], options: BatchOptions = {}): Promise<readonly StatementResult[]> {
     if (statements.length === 0) return [];
 
-    const pipeline: Pipeline = { baton: null, requests: [{ type: "batch", batch: { steps: stepsOf(statements) } }, { type: "close" }] };
+    const pipeline: Pipeline = { baton: null, requests: [{ type: "batch", batch: { steps: stepsOf(statements, options.readOnly === true) } }, { type: "close" }] };
     // Called through a local, so a platform `fetch` given as the option is called as a function, never as a method of this driver, which it would refuse.
     const send = this.#fetch;
     const response = await send(new Request(this.#pipeline, { method: "POST", headers: this.#headers, body: JSON.stringify(pipeline) }));

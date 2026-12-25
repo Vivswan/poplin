@@ -13,7 +13,7 @@ import { allowanceSpent } from "./allowance";
 /** No rows of the database: what a day begins with, and what is held of any day but the running one. */
 const NO_ROWS: RowsUsed = { read: 0, written: 0 };
 
-/** A D1 database behind core's driver interface. D1 enforces foreign keys and runs a batch as one transaction. A day's allowance used up is thrown as core's `AllowanceSpent`. */
+/** A D1 database behind core's driver interface. D1 enforces foreign keys and runs a batch as one transaction, taking no word on how it begins, so the read-only mark is not passed on. A day's allowance used up is thrown as core's `AllowanceSpent`. */
 export class D1Driver implements SqlDriver {
   readonly #database: D1Database;
 
