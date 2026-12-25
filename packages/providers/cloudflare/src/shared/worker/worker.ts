@@ -220,12 +220,15 @@ async function answerFailure(request: Request, env: Bindings, error: unknown, fa
 }
 
 /**
- * What of the bindings an instance's storage is built from, as one text that is compared in memory and never printed, logged, or answered: the variable and the key, each with whether it is set, since
- * a JSON null is a value too, so that a key whose secret alone was replaced signs the next request; and whether a bucket is bound beside them, so that one bound after the start meets the refusal of two
- * places at the next request.
+ * What of the bindings an instance's storage and records are built from, as one text that is compared in memory and never printed, logged, or answered: the two variables and the two secrets, each with whether it is set,
+ * since a JSON null is a value too, so that a key whose secret alone was replaced signs the next request and a token a repair replaced is the one the next request reads with; and whether a bucket and a database
+ * poplin makes are bound beside them, so that one bound after the start meets the refusal of two places at the next request, and the only one taken away is missed as on a cold isolate.
  */
 function storagePrint(env: Bindings): string {
-  return JSON.stringify([env.STORAGE !== undefined, env.STORAGE ?? null, env.STORAGE_KEY !== undefined, env.STORAGE_KEY ?? null, env.SITES !== undefined]);
+  const storage = [env.STORAGE !== undefined, env.STORAGE ?? null, env.STORAGE_KEY !== undefined, env.STORAGE_KEY ?? null, env.SITES !== undefined];
+  const records = [env.DATABASE !== undefined, env.DATABASE ?? null, env.DATABASE_TOKEN !== undefined, env.DATABASE_TOKEN ?? null, env.DB !== undefined];
+
+  return JSON.stringify([...storage, ...records]);
 }
 
 /** What the instance is given, with the runtime's own clock and `fetch` wherever a part is left out. */
@@ -235,6 +238,7 @@ function outsideOf(given: Partial<Outside>): Outside {
     fetch: given.fetch ?? ((url, init) => fetch(url, init)),
     cloudflare: given.cloudflare,
     bucket: given.bucket,
+    database: given.database,
     latest: given.latest ?? { fetch: (address, init) => fetch(address, init) },
   };
 }
@@ -249,10 +253,12 @@ function outsideOf(given: Partial<Outside>): Outside {
 export function createWorker(given: Partial<Outside> = {}, starting: typeof startInstance = startInstance): Handlers {
   const outside = outsideOf(given);
   let started: Promise<Started> | undefined;
-  // A read that fails means the install may have lost its settings or its key, so the instance starts again from its bindings.
-  const { held, ofSite } = createHolding(outside.now, () => {
-    started = undefined;
-  });
+  // A read that fails means the install may have lost its settings or its key, so the instance starts again from its bindings. What is held is the started instance's: it goes with the instance.
+  const holdingOf = (): ReturnType<typeof createHolding> =>
+    createHolding(outside.now, () => {
+      started = undefined;
+    });
+  let holding = holdingOf();
   let noting: Pick<Install, "database" | "now"> | undefined;
   let goneBack: ReturnType<WentBack> | undefined;
 
@@ -283,7 +289,12 @@ export function createWorker(given: Partial<Outside> = {}, starting: typeof star
   function start(env: Bindings): Promise<Started> {
     // A deployment that changes the bindings alone may reuse this isolate: an instance started on other storage bindings signs with a key the install has replaced, so it is dropped, and one starts from the bindings given.
     const print = storagePrint(env);
-    if (startedFor !== print) started = undefined;
+    // What the last instance held, and the database its problems were noted in, go with it: a failed start on other bindings notes nothing in the database before them.
+    if (startedFor !== print) {
+      started = undefined;
+      holding = holdingOf();
+      noting = undefined;
+    }
 
     startedFor = print;
     started ??= attempt(env);
@@ -293,7 +304,7 @@ export function createWorker(given: Partial<Outside> = {}, starting: typeof star
 
   // The API counts a computer that logs in by the same key a site counts its visitors by, under the secret a site request trusts.
   async function visitorOf(request: Request, database: Database): Promise<string> {
-    const { visitorSecret } = await held(database, SETTINGS_LIFETIME_MS);
+    const { visitorSecret } = await holding.held(database, SETTINGS_LIFETIME_MS);
 
     return visitorKey(clientAddress(request.headers), visitorSecret, outside.now());
   }
@@ -310,7 +321,7 @@ export function createWorker(given: Partial<Outside> = {}, starting: typeof star
     noting = instance.install;
     const { hostname } = new URL(request.url);
     const { database } = instance.install;
-    const ways: Ways = { held: (lifetime) => held(database, lifetime), siteHeld: ofSite(database), latest: outside.latest };
+    const ways: Ways = { held: (lifetime) => holding.held(database, lifetime), siteHeld: holding.ofSite(database), latest: outside.latest };
     const part = instance.hosts.partOf(hostname);
     if (part === "site") return answerSite(request, instance, ways.siteHeld);
 

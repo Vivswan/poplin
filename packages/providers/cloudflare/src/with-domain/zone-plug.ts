@@ -43,6 +43,7 @@ import { syncLogs } from "../shared/install/pieces/worker-logs/worker-logs";
 import { HTTPS_SWITCH, syncHttps } from "./pieces/https/https";
 import { uploadKeyText } from "../shared/install/key/upload-key";
 import { KEY_VARIABLES, type OwnBucket, type StorageKey, storageKeyText } from "../shared/install/pieces/bucket/own-bucket";
+import { DATABASE_TOKEN_VARIABLE, databaseText, type OwnDatabase } from "../shared/install/pieces/database/own-database";
 import { type HeldKey, type HeldKeys, type KeyRead, readBucket, readKeyStates } from "../shared/install/key/key-state";
 import { type Minted, mintKeys, removeKeys, type WantedKey } from "../shared/install/key/mint";
 import { type Bucket, keyPolicies, uploadKeyPolicies } from "../shared/install/key/rights";
@@ -121,6 +122,9 @@ const LOGIN_READY = "The login is ready. Open your dashboard and log in:";
 /** The rows of an install whose files are in a bucket of the person's own: the bucket, and the key that reaches it, which is the Worker's secret `STORAGE_KEY`. */
 const OWN_BUCKET_ROWS = { bucket: "Bucket", key: "Storage key" } as const;
 
+/** The rows of a database of the person's own: the database, and the token that reaches it. */
+const OWN_DATABASE_ROWS = { database: "Database", token: "Database token" } as const;
+
 /** What the key's row says where the Worker holds none and the line gave none. */
 const KEY_WANTED = `${INSTALL_OBJECTS.storageKeyBinding}: set ${KEY_VARIABLES.id} and ${KEY_VARIABLES.secret}, and run the repair again`;
 
@@ -129,6 +133,15 @@ const KEY_UNWRITTEN_WITH = `${INSTALL_OBJECTS.storageKeyBinding}: not written, a
 
 /** What the key's row says in a dry run of a key the run was given: the run tries the key first, as a dry run does not. */
 const KEY_TRIED = `${INSTALL_OBJECTS.storageKeyBinding}: written once the bucket takes a write, a read, and a delete with the key`;
+
+/** What the token's row says where the Worker holds none and the run was given none. */
+const TOKEN_WANTED = `${INSTALL_OBJECTS.databaseTokenBinding}: set ${DATABASE_TOKEN_VARIABLE}, and run the repair again`;
+
+/** What the token's row says where the one change that was to write it was not taken. */
+const TOKEN_UNWRITTEN_WITH = `${INSTALL_OBJECTS.databaseTokenBinding}: not written, as the Worker variables' row says`;
+
+/** What the token's row says in a dry run that was given one: the run tries it first. */
+const TOKEN_TRIED = `${INSTALL_OBJECTS.databaseTokenBinding}: written once the server answers a batch with the token`;
 
 /** What a key's row says of a key a repair replaces: one Cloudflare takes no more, and one that works and was made before a right the install uses now. */
 const KEY_DIFFERS = { refused: "Cloudflare no longer takes the key the install holds", lacking: "the key the install holds lacks a permission the install uses now" } as const;
@@ -213,6 +226,8 @@ const RIGHTS = {
   "Upload key": [RIGHT.tokens, RIGHT.scripts],
   Bucket: [RIGHT.scripts],
   "Storage key": [RIGHT.scripts],
+  Database: [RIGHT.scripts],
+  "Database token": [RIGHT.scripts],
   Forwarder: [RIGHT.scripts],
 } as const satisfies Readonly<Record<string, readonly Right[]>>;
 
@@ -239,6 +254,8 @@ const KEY_RIGHT: Readonly<Record<Piece, KeyRight | undefined>> = {
   "Upload key": undefined,
   Bucket: undefined,
   "Storage key": undefined,
+  Database: undefined,
+  "Database token": undefined,
   Forwarder: "Workers Scripts Write",
   Workflow: "Workers Scripts Write",
 };
@@ -267,6 +284,8 @@ const PART: Readonly<Record<Piece | "Public word", DomainRow["part"]>> = {
   "Upload key": "rest",
   Bucket: "rest",
   "Storage key": "rest",
+  Database: "rest",
+  "Database token": "rest",
   Forwarder: "reach",
   "Public word": "rest",
 };
@@ -341,16 +360,25 @@ const STATES: Readonly<Record<Mode, Readonly<Record<"created" | "changed" | "rem
 export type PlacedStorage = { readonly kind: "r2" } | { readonly kind: "s3"; readonly bucket: OwnBucket; readonly held: boolean; readonly key: StorageKey | undefined };
 
 /**
+ * Where the install keeps its records, as the plug writes and reads it.
+ *
+ * `d1` is the database the install made. `libsql` is a database of the person's own: `database` is the Worker's `DATABASE` variable, `held` whether the Worker holds the database's token now,
+ * and `token` a token the server answered, which the run writes onto the Worker as `DATABASE_TOKEN` in one change with the variables: the install's, or the new one a repair's line gave; `undefined` for a run that writes none.
+ */
+export type PlacedDatabase = { readonly kind: "d1" } | { readonly kind: "libsql"; readonly database: OwnDatabase; readonly held: boolean; readonly token: string | undefined };
+
+/**
  * Which install the plug is of.
  *
  * One that is set has `accountId`, the account the Worker runs in, never one a token's holder names.
  * One with nothing set has `first`: its first login, and the account the token was found in, where alone it is looked for. A repair also writes where the install answers, this login, and that account onto the Worker.
  * `key` is the install's kept key as its own Worker holds it, and `uploadKeyId` the id of the upload key that Worker holds. Without `key`, how both keys stand is read at Cloudflare with the token.
- * `kept` is the kept key ready to call Cloudflare with: an install that has it checks by itself, with no token. `storage` is where the install keeps its files.
+ * `kept` is the kept key ready to call Cloudflare with: an install that has it checks by itself, with no token. `storage` is where the install keeps its files, and `database` where it keeps its records.
  */
-export type Known =
-  | { readonly accountId: string; readonly first?: undefined; readonly key?: HeldKey; readonly uploadKeyId?: string | undefined; readonly kept?: KeptKey | undefined; readonly storage: PlacedStorage }
-  | { readonly accountId?: undefined; readonly first: { readonly login: Login; readonly accountId: string }; readonly key?: undefined; readonly uploadKeyId?: undefined; readonly kept?: undefined; readonly storage: PlacedStorage };
+export type Known = (
+  | { readonly accountId: string; readonly first?: undefined; readonly key?: HeldKey; readonly uploadKeyId?: string | undefined; readonly kept?: KeptKey | undefined }
+  | { readonly accountId?: undefined; readonly first: { readonly login: Login; readonly accountId: string }; readonly key?: undefined; readonly uploadKeyId?: undefined; readonly kept?: undefined }
+) & { readonly storage: PlacedStorage; readonly database: PlacedDatabase };
 
 /** What the plug is built from. */
 type PlugParts = Known & {
@@ -424,10 +452,13 @@ export interface Placed {
 
   /** Where the install keeps its files. */
   readonly storage: PlacedStorage;
+
+  /** Where the install keeps its records. */
+  readonly database: PlacedDatabase;
 }
 
-/** What the keys of an install are read and made from: where its Worker is, the keys that Worker holds, where its files are, and the clock. */
-type KeyHolder = Pick<Placed, "script" | "accountId" | "zoneId" | "key" | "uploadKeyId" | "now" | "storage">;
+/** What the keys of an install are read and made from: where its Worker is, the keys that Worker holds, where its files and its records are, and the clock. */
+type KeyHolder = Pick<Placed, "script" | "accountId" | "zoneId" | "key" | "uploadKeyId" | "now" | "storage" | "database">;
 
 /** Which of an install's two keys. */
 type KeyKind = (typeof KEY_KINDS)[number];
@@ -814,14 +845,17 @@ async function uploadMinting(connection: Connection, placed: KeyHolder, making: 
   return { kind: "upload", replaces: making.upload, name, policies: (groups) => uploadKeyPolicies({ accountId: placed.accountId, bucket }, groups), text };
 }
 
-/** The secret of the bucket's own key, where a run was given one to write: the Worker's `STORAGE_KEY`, in one change with the variables. */
-function storageSecrets(placed: KeyHolder): Secrets {
-  const { storage } = placed;
+/** The secrets of the bucket's own key and of the database's own token, where a run was given one to write: the Worker's `STORAGE_KEY` and `DATABASE_TOKEN`, in one change with the variables. */
+function ownSecrets(placed: KeyHolder): Secrets {
+  const { storage, database } = placed;
 
-  return storage.kind === "s3" && storage.key !== undefined ? [{ name: INSTALL_OBJECTS.storageKeyBinding, text: storageKeyText(storage.key) }] : [];
+  return [
+    ...(storage.kind === "s3" && storage.key !== undefined ? [{ name: INSTALL_OBJECTS.storageKeyBinding, text: storageKeyText(storage.key) }] : []),
+    ...(database.kind === "libsql" && database.token !== undefined ? [{ name: INSTALL_OBJECTS.databaseTokenBinding, text: database.token }] : []),
+  ];
 }
 
-/** The one change of a run that made no key: the variables with the secret of the bucket's own key, where the run was given one; none where it was not. */
+/** The one change of a run that made no key: the variables with the secrets of the person's own bucket and database, where the run was given one; none where it was not. */
 async function secretsAlone(connection: Connection, placed: KeyHolder, wanted: Wanted, given: Secrets): Promise<Synced | undefined> {
   return given.length === 0 ? undefined : syncVariables(connection, placed, wanted, "apply", given);
 }
@@ -842,7 +876,7 @@ async function mintInto(connection: Connection, placed: KeyHolder, wanted: Wante
   if (upload !== undefined && "kind" in upload) minting.push(upload);
   else if (upload !== undefined) rows.upload = upload;
 
-  const given = storageSecrets(placed);
+  const given = ownSecrets(placed);
   if (minting.length === 0) return { rows, steps: [], written: await secretsAlone(connection, placed, wanted, given) };
 
   const outcomes = await mintKeys(connection, placed.accountId, minting, (texts) => {
@@ -874,7 +908,7 @@ function replacesHeld(state: KeyRead): boolean | undefined {
  */
 async function mendKeys(connection: Connection, placed: KeyHolder, wanted: Wanted, states: Awaited<ReturnType<typeof readKeyStates>>): Promise<Mended> {
   const making: Making = { kept: replacesHeld(states.kept), upload: placed.storage.kind === "s3" ? undefined : replacesHeld(states.upload), bucket: states.bucket };
-  const nothingToMake = making.kept === undefined && making.upload === undefined && storageSecrets(placed).length === 0;
+  const nothingToMake = making.kept === undefined && making.upload === undefined && ownSecrets(placed).length === 0;
   const mended: Mended = nothingToMake ? { rows: {}, steps: [], written: undefined } : await mintInto(connection, placed, wanted, making);
 
   for (const kind of KEY_KINDS) {
@@ -923,6 +957,31 @@ function ownBucketRows(storage: Extract<PlacedStorage, { readonly kind: "s3" }>,
   return [bucket, { object: OWN_BUCKET_ROWS.key, state: storage.held ? "changed" : "created", detail: binding }];
 }
 
+/**
+ * The rows of a database of the person's own: the database, and the token that reaches it, which the Worker holds as its secret.
+ *
+ * @param synced - what the one change of the Worker's settings came to; `undefined` where none was sent
+ * @returns the token's row: written by the change where the run was given one, left as it stands where none was given, and where the Worker holds none and the run was given none, how to give one
+ */
+function ownDatabaseRows(placed: Extract<PlacedDatabase, { readonly kind: "libsql" }>, mode: Mode, synced: Synced | undefined): Found[] {
+  const database: Found = { object: OWN_DATABASE_ROWS.database, state: "present", detail: databaseText(placed.database) };
+  const binding = INSTALL_OBJECTS.databaseTokenBinding;
+  if (placed.token === undefined && placed.held) return [database, { object: OWN_DATABASE_ROWS.token, state: "present", detail: binding }];
+
+  if (placed.token === undefined) return [database, { object: OWN_DATABASE_ROWS.token, state: "missing", detail: TOKEN_WANTED, wanted: true }];
+
+  if (mode === "plan") return [database, { object: OWN_DATABASE_ROWS.token, state: placed.held ? "differs" : "missing", detail: TOKEN_TRIED }];
+
+  if (synced?.ok !== true) return [database, { object: OWN_DATABASE_ROWS.token, state: "failed", detail: TOKEN_UNWRITTEN_WITH }];
+
+  return [database, { object: OWN_DATABASE_ROWS.token, state: placed.held ? "changed" : "created", detail: binding }];
+}
+
+/** The rows of what is the person's own, the bucket's and the database's, after the one change that writes their secrets. */
+function ownRows(placed: KeyHolder, mode: Mode, synced: Synced | undefined): Found[] {
+  return [...(placed.storage.kind === "s3" ? ownBucketRows(placed.storage, mode, synced) : []), ...(placed.database.kind === "libsql" ? ownDatabaseRows(placed.database, mode, synced) : [])];
+}
+
 // The keys and the variables are one piece of work on the Worker: a key is made only where a repair finds none that works and carries every right, and then everything goes in one change.
 async function workerPiece(progress: Progress, mode: Mode, placed: KeyHolder, connection: Connection, wanted: Wanted): Promise<Synced | undefined> {
   const object = (): Piece => "Worker variable";
@@ -932,11 +991,11 @@ async function workerPiece(progress: Progress, mode: Mode, placed: KeyHolder, co
   const mended = mode === "apply" && states !== undefined ? await mendKeys(connection, placed, wanted, states) : undefined;
   const written = mended?.written;
   // A mint that failed wrote nothing: the variables still go, the bucket's own key among them, which no mint makes.
-  const run = written === undefined ? (): Promise<Synced> => syncVariables(connection, placed, wanted, mode, storageSecrets(placed)) : async (): Promise<Synced> => written;
+  const run = written === undefined ? (): Promise<Synced> => syncVariables(connection, placed, wanted, mode, ownSecrets(placed)) : async (): Promise<Synced> => written;
   // With no variable to write, the keys' own rows say everything the change came to.
   const synced = wanted.length === 0 ? written : await piece(progress, mode, object, run);
   progress.rows.push(...keyKindsOf(placed).map((kind) => mended?.rows[kind] ?? (states === undefined ? heldRow(kind, placed) : keyRead(kind, states[kind], wanted.length > 0))));
-  if (placed.storage.kind === "s3") progress.rows.push(...ownBucketRows(placed.storage, mode, synced));
+  progress.rows.push(...ownRows(placed, mode, synced));
 
   progress.steps.push(...(mended?.steps ?? []));
 
@@ -965,15 +1024,17 @@ async function wantedVariables(progress: Progress, mode: Mode, placed: Placed, c
 
   const login = facts.value === undefined ? [] : [{ name, value: { team_domain: facts.value.teamDomain, audience: facts.value.audience } }];
   const storage = placed.storage.kind === "s3" ? [{ name: INSTALL_OBJECTS.storageBinding, value: placed.storage.bucket }] : [];
+  const database = placed.database.kind === "libsql" ? [{ name: INSTALL_OBJECTS.ownDatabaseBinding, value: placed.database.database }] : [];
 
-  return { variables: [...placed.firstValues, ...login, ...storage], login: login.length > 0 };
+  return { variables: [...placed.firstValues, ...login, ...storage, ...database], login: login.length > 0 };
 }
 
 // The Worker checks a login against the application a repair made, so its audience tag is written onto the Worker once the application exists, in one change with the values of an install that has none.
 export async function variablesPiece(progress: Progress, mode: Mode, placed: Placed, connection: Connection, accessReady: boolean | undefined): Promise<void> {
   const wanted = await wantedVariables(progress, mode, placed, connection, accessReady);
   if (wanted === undefined) {
-    const objects = [...keyKindsOf(placed).map((kind) => INSTALL_KEYS[kind].object), ...(placed.storage.kind === "s3" ? Object.values(OWN_BUCKET_ROWS) : [])];
+    const own = [...(placed.storage.kind === "s3" ? Object.values(OWN_BUCKET_ROWS) : []), ...(placed.database.kind === "libsql" ? Object.values(OWN_DATABASE_ROWS) : [])];
+    const objects = [...keyKindsOf(placed).map((kind) => INSTALL_KEYS[kind].object), ...own];
     progress.rows.push(...objects.map((object): Found => ({ object, state: "not-run", detail: "" })));
 
     return;
@@ -1014,14 +1075,24 @@ export async function logsPiece(progress: Progress, mode: Mode, placed: Placed, 
   );
 }
 
+/** The piece of a repair an install has not, where its records are in a database of the person's own: the D1 database, whose right no token form of that install asks for. */
+export function withoutOwnDatabase(parts: Pick<Known, "database">): readonly Piece[] {
+  return parts.database.kind === "libsql" ? ["D1 database"] : [];
+}
+
 /** The budget alert's piece, of an install of either kind: the alert is the account's. */
 export function alertPiece(progress: Progress, mode: Mode, placed: Placed, connection: Connection, emails: readonly Login[]): Promise<void> {
   return alertPieces(progress, mode, placed, connection, emails, [{ object: "Budget alert", alert: BUDGET_ALERT }]);
 }
 
-/** The database's piece. A check the install makes by itself asks Cloudflare nothing of it: the key holds no right to a database, and the install read its settings from its own for this very check. */
+/**
+ * The database's piece. A check the install makes by itself asks Cloudflare nothing of it: the key holds no right to a database, and the install read its settings from its own for this very check.
+ * An install whose records are in a database of the person's own has none at Cloudflare: its rows are the variables piece's, with the token's.
+ */
 export async function databasePiece(progress: Progress, mode: Mode, placed: Placed, connection: Connection): Promise<void> {
   const object = (): Piece => "D1 database";
+  if (placed.database.kind === "libsql") return;
+
   if (progress.own !== undefined && !progress.stopped) {
     progress.rows.push({ object: object(), state: "present", detail: `${INSTALL_OBJECTS.database}: ${OWN_DATABASE}` });
 
@@ -1047,7 +1118,19 @@ function placedIn(parts: PlugParts, zone: Zone): Placed {
   const { accountId, id: zoneId } = zone;
   const firsts = firstValues(parts, { domain: layout.domain }, accountId);
 
-  return { script: parts.script, accountId, zoneId, key: parts.key, uploadKeyId: parts.uploadKeyId, now: parts.now, adminHost: layout.adminHostname, privateSites: privateSitesPattern(layout), firstValues: firsts, storage: parts.storage };
+  return {
+    script: parts.script,
+    accountId,
+    zoneId,
+    key: parts.key,
+    uploadKeyId: parts.uploadKeyId,
+    now: parts.now,
+    adminHost: layout.adminHostname,
+    privateSites: privateSitesPattern(layout),
+    firstValues: firsts,
+    storage: parts.storage,
+    database: parts.database,
+  };
 }
 
 /** Prove a token: one that is malformed, refused, or shows no zone of the install's domain where the install is gets its refusal, and nothing of the install is read with it. */
@@ -1355,7 +1438,7 @@ export function createDomainPlug(parts: PlugParts): DomainPlug {
   const { accountId, kept } = parts;
 
   return {
-    ...tokenFacts("domain"),
+    ...tokenFacts("domain", [], withoutOwnDatabase(parts)),
     words: { thing: "the domain", line: null, kind: "under a domain" },
     carriedSettings: ["alert_users", "outside_pages", "search_engines_allowed", "block_bots"],
     idleSettings: {},

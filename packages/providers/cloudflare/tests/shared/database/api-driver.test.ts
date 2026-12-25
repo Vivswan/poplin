@@ -8,12 +8,12 @@ import { describeDatabase } from "@poplin/core/tests/database/support/database-c
 import { describeSqlDriver, sqlDatabaseOver } from "@poplin/core/tests/database/support/sql-driver-contract";
 
 import { apiDriver } from "../../../src/shared/database/api-driver";
-import type { Bindings } from "../../../src/shared/worker/bindings";
+import type { R2Bindings } from "../worker/support/call-tally";
 import { refusal, reply } from "../install/support/replies";
 import { statementsOf } from "./support/query-statements";
 
 /** The bindings of wrangler.jsonc, simulated. */
-const BINDINGS: Bindings = env;
+const BINDINGS: R2Bindings = env;
 
 /** The database the driver asks. */
 const ASKED = { accountId: "account-1", databaseId: "database-1" };

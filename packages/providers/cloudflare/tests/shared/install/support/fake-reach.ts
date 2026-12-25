@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { OWN_SCHEMA } from "@poplin/core/src/database/open";
 import type { Reach } from "@poplin/core/src/install/installer";
+import { type FakeLibsql, fakeLibsql } from "@poplin/core/tests/database/libsql/support/fake-libsql";
 import { type FakeS3, fakeS3 } from "@poplin/core/tests/storage/support/fake-s3";
 import type { Where } from "../../../../src/shared/install/first/find";
 import { releaseDigest } from "@poplin/core/src/records/release";
@@ -42,6 +43,9 @@ interface Meets {
   /** A bucket of the person's own at the origins it answers at, the endpoint for the path addressing and the bucket's own host for the host addressing, answering every request sent to it; absent for a run whose files go to R2. */
   readonly bucket?: { readonly origins: readonly string[]; readonly fetch: (request: Request) => Promise<Response> };
 
+  /** A database of the person's own at the origin it answers at, answering every request sent to it; absent for a run whose records go to D1. */
+  readonly database?: { readonly origin: string; readonly fetch: (request: Request) => Promise<Response> };
+
   /** Bindings the release's manifest keeps beside the install's own, which this code has no first value for: a release no upload of this code places. */
   readonly kept?: readonly string[];
 }
@@ -77,6 +81,13 @@ function keeping(manifest: string, kept: readonly string[]): string {
   const stated = JSON.parse(manifest) as { readonly deploy: { readonly bindings: readonly unknown[] } };
 
   return JSON.stringify({ ...stated, deploy: { ...stated.deploy, bindings: [...stated.deploy.bindings, ...kept.map((name) => ({ name, kind: "kept" }))] } });
+}
+
+/** What answers a request to the person's own bucket or database, where the address is under one of their origins; `undefined` for any other address. */
+function ownAt(meets: Meets, address: string): ((request: Request) => Promise<Response>) | undefined {
+  if (meets.bucket?.origins.some((origin) => address.startsWith(`${origin}/`)) === true) return meets.bucket.fetch;
+
+  return meets.database !== undefined && address.startsWith(`${meets.database.origin}/`) ? meets.database.fetch : undefined;
 }
 
 /**
@@ -116,7 +127,8 @@ export async function worldOf(account: Account, meets: Meets = {}): Promise<Worl
       return account.store !== undefined && QUERY_ROUTE.test(url.pathname) ? answerQuery(account, entry) : answer(account, entry);
     }
 
-    if (meets.bucket?.origins.some((origin) => address.startsWith(`${origin}/`)) === true) return meets.bucket.fetch(new Request(input, init));
+    const own = ownAt(meets, address);
+    if (own !== undefined) return own(new Request(input, init));
 
     fetched.push(address);
 
@@ -144,6 +156,17 @@ export function ownBucketOf(bucket: { readonly bucket: string; readonly endpoint
   return { fake, meets: { bucket: { origins: [bucket.endpoint, `${endpoint.protocol}//${bucket.bucket}.${endpoint.host}`], fetch: (request) => fake.fetch(request) } } };
 }
 
+/**
+ * A database of the person's own in memory, asking for the token given, and the world's hook that sends the server's requests to it: the look, the probe, and the records reach it as a libSQL server.
+ *
+ * @param token - the token the server asks for; one that differs from the install's makes a server that refuses the install
+ */
+export function ownDatabaseOf(database: { readonly url: string }, token: string): { readonly fake: FakeLibsql; readonly meets: Pick<Meets, "database"> } {
+  const fake = fakeLibsql(token);
+
+  return { fake, meets: { database: { origin: database.url, fetch: (request) => fake.fetch(request) } } };
+}
+
 /** The key a request of either addressing names: the whole path under the bucket's own host, else the path after the bucket's name. */
 function keyOf(bucket: string, request: Request): string {
   const url = new URL(request.url);
@@ -163,4 +186,11 @@ export function bucketOf(where: Pick<Where, "storage" | "storageKey">): Pick<Mee
   if (where.storage.kind !== "s3" || where.storageKey === undefined) return {};
 
   return ownBucketOf(where.storage.bucket, where.storageKey).meets;
+}
+
+/** What a world meets for a place: a database of the person's own in memory, asking for the place's token, where the install goes to one; nothing where it goes to D1. */
+export function databaseOf(where: Pick<Where, "database" | "databaseToken">): Pick<Meets, "database"> {
+  if (where.database.kind !== "libsql" || where.databaseToken === undefined) return {};
+
+  return ownDatabaseOf(where.database.database, where.databaseToken.value).meets;
 }

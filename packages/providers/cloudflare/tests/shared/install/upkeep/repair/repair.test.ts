@@ -1,7 +1,7 @@
 // A repair with an account token against a whole install at the fake API, whose database is asked through the API's query route.
 // Without these a repair from a terminal could change what stands, take a release nobody asked for, leave one kind of install behind, or let a token that may only read add a user.
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { type Login, parseLogin } from "@poplin/core/src/auth/logins";
 import { OWN_SCHEMA } from "@poplin/core/src/database/open";
 import type { Mend, Repaired, Run, Token, Ways, Whole } from "@poplin/core/src/install/installer";
@@ -13,8 +13,13 @@ import { after } from "../../../../../../../cli/src/install/line/command";
 import { withThen } from "../../../../../../../cli/src/install/report";
 import { lineAt } from "../../support/line";
 import { type Store, storeOf } from "../../support/fake-store";
-import { bucketOf, laxTaken, ownBucketOf, RELEASE, worldOf } from "../../support/fake-reach";
+import { bucketOf, databaseOf, laxTaken, ownBucketOf, ownDatabaseOf, RELEASE, worldOf } from "../../support/fake-reach";
+import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
+import { closeFakes } from "@poplin/core/tests/database/libsql/support/fake-libsql";
 import type { Asked } from "../../support/replies";
+
+// The servers in memory each keep a file of their own, which the file that made them removes once its cases ran.
+afterAll(closeFakes);
 
 /** The first login of every install here, and the email a repair is asked to add. */
 const [OWNER, LOST] = [loginOf("owner@example.com"), loginOf("lost@example.com")];
@@ -872,4 +877,147 @@ test("no row, step, or block of a repair holds the token or the value of a key i
   const told = JSON.stringify(done);
 
   expect([told.includes(KEY_VALUE_START), told.includes(TOKEN), shown(done).filter((row) => row.startsWith("Key") || row.startsWith("Upload key"))]).toEqual([false, false, ["Key | change | poplin kept key", "Upload key | change | poplin upload key"]]);
+});
+
+describe("a repair of an install whose records are in a database of the person's own", () => {
+  /** The database the install names, and its token, made up; another token, which a rotation puts in the first one's place. */
+  const OWN_DATABASE = { url: "https://my-database-example.turso.io" } as const;
+  const TOKEN_GIVEN = "example-database-token";
+  const ROTATED_TOKEN = "rotated-database-token";
+
+  /** What a dry run's row says of a token the line gave: the run tries it against the server before it writes it. */
+  const TOKEN_TRIED = "DATABASE_TOKEN: written once the server answers a batch with the token";
+
+  /** The install under the domain whose records are in that database, as the install's line and a repair's each name it: with the token the variable gives, with another, and without. */
+  const OWN_DB = {
+    install: placeOf([["domain", "example.com"], ["database", "libsql"], ["database-url", OWN_DATABASE.url]], { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }),
+    tokened: placeOf([["domain", "example.com"]], { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }),
+    rotated: placeOf([["domain", "example.com"]], { POPLIN_DATABASE_TOKEN: ROTATED_TOKEN }),
+    bare: placeOf([["domain", "example.com"]]),
+  } as const;
+
+  /** A whole install on the person's own database, made as `poplin install` makes it, with the server it was made against. */
+  async function ownInstall(): Promise<{ readonly account: Account; readonly server: ReturnType<typeof ownDatabaseOf> }> {
+    const account: Account = { ...emptyAccount(), bindings: [], noWorker: true };
+    const server = ownDatabaseOf(OWN_DATABASE, TOKEN_GIVEN);
+    const world = await worldOf(account, server.meets);
+    const found = await installer.find(KEY, OWN_DB.install, world.reach, "install");
+    if (found.state !== "none") throw new Error(`the test's account was not empty: ${found.state}`);
+
+    await installer.install(found, OWN_DB.install, OWNER, APPLY, world.reach, () => undefined);
+
+    return { account, server };
+  }
+
+  /** The place the look's question answers with the token typed. */
+  async function asked(account: Account, meets: Parameters<typeof worldOf>[1], token: string): Promise<{ readonly question: string[]; readonly where: Where }> {
+    const world = await worldOf(account, meets);
+    const found = await installer.find(KEY, OWN_DB.bare, world.reach, "repair");
+    if (found.state !== "choice") throw new Error(`the look asked nothing: ${found.state}`);
+
+    const answered = found.question.answer(token);
+    if (!answered.ok) throw new Error("the token was refused");
+
+    return { question: [found.question.key, found.question.give, String(found.question.secret)], where: answered.where };
+  }
+
+  const rows = (outcome: Outcome): string[] => shown(outcome.done).filter((row) => row.startsWith("Database") || row.startsWith("D1 database") || row.endsWith("| DATABASE"));
+
+  // Drift: the Worker holds the database's token as a secret nothing reads back, and the account token cannot read the records: the look asks for the token, by the one hidden question, and the records are read with it.
+  // A repair that wrote the asked token would make a new version of the Worker on every run; one that wrote the variable's token not at all would leave no way to rotate it.
+  test("asks for the token where the line gave none and reads the records with it, leaving the Worker's alone; writes the variable's token anew once the server answers it; and asks for one where the Worker holds none", async () => {
+    const { account, server } = await ownInstall();
+    const typed = await asked(account, server.meets, TOKEN_GIVEN);
+    const read = await repaired(account, "domain", {}, typed.where, server.meets);
+    const rotating = ownDatabaseOf(OWN_DATABASE, ROTATED_TOKEN).meets;
+    const planned = await repaired(account, "domain", { run: DRY }, OWN_DB.rotated, rotating);
+    const rotated = await repaired(account, "domain", {}, OWN_DB.rotated, rotating);
+    const sent = rotated.calls.filter((entry) => entry.method === "PATCH").map((entry) => JSON.stringify(entry.body));
+
+    expect([typed.question, rows(read), read.changes, rows(planned), planned.changes, rows(rotated), rotated.changes]).toEqual([
+      ["database_token", "set POPLIN_DATABASE_TOKEN", "true"],
+      ["Worker variable | leave | DATABASE", "Database | leave | my-database-example.turso.io", "Database token | leave | DATABASE_TOKEN"],
+      [],
+      ["Worker variable | leave | DATABASE", "Database | leave | my-database-example.turso.io", `Database token | change | ${TOKEN_TRIED}`],
+      [],
+      ["Worker variable | leave | DATABASE", "Database | leave | my-database-example.turso.io", "Database token | change | DATABASE_TOKEN"],
+      [`PATCH /accounts/${ACCOUNT}/workers/scripts/poplin/settings`],
+    ]);
+    expect([sent.length, sent[0]?.includes(ROTATED_TOKEN), sent[0]?.includes(TOKEN_GIVEN), JSON.stringify([read.done, rotated.done]).includes(TOKEN_GIVEN)]).toEqual([1, true, false, false]);
+
+    account.bindings = account.bindings.filter((binding) => binding.name !== "DATABASE_TOKEN");
+    const missing = await repaired(account, "domain", {}, typed.where, server.meets);
+    const given = await repaired(account, "domain", {}, OWN_DB.tokened, server.meets);
+    const wanted = "Database token | block | DATABASE_TOKEN: set POPLIN_DATABASE_TOKEN, and run the repair again";
+
+    expect([rows(missing).at(-1), missing.done.ok && missing.done.ready, rows(given).at(-1), given.done.ok && given.done.ready, account.bindings.some((binding) => binding.name === "DATABASE_TOKEN" && binding.type === "secret_text")]).toEqual([
+      wanted,
+      false,
+      "Database token | make | DATABASE_TOKEN",
+      true,
+      true,
+    ]);
+  });
+
+  // Drift: a token the server refuses, written onto the Worker, would leave an install that can open nothing; the row names the server in fixed words, never its answer, and nothing is written, the release included.
+  test("a token the variable gave that the server refuses ends the run on its row alone, in a dry run as in a run, before anything is written", async () => {
+    const { account, server } = await ownInstall();
+    const refused = await repaired(account, "domain", {}, OWN_DB.rotated, server.meets);
+    const planned = await repaired(account, "domain", { run: DRY }, OWN_DB.rotated, server.meets);
+    const row = ["Database token | fail | DATABASE_TOKEN: my-database-example.turso.io: the server refused the token"];
+
+    expect([shown(refused.done), refused.changes, refused.done.ok && refused.done.ready, shown(planned.done), planned.done.ok && planned.done.ready]).toEqual([row, [], false, row, false]);
+  });
+
+  // Drift: the key's probe writes to the bucket, and the token's reads alone: a run that tried the key first wrote its probe's object before it learned the token was refused, and ended on the token's row all the same.
+  test("with both a new key and a new token given, a token the server refuses ends the run before the bucket is written to", async () => {
+    const both = placeOf([["domain", "example.com"], ["storage", "s3"], ["bucket", "my-bucket"], ["endpoint", "https://s3.example.com"], ["region", "us-east-1"], ["database", "libsql"], ["database-url", OWN_DATABASE.url]], {
+      ...KEY_ENV,
+      POPLIN_DATABASE_TOKEN: TOKEN_GIVEN,
+    });
+    const account: Account = { ...emptyAccount(), bindings: [], noWorker: true };
+    const server = ownDatabaseOf(OWN_DATABASE, TOKEN_GIVEN);
+    const world = await worldOf(account, { ...bucketOf(both), ...server.meets });
+    const found = await installer.find(KEY, both, world.reach, "install");
+    if (found.state !== "none") throw new Error(`the test's account was not empty: ${found.state}`);
+
+    await installer.install(found, both, OWNER, APPLY, world.reach, () => undefined);
+    const rotatedBucket = ownBucketOf(OWN_BUCKET, ROTATED_KEY);
+    const rotating = placeOf([["domain", "example.com"]], { POPLIN_STORAGE_KEY_ID: ROTATED_KEY.id, POPLIN_STORAGE_KEY_SECRET: ROTATED_KEY.secret, POPLIN_DATABASE_TOKEN: ROTATED_TOKEN });
+    const refused = await repaired(account, "domain", {}, rotating, { ...rotatedBucket.meets, ...server.meets });
+
+    expect([shown(refused.done), refused.changes, rotatedBucket.fake.asked]).toEqual([["Database token | fail | DATABASE_TOKEN: my-database-example.turso.io: the server refused the token"], [], []]);
+  });
+
+  // Drift: a token typed at the look's question read the records and was never tried against the tables: a repair over a database holding somebody else's tables went on, and planned poplin's steps onto them.
+  test("a token typed at the question is tried against the database's tables as the variable's is: a database that is somebody else's ends the run on the database's row, in a dry run as in a run", async () => {
+    const { account } = await ownInstall();
+    const foreign = ownDatabaseOf(OWN_DATABASE, TOKEN_GIVEN);
+    await new LibsqlDriver({ ...OWN_DATABASE, token: TOKEN_GIVEN }, { fetch: foreign.fake.fetch }).batch([{ sql: "CREATE TABLE invoices (id INTEGER PRIMARY KEY)", params: [] }]);
+    const typed = await asked(account, foreign.meets, TOKEN_GIVEN);
+    const run = await repaired(account, "domain", {}, typed.where, foreign.meets);
+    const planned = await repaired(account, "domain", { run: DRY }, typed.where, foreign.meets);
+    const row = ["Database | fail | my-database-example.turso.io: holds tables that are not poplin's"];
+
+    expect([shown(run.done), run.changes, run.done.ok && run.done.ready, shown(planned.done)]).toEqual([row, [], false, row]);
+  });
+
+  // Drift: the repair's token form is the install's: an install on a database of the person's own has none at Cloudflare, so a D1 right asked for here would be a right nobody uses, and a D1 call would ask a database that is not there.
+  test("a repair sends no call to the D1 API, and a token that may not read D1 mends the install whole", async () => {
+    const { account, server } = await ownInstall();
+    account.refuse = `POST /accounts/${ACCOUNT}/d1/*`;
+    const mended = await repaired(account, "domain", {}, OWN_DB.tokened, server.meets);
+
+    expect([mended.done.ok && mended.done.ready, mended.calls.some((entry) => entry.path.includes("/d1/")), mended.done.ok && mended.done.blocked]).toEqual([true, false, []]);
+  });
+
+  // Drift: the look's question is for the records' token alone: an install whose records are in the database poplin made is found whole with no question, and a token in the environment is no part of its repair.
+  test("an install on the database poplin made is found whole with no question, whatever token the environment holds", async () => {
+    const account = await wholeInstall("domain");
+    const world = await worldOf(account, bucketOf(KINDS.domain.where));
+    const found = await installer.find(KEY, OWN_DB.tokened, world.reach, "repair");
+    const mended = await repaired(account, "domain", {}, OWN_DB.tokened, databaseOf(OWN_DB.tokened));
+
+    expect([found.state, rows(mended), mended.done.ok && mended.done.ready]).toEqual(["whole", ["D1 database | leave | poplin"], true]);
+  });
 });

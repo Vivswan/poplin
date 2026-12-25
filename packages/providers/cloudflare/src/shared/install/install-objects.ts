@@ -3,7 +3,10 @@
 /** What a row says of a bucket or a database that no Worker is bound to: neither carries a mark, so its name is all that matched it. */
 export const BY_NAME = "matched by its name alone";
 
-/** Every value an install and a repair write: a record whose comment starts `recordMark` and a rule with one of the refs are poplin's; the last rows are the Worker's own: its Workflow, log, variables, two keys, and the person's own bucket with its key. */
+/**
+ * Every value an install and a repair write: a record whose comment starts `recordMark` and a rule with one of the refs are poplin's.
+ * The last rows are the Worker's own: its Workflow, log, variables, two keys, and the person's own bucket and database with their secrets.
+ */
 export const INSTALL_OBJECTS = {
   recordMark: "poplin: ",
   wildcardComment: "poplin: every site",
@@ -90,6 +93,8 @@ export const INSTALL_OBJECTS = {
   uploadKeyName: "poplin upload key",
   storageBinding: "STORAGE",
   storageKeyBinding: "STORAGE_KEY",
+  ownDatabaseBinding: "DATABASE",
+  databaseTokenBinding: "DATABASE_TOKEN",
 } as const;
 
 /** The two keys of an install: the row each has, the name every key of its kind has at Cloudflare, which its row names, and the Worker's secret that holds it, which is its record. The minting writes by it, and the removal reads by it. */

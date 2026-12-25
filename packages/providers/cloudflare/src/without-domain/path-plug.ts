@@ -17,7 +17,26 @@ import { readFreeAddress } from "../shared/install/pieces/free-address/free-addr
 import { syncForwarders } from "./pieces/forwarders/forwarders";
 import { syncJobs } from "../shared/install/pieces/jobs/jobs";
 import type { Mode } from "../shared/install/sync";
-import { accessPiece, alertPiece, databasePiece, firstValues, type Known, keyGiven, loginMethodPiece, logsPiece, type Placed, type Progress, piece, REFUSED, readingOf, TOKEN, tokenFacts, UNREACHABLE, variablesPiece } from "../with-domain/zone-plug";
+import {
+  accessPiece,
+  alertPiece,
+  databasePiece,
+  firstValues,
+  type Known,
+  keyGiven,
+  loginMethodPiece,
+  logsPiece,
+  type Placed,
+  type Progress,
+  piece,
+  REFUSED,
+  readingOf,
+  TOKEN,
+  tokenFacts,
+  UNREACHABLE,
+  variablesPiece,
+  withoutOwnDatabase,
+} from "../with-domain/zone-plug";
 
 /** What the Domain screen says first on an install of this kind. */
 const NO_DOMAIN = "No domain: your sites answer at Cloudflare's free address.";
@@ -89,7 +108,19 @@ function placedIn(parts: PathParts, accountId: string): Placed {
   const { layout } = parts;
   const firsts = firstValues(parts, { account_address: layout.account }, accountId);
 
-  return { script: parts.script, accountId, zoneId: undefined, key: parts.key, uploadKeyId: parts.uploadKeyId, now: parts.now, adminHost: layout.adminHost, privateSites: layout.privateHost, firstValues: firsts, storage: parts.storage };
+  return {
+    script: parts.script,
+    accountId,
+    zoneId: undefined,
+    key: parts.key,
+    uploadKeyId: parts.uploadKeyId,
+    now: parts.now,
+    adminHost: layout.adminHost,
+    privateSites: layout.privateHost,
+    firstValues: firsts,
+    storage: parts.storage,
+    database: parts.database,
+  };
 }
 
 /**
@@ -171,7 +202,7 @@ export function createPathPlug(parts: PathParts): DomainPlug {
   const { accountId, kept } = parts;
 
   return {
-    ...tokenFacts("noDomain"),
+    ...tokenFacts("noDomain", [], withoutOwnDatabase(parts)),
     words: { thing: "the install", line: NO_DOMAIN, kind: "without a domain" },
     carriedSettings: ["alert_users"],
     idleSettings: { block_bots: NEEDS_DOMAIN },

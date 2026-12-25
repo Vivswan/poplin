@@ -4,7 +4,8 @@
 //   ZONE                            a domain, or an account's address    the kind of the install, with its hosts: every piece below that differs by kind comes from that one value
 //   ZONE or ACCOUNT_ID absent       a Worker with nothing set            `unset`, before the database is opened: an install command has not finished it
 //   ACCESS             read and checked; absent, nobody is admitted      else `binding`
-//   DB                 opened, its pending schema steps applied           else `newer`, `differs`, or `failed`, which carries the way back to the code before an update
+//   DB or DATABASE     opened, its pending schema steps applied           else `newer`, `differs`, or `failed`, which carries the way back to the code before an update
+//   DATABASE           a database of the person's own, read and checked   else `binding`; without its DATABASE_TOKEN the install is not finished, as a Worker with nothing set is
 //   settings           stored from FIRST_SETTINGS over the defaults, only while none exist  else `binding`; stored ones this build cannot read are `differs`
 //   visitor key        stored, only while none exists
 //   KEPT_KEY           read once; absent or no key, the install holds none   never a fault, and never quoted
@@ -25,7 +26,8 @@ import type { Asking } from "@poplin/core/src/actions/update/check-update";
 import type { Install } from "@poplin/core/src/actions/records";
 import type { EndLogins } from "@poplin/core/src/actions/access/sign-out";
 import type { Updating } from "@poplin/core/src/actions/start-update";
-import type { Database, SettingsAndKey } from "@poplin/core/src/database/database";
+import type { Database, RowsUsed, SettingsAndKey } from "@poplin/core/src/database/database";
+import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
 import type { Jobs } from "@poplin/core/src/jobs/jobs";
 import type { PublicName } from "@poplin/core/src/names/names";
 import { openDatabase } from "@poplin/core/src/database/open";
@@ -58,8 +60,9 @@ import { S3Store } from "@poplin/core/src/storage/s3/store";
 import { createS3Tickets } from "@poplin/core/src/storage/s3/tickets";
 import type { ObjectStore } from "@poplin/core/src/storage/storage";
 import { type OwnBucket, placeOf, readStorageBinding, readStorageKey, type StorageKey } from "../install/pieces/bucket/own-bucket";
+import { type OwnDatabase, placeOf as databasePlaceOf, readDatabaseBinding, readDatabaseToken } from "../install/pieces/database/own-database";
 import { FREE_LIMITS, OWN_BUCKET_LIMITS } from "../limits/free-limits";
-import type { PlacedStorage } from "../../with-domain/zone-plug";
+import type { PlacedDatabase, PlacedStorage } from "../../with-domain/zone-plug";
 import { R2Store } from "../storage/r2";
 import { createBucketTickets } from "../storage/r2-tickets";
 import { readAccessBinding } from "../login/access-binding";
@@ -92,6 +95,12 @@ const KEYS_UNAVAILABLE = "keys-unavailable";
 /** The refusal of a `STORAGE` variable bound beside the bucket poplin makes. */
 const TWO_BUCKETS = "beside-SITES";
 
+/** The refusal of a `DATABASE` variable bound beside the database poplin makes. */
+const TWO_DATABASES = "beside-DB";
+
+/** No rows of the database: what an instance on a database of the person's own counts, which keeps no such count. */
+const NO_ROWS: RowsUsed = { read: 0, written: 0 };
+
 /** The version of poplin this Worker was built from: the one the released package states, read when the Worker is bundled. */
 const VERSION: string = version;
 
@@ -108,6 +117,9 @@ export interface Outside {
 
   /** Sends the requests to a bucket of the person's own; the runtime's own fetch when absent. */
   readonly bucket?: (request: Request) => Promise<Response>;
+
+  /** Sends the requests to a database of the person's own; the runtime's own fetch when absent. */
+  readonly database?: (request: Request) => Promise<Response>;
 
   /** What asks the project's website, once a day, which version of poplin is the newest. An update fetches the release's files through it too. */
   readonly latest: Asking;
@@ -193,7 +205,7 @@ export interface Instance {
 
 /** A variable of the Worker that cannot be used. `refusal` says what is wrong with it and never quotes its value. */
 interface RefusedBinding {
-  readonly binding: "ZONE" | "ACCESS" | "FIRST_SETTINGS" | "ACCOUNT_ID" | "WORKER_NAME" | "STORAGE" | "STORAGE_KEY";
+  readonly binding: "ZONE" | "ACCESS" | "FIRST_SETTINGS" | "ACCOUNT_ID" | "WORKER_NAME" | "STORAGE" | "STORAGE_KEY" | "DATABASE" | "DATABASE_TOKEN";
   readonly refusal: string;
 }
 
@@ -202,7 +214,8 @@ interface RefusedBinding {
  *
  * `failed` is a schema step that could not run: `back` puts the code before an update back in place, where the install may go back by itself.
  *
- * `unset` is no fault: the Worker's code is in place, and the install that writes where it answers, its account, and where its files are has not finished: one of those bindings is missing, the storage's key among them.
+ * `unset` is no fault: the Worker's code is in place, and the install that writes where it answers, its account, and where its files and its records are has not finished: one of those bindings is missing,
+ * the storage's key and the database's token among them.
  */
 export type Failure =
   | { readonly kind: "binding"; readonly refused: readonly RefusedBinding[] }
@@ -325,6 +338,44 @@ interface Storage {
   readonly direct: () => Tickets | undefined;
 }
 
+/**
+ * Where the Worker keeps its records, read once from its bindings: D1 through its binding, whose driver counts the rows it used and the bytes it was told for the counters and the Usage screen;
+ * or a database of the person's own through the variable and the token the install wrote, which keeps no such count.
+ */
+type Records = { readonly kind: "d1"; readonly driver: D1Driver } | { readonly kind: "libsql"; readonly driver: LibsqlDriver; readonly database: OwnDatabase };
+
+/** Where the records are, as the plug of the install's kind is told it: a database of the person's own holds its token, which the Worker never writes anew. */
+function placedOf(records: Records): PlacedDatabase {
+  return records.kind === "d1" ? { kind: "d1" } : { kind: "libsql", database: records.database, held: true, token: undefined };
+}
+
+/**
+ * Read where the records are, once. An install writes `DATABASE` with the Worker's first upload and its token, `DATABASE_TOKEN`, in the settings change that follows once the server answered the token; so the
+ * variable with no token is an install that stopped between the two, not finished, as a Worker with nothing set is.
+ *
+ * @returns the records, or why the Worker cannot start
+ */
+function readRecords(env: Bindings, outside: Outside): Records | Started {
+  if (env.DATABASE === undefined) {
+    if (env.DB === undefined) return { ok: false, failure: { kind: "unset" } };
+
+    return { kind: "d1", driver: new D1Driver(env.DB, outside.now) };
+  }
+
+  // Two databases bound say two places for the records: the install refuses such a Worker, and so does its start, lest it read one database where the other was meant.
+  if (env.DB !== undefined) return badBinding(INSTALL_OBJECTS.ownDatabaseBinding, TWO_DATABASES);
+
+  const database = readDatabaseBinding(env.DATABASE);
+  if (!database.ok) return badBinding(INSTALL_OBJECTS.ownDatabaseBinding, database.refusal);
+
+  if (env.DATABASE_TOKEN === undefined) return { ok: false, failure: { kind: "unset" } };
+
+  const token = readDatabaseToken(env.DATABASE_TOKEN);
+  if (token === undefined) return badBinding(INSTALL_OBJECTS.databaseTokenBinding, "bad-shape");
+
+  return { kind: "libsql", driver: new LibsqlDriver(databasePlaceOf(database.value, token), { fetch: outside.database }), database: database.value };
+}
+
 /** The files' store of a bucket of the person's own, with the Worker's stream wrapped to the size the upload declared, as R2 needs no wrapping for. */
 function ownStore(bucket: OwnBucket, key: StorageKey, outside: Outside): ObjectStore {
   const store = new S3Store(placeOf(bucket), key, { fetch: outside.bucket, now: outside.now, fixedLength: (stream, size) => stream.pipeThrough(new FixedLengthStream(size)) });
@@ -406,7 +457,10 @@ export async function startInstance(env: Bindings, outside: Outside, visitorOf: 
   if (!read.ok || !own.ok) return { ok: false, failure: { kind: "unset" } };
 
   const now = outside.now();
-  const driver = new D1Driver(env.DB, outside.now);
+  const records = readRecords(env, outside);
+  if ("ok" in records) return records;
+
+  const { driver } = records;
   const opened = await openDatabase(driver, now);
   if (opened.kind === "newer") return { ok: false, failure: { kind: "newer" } };
 
@@ -429,17 +483,39 @@ export async function startInstance(env: Bindings, outside: Outside, visitorOf: 
   if (stored.key === undefined) await database.ensureVisitorKey(crypto.getRandomValues(new Uint8Array(KEY_BYTES)), now);
 
   const hosts = read.value;
-  const { addresses } = hosts;
   const { kept, uploadKey, direct } = readKeys(env, own.value.accountId, outside);
   const storage = readStorage(env, outside, direct);
   if ("ok" in storage) return storage;
 
+  return { ok: true, instance: assembled({ env, outside, visitorOf, hosts, own: own.value, access, database, records, storage, keys: { kept, uploadKey } }) };
+}
+
+/** Everything an instance is built over, once its bindings are read, its database opened, and its first settings and visitor key stored. */
+interface Ready {
+  readonly env: Bindings;
+  readonly outside: Outside;
+  readonly visitorOf: VisitorOf;
+  readonly hosts: InstallHosts;
+  readonly own: Extract<ReturnType<typeof readOwnWorker>, { readonly ok: true }>["value"];
+  readonly access: ReturnType<typeof readAccessBinding>;
+  readonly database: Database;
+  readonly records: Records;
+  readonly storage: Storage;
+  readonly keys: Pick<Keys, "kept" | "uploadKey">;
+}
+
+/** Build the instance over what the start read and opened: the API and every piece the dashboard, the serving, and the scheduled runs answer through. */
+function assembled(ready: Ready): Instance {
+  const { env, outside, visitorOf, hosts, own, access, database, records, storage } = ready;
+  const { kept, uploadKey } = ready.keys;
+  const { addresses } = hosts;
   const install = installOf(database, storage.store, outside.now, addresses);
-  const counters = new CloudflareCounters({ limiter: env.MINUTE_LIMITS, database, rows: driver });
+  const held = records.kind === "d1" ? records.driver : undefined;
+  const counters = new CloudflareCounters({ limiter: env.MINUTE_LIMITS, database, rows: held });
   const logsKept = async (): Promise<boolean> => (await database.readSettings())?.provider_logs !== false;
-  const update = createSelfUpdate({ key: kept, worker: own.value, version: VERSION, last: env.LAST_UPDATE, now: outside.now, fetch: outside.latest.fetch, logsKept });
-  const { key, domain, rules, alerts } = hosts.sideOf({ ...own.value, kept, uploadKey, storage: storage.placed, fetch: outside.cloudflare, now: outside.now });
-  const carried = { follow: createUsersFollow(kept, own.value.accountId, alerts), endLogins: createEndLogins(kept, own.value.accountId), rules, logs: createLogsFollow(kept, own.value, "every time") };
+  const update = createSelfUpdate({ key: kept, worker: own, version: VERSION, last: env.LAST_UPDATE, now: outside.now, fetch: outside.latest.fetch, logsKept });
+  const { key, domain, rules, alerts } = hosts.sideOf({ ...own, kept, uploadKey, storage: storage.placed, database: placedOf(records), fetch: outside.cloudflare, now: outside.now });
+  const carried = { follow: createUsersFollow(kept, own.accountId, alerts), endLogins: createEndLogins(kept, own.accountId), rules, logs: createLogsFollow(kept, own, "every time") };
   const api = createApi({
     ...install,
     readToken: (id) => database.getToken(id),
@@ -455,7 +531,7 @@ export async function startInstance(env: Bindings, outside: Outside, visitorOf: 
     direct: storage.direct,
   });
 
-  const instance: Instance = {
+  return {
     hosts,
     install,
     storage: storage.fact,
@@ -469,15 +545,21 @@ export async function startInstance(env: Bindings, outside: Outside, visitorOf: 
     domain,
     key,
     ...carried,
-    dailyLogs: createLogsFollow(kept, own.value, "where it differs"),
-    login: createLoginRepair(kept, { ...own.value, adminHost: hosts.adminHost, privateSites: hosts.privateSites }),
-    keepAlerts: (emails) => keepAlerts(kept, own.value.accountId, alerts, emails),
-    usage: createUsageHost({ accountId: own.value.accountId, unwrittenRows: (day) => driver.heldRows(day), databaseBytes: () => driver.heldBytes(), workflow: workflowNameOf(own.value.script), key: kept, bucket: storage.placed.kind === "r2" }),
+    dailyLogs: createLogsFollow(kept, own, "where it differs"),
+    login: createLoginRepair(kept, { ...own, adminHost: hosts.adminHost, privateSites: hosts.privateSites }),
+    keepAlerts: (emails) => keepAlerts(kept, own.accountId, alerts, emails),
+    usage: createUsageHost({
+      accountId: own.accountId,
+      unwrittenRows: (day) => held?.heldRows(day) ?? NO_ROWS,
+      databaseBytes: () => held?.heldBytes(),
+      workflow: workflowNameOf(own.script),
+      key: kept,
+      bucket: storage.placed.kind === "r2",
+      database: held !== undefined,
+    }),
     version: VERSION,
     updatedAt: readLastUpdate(env.LAST_UPDATE)?.at,
     jobs: workflowJobs(env.JOBS),
     updating: { self: update, counters },
   };
-
-  return { ok: true, instance };
 }

@@ -1,4 +1,4 @@
-// The Worker's environment. The first four names are the `binding` names of wrangler.jsonc; the rest are variables set on the Worker, and two secrets.
+// The Worker's environment. The first four names are the `binding` names of wrangler.jsonc; the rest are variables set on the Worker, and four secrets.
 
 import type { Job } from "@poplin/core/src/jobs/jobs";
 
@@ -7,8 +7,8 @@ export interface Bindings {
   /** The one bucket that holds every site's files. */
   readonly SITES?: R2Bucket;
 
-  /** The one database that holds every site's record, the tokens, the settings, and the audit log. */
-  readonly DB: D1Database;
+  /** The one database that holds every site's record, the tokens, the settings, and the audit log; absent for an install whose records are in a database of the person's own, which `DATABASE` names. */
+  readonly DB?: D1Database;
 
   /** The one-minute request counts of every visitor and every site. */
   readonly MINUTE_LIMITS: RateLimit;
@@ -45,4 +45,10 @@ export interface Bindings {
 
   /** The key that reaches that bucket, as the install wrote it: a secret, JSON with the key's id and secret. */
   readonly STORAGE_KEY?: unknown;
+
+  /** The database of the person's own the Worker keeps its records in, as the install wrote it; absent for an install whose records are in `DB`. */
+  readonly DATABASE?: unknown;
+
+  /** The token that reaches that database, as the install wrote it: a secret, the token's text. */
+  readonly DATABASE_TOKEN?: unknown;
 }

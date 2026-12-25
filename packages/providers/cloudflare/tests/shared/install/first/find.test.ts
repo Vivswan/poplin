@@ -1,17 +1,18 @@
 // What a token finds of poplin in an account at the fake API, before an install makes anything.
 // Without these an install could be made over one that is there, over somebody else's Worker, or with a token whose missing permission shows only after half of it is made.
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import fastCartesian from "fast-cartesian";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseLogin } from "@poplin/core/src/auth/logins";
-import type { Found, Installer, Token } from "@poplin/core/src/install/installer";
+import type { Found, Installer, Token, TokenForm } from "@poplin/core/src/install/installer";
 import { type Buckets, findInstall, type Place, type Rights, type Where } from "../../../../src/shared/install/first/find";
 import { lacksRight, rightFor } from "../../../../src/with-domain/zone-plug";
 import { ACCOUNT, ACCOUNT_TOKEN, type Account, emptyAccount, OTHER_TOKEN, TOKEN } from "../support/fake-install";
 import { LAYOUT, layoutOf } from "../support/layouts";
-import { bucketOf, RELEASE, worldOf } from "../support/fake-reach";
+import { bucketOf, ownDatabaseOf, RELEASE, worldOf } from "../support/fake-reach";
+import { closeFakes } from "@poplin/core/tests/database/libsql/support/fake-libsql";
 import { parseInstall } from "../../../../../../cli/src/install/first/parse";
 import { parseRepair } from "../../../../../../cli/src/install/repair/parse";
 import { parseUninstall } from "../../../../../../cli/src/install/remove/parse";
@@ -31,10 +32,13 @@ import { commandLineAt, FILLED, spellingOf, words } from "../../../../../../cli/
 import { COMMANDS, PROVIDER_COMMANDS } from "../../../../../../cli/src/commands/command-table";
 import { installer } from "../../../../src/shared/install/first/installer";
 
+// The servers in memory each keep a file of their own, which the file that made them removes once its cases ran.
+afterAll(closeFakes);
+
 /** An install under the tests' domain, and one without a domain. */
 const [DOMAIN, NONE]: readonly [Where, Where] = [
-  { kind: "domain", layout: LAYOUT, account: undefined, subdomain: undefined, storage: { kind: "r2" }, storageKey: undefined },
-  { kind: "no-domain", account: undefined, subdomain: undefined, storage: { kind: "r2" }, storageKey: undefined },
+  { kind: "domain", layout: LAYOUT, account: undefined, subdomain: undefined, storage: { kind: "r2" }, storageKey: undefined, database: { kind: "d1" }, databaseToken: undefined },
+  { kind: "no-domain", account: undefined, subdomain: undefined, storage: { kind: "r2" }, storageKey: undefined, database: { kind: "d1" }, databaseToken: undefined },
 ];
 
 /** Each of the two, with the option a command line names it by. */
@@ -59,8 +63,8 @@ const STARTED_FOR = {
 
 /** What a look answers for an install that was started for another place than the one named. */
 const ELSEWHERE = {
-  domain: { state: "refused", why: "other_place", words: "This account has an incomplete install under example.com. Pass --domain example.com --storage r2.", where: { kind: "domain", storage: { kind: "r2" } } },
-  none: { state: "refused", why: "other_place", words: "This account has an incomplete install without a domain. Pass --no-domain --storage r2.", where: { kind: "no-domain", storage: { kind: "r2" } } },
+  domain: { state: "refused", why: "other_place", words: "This account has an incomplete install under example.com. Pass --domain example.com --storage r2 --database d1.", where: { kind: "domain", storage: { kind: "r2" } } },
+  none: { state: "refused", why: "other_place", words: "This account has an incomplete install without a domain. Pass --no-domain --storage r2 --database d1.", where: { kind: "no-domain", storage: { kind: "r2" } } },
 } as const;
 
 /** A bucket of the person's own, as a line names it. */
@@ -76,12 +80,12 @@ const OWN_DASH_NAMED = { ...OWN_NAMED, prefix: "-team/" } as const;
 const OWN_DASH_MARK = { name: "STORAGE", type: "json", json: { ...OWN_DASH_NAMED, direct_uploads: false } };
 
 /** The whole line of the started install on that bucket under the domain, which a rerun that named the files elsewhere is told to pass. */
-const OWN_LINE = "--domain example.com --storage s3 --bucket my-bucket --endpoint https://s3.example.com --region us-east-1 --addressing path --prefix poplin/";
+const OWN_LINE = "--domain example.com --storage s3 --bucket my-bucket --endpoint https://s3.example.com --region us-east-1 --addressing path --prefix poplin/ --database d1";
 
 /** The refusal of a rerun that names the other place for the files than the started install's. */
 const SWITCHED = {
   toOwn: { state: "refused", why: "other_place", words: `This account has an incomplete install whose files go to my-bucket at s3.example.com, under poplin/. Pass ${OWN_LINE}.`, where: { kind: "domain", storage: { kind: "s3", bucket: OWN_NAMED } } },
-  toMade: { state: "refused", why: "other_place", words: "This account has an incomplete install whose files go to the bucket poplin made. Pass --domain example.com --storage r2.", where: { kind: "domain", storage: { kind: "r2" } } },
+  toMade: { state: "refused", why: "other_place", words: "This account has an incomplete install whose files go to the bucket poplin made. Pass --domain example.com --storage r2 --database d1.", where: { kind: "domain", storage: { kind: "r2" } } },
 } as const;
 
 /** The account an install that is set runs in, as its Worker holds it. */
@@ -127,7 +131,7 @@ const BUCKETS_FOR: Readonly<Record<Rights["work"], Buckets>> = { install: "neede
 /** Find with a token, as the look of one command: an install's needs the buckets, a repair's reads none, a removal's wants them. */
 async function found(account: Account, where: Where, token = TOKEN, work: Rights["work"] = "install"): Promise<Sought> {
   const world = await worldOf(account);
-  const state = await findInstall(token as Token, where, world.reach, { lacks: lacksRight, nameOf: rightFor, work, buckets: BUCKETS_FOR[work] });
+  const state = await findInstall(token as Token, where, world.reach, { lacks: lacksRight, nameOf: rightFor, work, buckets: BUCKETS_FOR[work], databases: "needed" });
   const { place: _, ...shown } = { place: undefined, ...state };
 
   return { found: state, shown, calls: world.asked.map((entry) => `${entry.method} ${entry.path.split("?")[0]}`), slept: world.slept };
@@ -198,7 +202,8 @@ describe("the states of an account", () => {
     [
       "a Worker that is not set and kept its name alone",
       MARKS.slice(3),
-      "This account has a Worker named poplin that is marked as poplin's but lacks SITES (R2 bucket poplin-sites) or STORAGE (a bucket of your own), DB (D1 database poplin), JOBS (Workflow poplin-jobs, class PoplinJobs), " +
+      "This account has a Worker named poplin that is marked as poplin's but lacks SITES (R2 bucket poplin-sites) or STORAGE (a bucket of your own), DB (D1 database poplin) or DATABASE (a database of your own), " +
+      "JOBS (Workflow poplin-jobs, class PoplinJobs), " +
         "and INSTALL_PLACE (plain text: the domain the install was started under, or none). It looks like an install redeployed manually. " +
         "Keep it: it may hold the install's keys. Restore the bindings on the Worker's Bindings page, then run the install again.",
       "install",
@@ -321,7 +326,7 @@ describe("the states of an account", () => {
 
   // Drift: the reads again are for a Worker that reads as not poplin's alone, and they end. More of them make every refusal of a stranger's Worker slower, and none on a whole install keeps each command as fast as it was.
   test("a Worker that is not poplin's is held after three more reads over 4.5 seconds, one that is gone by then is no Worker, a wait that is stopped stops the find, and a whole install is read once with no wait", async () => {
-    const rights = { lacks: lacksRight, nameOf: rightFor, work: "install" as const, buckets: "needed" as const };
+    const rights = { lacks: lacksRight, nameOf: rightFor, work: "install" as const, buckets: "needed" as const, databases: "needed" as const };
     const theirs = await found(fresh({ noWorker: false, bindings: [] }), NONE);
     const gone = fresh({ noWorker: false, bindings: [] });
     const world = await worldOf(gone);
@@ -590,7 +595,7 @@ describe("the commands named as next steps", () => {
 
     expect({ parsed, step }).toMatchObject({
       parsed: { kind: "stop", stop: { problem: "usage", exit: 2, lines: ["--prefix requires a value", "Usage: --prefix <folder>"] } },
-      step: `npx poplin install cloudflare ${place} ${bucket} --addressing path --prefix poplin/`,
+      step: `npx poplin install cloudflare ${place} ${bucket} --addressing path --prefix poplin/ --database d1`,
     });
   });
 
@@ -603,7 +608,7 @@ describe("the commands named as next steps", () => {
 
     expect([parsed.kind === "stop" && "lines" in parsed.stop ? parsed.stop.lines[0] : parsed.kind, step]).toEqual([
       "--bucket requires a value",
-      "npx poplin install cloudflare --no-domain --account 0123456789abcdef0123456789abcdef --storage s3 --endpoint https://s3.example.com --region auto",
+      "npx poplin install cloudflare --no-domain --account 0123456789abcdef0123456789abcdef --storage s3 --endpoint https://s3.example.com --region auto --database d1",
     ]);
   });
 
@@ -615,7 +620,7 @@ describe("the commands named as next steps", () => {
 
     expect([parsed.kind === "stop" && "lines" in parsed.stop ? parsed.stop.lines[0] : parsed.kind, step]).toEqual([
       "--storage requires a value",
-      "npx poplin install cloudflare --no-domain --account 0123456789abcdef0123456789abcdef --storage s3 --bucket my-bucket --endpoint https://s3.example.com --region auto",
+      "npx poplin install cloudflare --no-domain --account 0123456789abcdef0123456789abcdef --storage s3 --bucket my-bucket --endpoint https://s3.example.com --region auto --database d1",
     ]);
   });
 
@@ -704,7 +709,7 @@ describe("the commands named as next steps", () => {
     const { work, buckets } = PRODUCERS[producer];
     const { bindings, where, goesOn } = sceneOf(producer, kind, storage, chose);
     const world = await worldOf(fresh({ noWorker: bindings.length === 0, bindings: [...bindings] }));
-    const found = await findInstall(TOKEN as Token, where, world.reach, { lacks: lacksRight, nameOf: rightFor, work, buckets: buckets[storage] });
+    const found = await findInstall(TOKEN as Token, where, world.reach, { lacks: lacksRight, nameOf: rightFor, work, buckets: buckets[storage], databases: "needed" });
     const stop = stopFor(producer, found, where);
     const command = ("next" in stop ? stop.next?.command : null) ?? "";
     const names = namesOf(producer, kind);
@@ -735,7 +740,7 @@ describe("the commands named as next steps", () => {
     const where: Where = { ...OWN_DOMAIN, storage: { kind: "s3", bucket: { ...OWN_NAMED, bucket } } };
     const bindings = [{ name: "STORAGE", type: "json", json: { ...OWN_NAMED, bucket, direct_uploads: false } }, ...MARKS.slice(1), STARTED_FOR.domain];
     const world = await worldOf(fresh({ noWorker: false, bindings }));
-    const found = await findInstall(TOKEN as Token, DOMAIN, world.reach, { lacks: lacksRight, nameOf: rightFor, work: "repair", buckets: "none" });
+    const found = await findInstall(TOKEN as Token, DOMAIN, world.reach, { lacks: lacksRight, nameOf: rightFor, work: "repair", buckets: "none", databases: "needed" });
     const stop = stopFor("repair", found, DOMAIN);
     const command = ("next" in stop ? stop.next?.command : null) ?? "";
     const shown = (["npx poplin", "poplin"] as const).map((runner) => {
@@ -756,13 +761,13 @@ describe("the commands named as next steps", () => {
     if (!read.ok) throw new Error(`the place was not read: ${JSON.stringify(read)}`);
 
     const world = await worldOf(fresh({ noWorker: false, bindings: MARKS.slice(3) }));
-    const state = await findInstall(TOKEN as Token, read.where, world.reach, { lacks: lacksRight, nameOf: rightFor, work: "install", buckets: "needed" });
+    const state = await findInstall(TOKEN as Token, read.where, world.reach, { lacks: lacksRight, nameOf: rightFor, work: "install", buckets: "needed", databases: "needed" });
     if (state.state !== "held") throw new Error(`the look found no held Worker: ${state.state}`);
 
     const stop = heldStop(state, lineAt(PROVIDER, read.where), STEP.install);
     const step = ("next" in stop ? stop.next?.command : null) ?? "";
 
-    expect<unknown[]>([state.words.includes("npx poplin"), state.words.endsWith("then run the install again."), step.endsWith("--prefix team-notes/"), placeIn(PARSERS.install(step, CONTRARY.s3))]).toEqual([false, true, true, read.where]);
+    expect<unknown[]>([state.words.includes("npx poplin"), state.words.endsWith("then run the install again."), step.endsWith("--prefix team-notes/ --database d1"), placeIn(PARSERS.install(step, CONTRARY.s3))]).toEqual([false, true, true, read.where]);
   });
 });
 
@@ -859,7 +864,7 @@ describe("the stops a plan reader makes, and the install's block for a release i
 
     const open = installer.read({ flags: new Map(PLACES.s3.flags), env: {}, work: "install" });
 
-    expect(open).toMatchObject({ ok: false, why: "open", at: { ...whole.where, storageKey: undefined } });
+    expect(open).toMatchObject({ ok: false, why: "open", at: { ...whole.where, storageKey: undefined, databaseToken: undefined } });
     expect(!open.ok && open.why === "open" ? open.open.map((question) => question.key) : []).toEqual(["storage_key"]);
   });
 
@@ -1270,5 +1275,113 @@ describe("where a command line of poplin's is written in source", () => {
     }
 
     expect(found).toEqual(EMITTERS);
+  });
+});
+
+describe("an install whose records are in a database of the person's own", () => {
+  /** The database the install names, and its token, made up. */
+  const OWN_DATABASE = { url: "https://my-database-example.turso.io" } as const;
+  const TOKEN_GIVEN = "example-database-token";
+
+  /** The Worker's variable of that database, in place of the D1 binding; and the token's secret. */
+  const RECORDS = { name: "DATABASE", type: "json", json: OWN_DATABASE };
+  const TOKEN_SECRET = { name: "DATABASE_TOKEN", type: "secret_text" };
+
+  /** The marks of a Worker on that database: every mark but the D1 binding, with the variable. */
+  const OWN_MARKS = [...MARKS.filter((mark) => mark.name !== "DB"), RECORDS];
+
+  /** The place under the domain with its records in that database, as an install's line names it, with the token and without. */
+  const OWN_DB: Where = { ...DOMAIN, database: { kind: "libsql", database: OWN_DATABASE }, databaseToken: { value: TOKEN_GIVEN, from: "variable" } };
+  const OWN_DB_UNTOKENED: Where = { ...OWN_DB, databaseToken: undefined };
+
+  /** The words of the place with its records in that database, every option of an install's line written. */
+  const OWN_DB_LINE = `--domain example.com --storage r2 --database libsql --database-url ${OWN_DATABASE.url}`;
+
+  /** The bucket of the person's own, as the Worker's variable names it. */
+  const OWN_STORAGE = { name: "STORAGE", type: "json", json: { ...OWN_NAMED, direct_uploads: false } };
+
+  // Drift: a started install goes on where its Worker says its records are; one named for another database, or for the database poplin makes, would write its first settings into the wrong one.
+  test.each([
+    ["for that database, named for the database poplin makes", OWN_MARKS, DOMAIN, `This account has an incomplete install whose records are in my-database-example.turso.io. Pass ${OWN_DB_LINE}.`],
+    ["for the database poplin makes, named for that database", MARKS, OWN_DB, "This account has an incomplete install whose records are in the database poplin made. Pass --domain example.com --storage r2 --database d1."],
+  ])("finds an install that was started %s, and refuses the place with the line that goes on", async (_name, marks, where, words) => {
+    const looked = await found(fresh({ noWorker: false, bindings: [...marks, STARTED_FOR.domain] }), where);
+    const same = await found(fresh({ noWorker: false, bindings: [...OWN_MARKS, STARTED_FOR.domain] }), OWN_DB);
+
+    expect([looked.shown, same.shown]).toMatchObject([{ state: "refused", why: "other_place", words }, { state: "started", where: { database: { kind: "libsql", database: OWN_DATABASE }, databaseToken: undefined } }]);
+  });
+
+  // Drift: a Worker whose DATABASE names no database the install can use, or that binds both databases, holds every run: a repair would mend the wrong install, and an install would go on beside it.
+  test.each([
+    [
+      "a DATABASE variable the install cannot read",
+      [...OWN_MARKS.filter((mark) => mark.name !== "DATABASE"), { name: "DATABASE", type: "json", json: { url: "http://localhost:8080" } }],
+      "This account's Worker has a DATABASE variable that names no database this install can use: set it right on the Worker's Settings page, or install again (bad-url)",
+    ],
+    ["both databases bound", [...MARKS, RECORDS], "This account's Worker binds both DB, the database poplin made, and DATABASE, a database of your own: remove one on the Worker's Bindings page, then rerun"],
+  ])("holds every run at a Worker with %s, in one line", async (_name, bindings, words) => {
+    const looked = await found(fresh({ noWorker: false, bindings: [...bindings, UNDER_DOMAIN, IN_ACCOUNT] }), DOMAIN, TOKEN, "repair");
+
+    expect(looked.shown).toMatchObject({ state: "held", words, after: "again" });
+  });
+
+  // Drift: the records are read with the database's token, which the Worker holds as a secret nobody reads back: the look of a repair asks for it, by the one hidden question, and a removal's only where it reads the records.
+  test("asks a repair of a whole install for the token where the line gave none, and a removal only where the files are in a bucket of the person's own; none where the line gave it, of a started install, or of an install", async () => {
+    const whole = [...OWN_MARKS, UNDER_DOMAIN, IN_ACCOUNT, TOKEN_SECRET];
+    // The question is the provider's own, hung on the look: the look is run as the provider runs it.
+    const look = async (bindings: readonly Record<string, unknown>[], where: Where, work: Rights["work"]): Promise<Found<Where, Place>> => {
+      const world = await worldOf(fresh({ noWorker: false, bindings: [...bindings] }));
+
+      return installer.find(TOKEN as Token, where, world.reach, work);
+    };
+    const ask = async (bindings: readonly Record<string, unknown>[], where: Where, work: Rights["work"]): Promise<string> => {
+      const looked = await look(bindings, where, work);
+
+      return looked.state === "choice" ? `${looked.question.key}: ${looked.question.give}` : looked.state;
+    };
+    const asked = await look(whole, OWN_DB_UNTOKENED, "repair");
+    const answered = asked.state === "choice" ? asked.question.answer(TOKEN_GIVEN) : undefined;
+
+    expect([
+      await ask(whole, OWN_DB_UNTOKENED, "repair"),
+      await ask(whole, OWN_DB, "repair"),
+      await ask(whole, OWN_DB_UNTOKENED, "remove"),
+      await ask([...whole.filter((mark) => mark.name !== "SITES"), OWN_STORAGE], OWN_DB_UNTOKENED, "remove"),
+      await ask([...MARKS, UNDER_DOMAIN, IN_ACCOUNT], OWN_DB_UNTOKENED, "repair"),
+      await ask([...OWN_MARKS, STARTED_FOR.domain], OWN_DB_UNTOKENED, "repair"),
+      await ask([...OWN_MARKS.filter((mark) => mark.name !== "SITES"), OWN_STORAGE, STARTED_FOR.domain], { ...OWN_DB_UNTOKENED, storage: { kind: "s3", bucket: OWN_NAMED } }, "remove"),
+    ]).toEqual(["database_token: set POPLIN_DATABASE_TOKEN", "whole", "whole", "database_token: set POPLIN_DATABASE_TOKEN", "whole", "started", "database_token: set POPLIN_DATABASE_TOKEN"]);
+    expect(answered?.ok ? answered.where.databaseToken : answered).toEqual({ value: TOKEN_GIVEN, from: "line" });
+  });
+
+  // Drift: a repair's and a removal's line cannot name where the records are, so a form of theirs that dropped the D1 right would drop it for an install on the database poplin made; the install's line names it, and its form drops it.
+  test("the token form of each command, from the place its own parser reads: the install's on a database of the person's own asks for no D1 right, and the repair's and the removal's ask for it", () => {
+    const env = { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN };
+    const keys = (form: TokenForm): string[] => JSON.parse(decodeURIComponent(new URL(form.link).searchParams.get("permissionGroupKeys") ?? "[]")).map((right: { readonly key: string }) => right.key);
+    const asked = (form: TokenForm): [boolean, boolean] => [form.summary.some((group) => group.rights.some((right) => right.name === "D1: Edit")), keys(form).includes("d1")];
+    const install = placeIn(PARSERS.install(`npx poplin install cloudflare ${OWN_DB_LINE}`, env)) as Where;
+    const repair = placeIn(PARSERS.repair("npx poplin doctor --repair --domain example.com", env)) as Where;
+    const uninstall = placeIn(PARSERS.uninstall("npx poplin uninstall cloudflare --domain example.com", env)) as Where;
+
+    expect([asked(installer.form(install, "install", "needed")), asked(installer.form(repair, "repair", "needed")), asked(installer.form(uninstall, "remove", "needed"))]).toEqual([[false, false], [true, true], [true, true]]);
+  });
+
+  // Drift: the token's option is refused on every line of the family, with the line that says what to set: a removal's line that took it, or refused it without the Fix line, would send a person to the help.
+  test.each([
+    ["install", "npx poplin install cloudflare --domain example.com --database-token example", "Fix: set POPLIN_DATABASE_TOKEN, or answer the question: a secret on the line lands in the shell's history"],
+    ["repair", "npx poplin doctor --repair --domain example.com --database-token example", "Fix: set POPLIN_DATABASE_TOKEN, for a new token: a secret on the line lands in the shell's history"],
+    ["uninstall", "npx poplin uninstall cloudflare --no-domain --database-token example", "Fix: set POPLIN_DATABASE_TOKEN, or answer the question: a secret on the line lands in the shell's history"],
+  ] as const)("the %s line refuses --database-token with the line that names the variable", (command, line, fix) => {
+    const parsed = PARSERS[command](line, {});
+
+    expect(parsed.kind === "stop" && "lines" in parsed.stop ? parsed.stop.lines : parsed.kind).toEqual(["Unknown option --database-token", fix]);
+  });
+
+  // Drift: an install on a database of the person's own reads no D1 database: a token asked for no D1 right would otherwise be blocked by the look alone.
+  test("the look of an install on such a database lists no D1 database, and is not blocked by a token that may not read D1", async () => {
+    const world = await worldOf(fresh({ refuse: `GET /accounts/${ACCOUNT}/d1/database` }), ownDatabaseOf(OWN_DATABASE, TOKEN_GIVEN).meets);
+    const looked = await installer.find(TOKEN as Token, OWN_DB, world.reach, "install");
+
+    expect([looked.state, world.asked.filter((entry) => entry.path.includes("/d1/"))]).toEqual(["none", []]);
   });
 });

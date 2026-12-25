@@ -24,7 +24,7 @@ import type { Place } from "../../first/find";
 import { failureWords, LACKS } from "../../first/rows";
 import { INSTALL_OBJECTS } from "../../install-objects";
 import type { Mode } from "../../sync";
-import { type Stepped, stepDatabase } from "./settings";
+import { type Records, type Stepped, stepDatabase } from "./settings";
 
 /** The name of the install's Worker. */
 const SCRIPT = INSTALL_OBJECTS.worker;
@@ -58,8 +58,17 @@ const WORDS = {
   allowance: "the D1 free daily quota is exhausted. The install runs its steps on its next request",
 } as const;
 
-/** The row that says the install's records wait for a release that is not in place, where they are of another schema than this poplin's. */
-export const RECORDS_WAIT: Row = { object: STEPS, state: "not-run", detail: `${INSTALL_OBJECTS.database}: ${WORDS.waits}` };
+/** What the row of the database's steps is called, which the row that says the records wait is of too. */
+export const STEPS_ROW = STEPS;
+
+/**
+ * The row that says the install's records wait for a release that is not in place, where they are of another schema than this poplin's.
+ *
+ * @param name - what the rows call the database
+ */
+export function recordsWait(name: string): Row {
+  return { object: STEPS, state: "not-run", detail: `${name}: ${WORDS.waits}` };
+}
 
 /** What a repair hands over to settle the install's code. */
 interface Asked {
@@ -69,8 +78,8 @@ interface Asked {
   /** Whether the person asked for the newest release: without it no release is fetched and none is sent. */
   readonly update: boolean;
 
-  /** The id of the database the Worker is bound to. */
-  readonly databaseId: string;
+  /** The install's records, as the steps reach them; `databaseId` is the id of the D1 database the Worker is bound to, `undefined` where its records are in a database of the person's own; `name` is what a row calls the database. */
+  readonly records: { readonly reached: Records; readonly databaseId: string | undefined; readonly name: string };
 
   /** Whether the run changes anything. */
   readonly mode: Mode;
@@ -107,8 +116,7 @@ function updateOf(release: Release, from: string, at: number): LastUpdate | unde
 }
 
 /** The row of the database's steps, after a release was put in place or a dry run read that one would be; none for a database that is at the release's schema. */
-function stepsRow(stepped: Stepped, rights: Asked["rights"]): Row | undefined {
-  const name = INSTALL_OBJECTS.database;
+function stepsRow(stepped: Stepped, name: string, rights: Asked["rights"]): Row | undefined {
   if (stepped.state === "current") return undefined;
 
   if (stepped.state === "behind") return { object: STEPS, state: "change", detail: `${name}: schema ${stepped.from} to ${OWN_SCHEMA}` };
@@ -119,6 +127,8 @@ function stepsRow(stepped: Stepped, rights: Asked["rights"]): Row | undefined {
 
   const { failure } = stepped;
   if (failure.failure === "allowance") return { object: STEPS, state: "fail", detail: `${name}: ${WORDS.allowance}` };
+
+  if (failure.failure === "server") return { object: STEPS, state: "fail", detail: `${name}: ${failure.why}` };
 
   const right = rights.nameOf("D1 database");
 
@@ -134,7 +144,7 @@ function left(detail: string, behind?: { readonly runs: string; readonly out: st
 async function uploaded(asked: Asked, release: Release, from: string): Promise<Extract<Settled, { readonly state: "placed" | "unplaced" }>> {
   const { place } = asked.found;
   const worker = { accountId: place.accountId, script: SCRIPT };
-  const first = (lacking: readonly string[]): ReturnType<Release["first"]> => release.first({ script: SCRIPT, bucket: INSTALL_OBJECTS.bucket, databaseId: asked.databaseId }).filter((binding) => lacking.includes(binding.name));
+  const first = (lacking: readonly string[]): ReturnType<Release["first"]> => release.first({ script: SCRIPT, bucket: INSTALL_OBJECTS.bucket, databaseId: asked.records.databaseId }).filter((binding) => lacking.includes(binding.name));
   const upload = await openUpload({ connection: place.connection }, worker, { by: "repair", first });
   const put = upload.ok ? await upload.value.put(release.bundle, updateOf(release, from, asked.reach.now()), undefined) : upload;
   const change = `: ${from} to ${release.bundle.version}`;
@@ -167,8 +177,7 @@ async function taken(asked: Asked, from: string): Promise<Settled> {
   const placed = asked.mode === "plan" ? ({ state: "placed", rows: [workerRow("change", `: ${from} to ${release.bundle.version}`)] } as const) : await uploaded(asked, release, from);
   if (placed.state !== "placed") return placed;
 
-  const { place } = asked.found;
-  const steps = stepsRow(await stepDatabase(place.connection, { accountId: place.accountId, databaseId: asked.databaseId }, { mode: asked.mode, now: asked.reach.now() }), asked.rights);
+  const steps = stepsRow(await stepDatabase(asked.records.reached, { mode: asked.mode, now: asked.reach.now() }), asked.records.name, asked.rights);
 
   return { state: "placed", rows: [...placed.rows, ...(steps === undefined ? [] : [steps])] };
 }

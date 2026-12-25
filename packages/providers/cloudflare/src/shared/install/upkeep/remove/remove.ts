@@ -8,15 +8,15 @@
 //   6  the Workflow                         before the Worker whose code it runs
 //   7  the Worker                           with its triggers, its variables, and its secrets, once the keys and the files went; where a row of theirs failed or was blocked it stays as the record of what is still
 //                                           the install's, which the run after removes; a key whose binding went before its token could be deleted is left to the person's judgment
-//   8  the database                         last, once the Worker is gone
+//   8  the database                         last, once the Worker is gone; a database of the person's own is left as it is, with its tables to drop by hand
 //
 // An object is poplin's by the fixed name or the mark an install gives it, and one without stays.
 // Every list is read first, and nothing goes until each one answered: a list Cloudflare did not answer stops the run with nothing changed, and one it denied leaves its kind's row to say so.
 // Then each kind is removed from its list, so a run that stopped is run again and removes what is left.
 
 import { bucketText } from "@poplin/app/src/console/settings/storage-fact";
-import { AllowanceSpent } from "@poplin/core/src/database/driver";
-import type { Blocked, Removable, Removal, RemovalRow, RemovalState, Removed } from "@poplin/core/src/install/installer";
+import { AllowanceSpent, readBatch } from "@poplin/core/src/database/driver";
+import type { Blocked, Reach as WorldReach, Removable, Removal, RemovalRow, RemovalState, Removed } from "@poplin/core/src/install/installer";
 import { showBytes } from "@poplin/core/src/records/settings";
 import { SITE_FOLDER } from "@poplin/core/src/records/site";
 import { BaseTokens } from "cloudflare/resources/accounts/tokens/tokens";
@@ -49,6 +49,9 @@ import { bucketWords, isJurisdiction, type Jurisdiction, listBuckets, planBucket
 import type { Bucket } from "../../key/rights";
 import type { OwnBucket } from "../../pieces/bucket/own-bucket";
 import { type DatabaseHolder, holderWords, readHolder, syncDatabase } from "../../pieces/database/database";
+import { DATABASE_TOKEN_VARIABLE, databaseText, type OwnDatabase, placeOf as databasePlaceOf } from "../../pieces/database/own-database";
+import { ownRecords, tablesOf } from "../../pieces/database/probe";
+import { type Records as Reached, untakenOf } from "../repair/settings";
 import { SUBDOMAIN_ROW } from "../../pieces/free-address/free-address";
 import { dropBindings, type ListedBinding, readWorker } from "../../pieces/variables/variables";
 import { applySteps, type Mode, reportOf, type Synced } from "../../sync";
@@ -98,6 +101,9 @@ const INSTALL_FOLDERS = "SELECT folder FROM sites UNION SELECT folder FROM uploa
 /** The only answer to the folders' question that is read: one statement the database says it ran, with a folder of the shape the install writes in every row. */
 const FOLDERS_ANSWER = v.strictTuple([v.object({ success: v.literal(true), results: v.array(v.object({ folder: SITE_FOLDER })) })]);
 
+/** The only answer to the folders' question that is read from a database of the person's own, whose driver already refused a statement that did not run: a folder of the shape the install writes in every row. */
+const OWN_FOLDERS_ANSWER = v.array(v.object({ folder: SITE_FOLDER }));
+
 /** Where a person deletes an account token. */
 const TOKENS_PAGE = "https://dash.cloudflare.com/profile/api-tokens";
 
@@ -125,6 +131,13 @@ const WORDS = {
   itsFolders: "its folders under that one",
   ownFilesPlanned: "once the run is through, remove the install's files yourself: its folders under that one",
   removeFolders: "remove those folders yourself",
+  ownDatabase: "your own database is left as it is",
+  ownDatabasePlanned: "your own database will be left as it is",
+  ownDatabaseKept: "your own database is left as it is, the install's records with it",
+  ownDatabaseKeptPlanned: "your own database will be left as it is, the install's records with it",
+  ownRecords: "the install's records are its tables: drop them yourself, or delete the database",
+  ownRecordsPlanned: "once the run is through, remove the install's records yourself: drop its tables, or delete the database",
+  noToken: `the database token was not given: set ${DATABASE_TOKEN_VARIABLE}`,
   foldersAdopted: "an adopted folder may hold others' folders of the same shape, which are not the install's",
   foldersUnread: "the install's folders under that one could not be read from the database that records them:",
   foldersLost: "which no database is left to name",
@@ -152,9 +165,24 @@ const UNVOUCHED: Partial<Record<UploadKey, string>> = { unknown: WORDS.unknownKe
 type RuleKind = (typeof OWN_RULES)[number]["object" | "holder"];
 
 /** The object of each row, as the table of rights names it. The Worker and its Workflow need the permission its variables need, and a ruleset the one its rules need. */
-type Kind = "Worker route" | "DNS record" | RuleKind | "Forwarder" | "Access application" | "Access policy" | (typeof OWN_ALERTS)[number]["object"] | "Key" | "Upload key" | "Workflow" | "Worker" | "R2 bucket" | "Bucket" | "D1 database";
+type Kind =
+  | "Worker route"
+  | "DNS record"
+  | RuleKind
+  | "Forwarder"
+  | "Access application"
+  | "Access policy"
+  | (typeof OWN_ALERTS)[number]["object"]
+  | "Key"
+  | "Upload key"
+  | "Workflow"
+  | "Worker"
+  | "R2 bucket"
+  | "Bucket"
+  | "D1 database"
+  | "Database";
 
-/** What one run gathers. `zoneId` is of an install under a domain alone, and `form` is where a permission is added to the token. */
+/** What one run gathers. `zoneId` is of an install under a domain alone, `form` is where a permission is added to the token, and `token` the token of a database of the person's own, where the line gave one. */
 interface Work {
   readonly mode: Mode;
   readonly place: Place;
@@ -162,6 +190,8 @@ interface Work {
   readonly kind: Where["kind"];
   readonly zoneId: string | undefined;
   readonly form: string;
+  readonly token: string | undefined;
+  readonly reach: WorldReach;
   readonly rows: RemovalRow[];
   readonly say: (row: RemovalRow) => void;
 }
@@ -206,11 +236,8 @@ type Folders =
   | { readonly kind: "unread"; readonly why: string }
   | { readonly kind: "lost" };
 
-/** The database as the look found it: the plan that names it, and what it says of itself where the run may remove it. */
-interface DatabaseRead {
-  readonly found: Awaited<ReturnType<typeof syncDatabase>>;
-  readonly facts: Awaited<ReturnType<typeof databaseFacts>> | undefined;
-}
+/** The database as the look found it: the one of poplin's name, as the plan that names it and what it says of itself where the run may remove it; or the person's own, which nothing of the run reads. */
+type DatabaseRead = { readonly kind: "made"; readonly found: Awaited<ReturnType<typeof syncDatabase>>; readonly facts: Awaited<ReturnType<typeof databaseFacts>> | undefined } | { readonly kind: "own"; readonly database: OwnDatabase };
 
 /** What a list of the look answered: anything that came back, or the failure. */
 type Answer = { readonly ok: true } | CloudflareFailure;
@@ -815,17 +842,33 @@ function unlistedBucket(work: Work, why: { readonly own: boolean; readonly bound
 /**
  * The install's folders, as the database the Worker binds records them, read before anything goes: the bucket is the person's, so the record is all a hand has to go by afterwards.
  * A database with no table of poplin's recorded nothing; one whose tables are somebody else's, or that did not answer, is unread, and the run holds it with the Worker; one that is gone keeps no record.
+ * A database of the person's own is read with the token the line gave, and is unread without one.
  * A run that keeps the data reads them too: it is the last that can, since the removal after it takes the database that records them.
  */
-async function foldersOf(work: Work, databaseId: string | undefined): Promise<Folders> {
-  if (databaseId === undefined) return { kind: "lost" };
+async function foldersOf(work: Work, records: Bound["records"]): Promise<Folders> {
+  if (records === undefined) return { kind: "lost" };
 
-  const holder = await readHolder(work.place.connection, work.place.accountId, databaseId);
+  if (records.kind === "libsql") return ownFoldersOf(work, records.database);
+
+  const holder = await readHolder(work.place.connection, work.place.accountId, records.id);
   if (!holder.ok) return holder.failure === "refused" && holder.status === NOT_FOUND ? { kind: "lost" } : { kind: "refused", failure: holder };
 
   if (holder.value === "empty") return { kind: "read", names: [] };
 
-  return holder.value === "other" ? { kind: "unread", why: WORDS.foreignTables } : installFolders(work, databaseId);
+  return holder.value === "other" ? { kind: "unread", why: WORDS.foreignTables } : installFolders(work, records.id);
+}
+
+/** The install's folders as a database of the person's own records them: read with the token the line gave; one whose tables are somebody else's, or that did not answer, is unread. */
+async function ownFoldersOf(work: Work, database: OwnDatabase): Promise<Folders> {
+  if (work.token === undefined) return { kind: "unread", why: WORDS.noToken };
+
+  const place = databasePlaceOf(database, work.token);
+  const tables = await tablesOf(place, work.reach);
+  if (tables.kind === "unread") return tables;
+
+  if (tables.kind === "empty") return { kind: "read", names: [] };
+
+  return tables.kind === "foreign" ? { kind: "unread", why: WORDS.foreignTables } : ownInstallFolders(ownRecords(place, work.reach));
 }
 
 /** Every folder the database records as the install's, by name; refused where Cloudflare refused the read, and unread where the answer is not a list of folders of the shape the install writes. */
@@ -836,6 +879,20 @@ async function installFolders(work: Work, id: string): Promise<Folders> {
   const answer = v.safeParse(FOLDERS_ANSWER, asked.value);
 
   return answer.success ? { kind: "read", names: answer.output[0].results.map((row) => row.folder) } : { kind: "unread", why: WORDS.foldersUnshaped };
+}
+
+/** Every folder a database of the person's own records as the install's, by name, in one read-only batch; unread where the server refused, or the answer is not a list of folders of the shape the install writes. */
+async function ownInstallFolders(records: Reached): Promise<Folders> {
+  try {
+    const [asked] = await readBatch(records.driver, [{ sql: INSTALL_FOLDERS, params: [] }]);
+    const answer = v.safeParse(OWN_FOLDERS_ANSWER, asked?.rows ?? []);
+
+    return answer.success ? { kind: "read", names: answer.output.map((row) => row.folder) } : { kind: "unread", why: WORDS.foldersUnshaped };
+  } catch (error) {
+    const untaken = untakenOf(records, error);
+
+    return { kind: "unread", why: untaken.failure === "server" ? untaken.why : WORDS.foldersUnshaped };
+  }
 }
 
 /** How many sites a database holds; `undefined` where it does not say, as one no Worker ever opened, or one whose day of free use is over. */
@@ -875,26 +932,45 @@ function readsDatabase(work: Work, own: boolean): boolean {
 }
 
 /**
- * The database as the look reads it: the plan that names it, and what it says of itself where the run may remove it.
+ * The database as the look reads it: the person's own, which the run reads nothing of; else the plan that names the one of poplin's name, and what it says of itself where the run may remove it.
  *
- * @param bound - the id the Worker's binding named, where a Worker stood; `undefined` with none, where the name is all that matched it
+ * @param bound - the records the Worker's bindings name, where a Worker stood; `undefined` with none, where the name is all that matched it
  */
-async function readDatabase(work: Work, bound: { readonly id: string | undefined; readonly stands: boolean }): Promise<DatabaseRead> {
+async function readDatabase(work: Work, bound: { readonly records: Bound["records"]; readonly stands: boolean }): Promise<DatabaseRead> {
+  if (bound.records?.kind === "libsql") return { kind: "own", database: bound.records.database };
+
   const found = await syncDatabase(work.place.connection, work.place.accountId, "plan");
-  if (!found.ok || found.id === undefined) return { found, facts: undefined };
+  if (!found.ok || found.id === undefined) return { kind: "made", found, facts: undefined };
 
-  const own = !bound.stands || bound.id === found.id;
+  const own = !bound.stands || bound.records?.id === found.id;
 
-  return { found, facts: readsDatabase(work, own) ? await databaseFacts(work, found.id, bound.stands) : undefined };
+  return { kind: "made", found, facts: readsDatabase(work, own) ? await databaseFacts(work, found.id, bound.stands) : undefined };
 }
 
 /**
- * The database, with every record, and how many sites it holds; it goes last, once its record went.
+ * The row of a database of the person's own, which a removal touches nothing of: what stays in it, and the records to remove by hand where the data was to go.
+ * The records are named once the Worker that read them is gone, which a dry run says the run will ask; where the Worker stays, the record of what failed, the records stay with it, and the dry run says so too.
+ */
+function ownDatabaseLeft(work: Work, database: OwnDatabase, workerGone: boolean): boolean {
+  const named = `${databaseText(database)}: `;
+  if (work.data === "keep") return note(work, { object: "Database", state: "keep", detail: `${named}${WORDS.ownDatabaseKept}` });
+
+  if (!workerGone) return note(work, { object: "Database", state: "stay", detail: `${named}${work.mode === "plan" ? WORDS.ownDatabaseKeptPlanned : WORDS.ownDatabaseKept}` });
+
+  if (work.mode === "plan") return note(work, { object: "Database", state: "stay", detail: `${named}${WORDS.ownDatabasePlanned}; ${WORDS.ownRecordsPlanned}` });
+
+  return note(work, { object: "Database", state: "stay", detail: `${named}${WORDS.ownDatabase}; ${WORDS.ownRecords}` });
+}
+
+/**
+ * The database, with every record, and how many sites it holds; it goes last, once its record went. The person's own is left as it is, and its row says so.
  *
  * @param why - `boundId` is the id the Worker's binding named, where a Worker stood (`bound`); `free` whether its record went, and `behind` what that record is where it did not: the Worker, or with none the bucket poplin made
  */
 async function removeDatabase(work: Work, why: { readonly boundId: string | undefined; readonly bound: boolean; readonly free: boolean; readonly behind: string }, looked: DatabaseRead): Promise<boolean> {
   const name = INSTALL_OBJECTS.database;
+  if (looked.kind === "own") return ownDatabaseLeft(work, looked.database, why.free);
+
   const { found } = looked;
   if (!found.ok) return found.failure === "no-id" ? note(work, { object: "D1 database", state: "fail", detail: "Cloudflare returned no database id" }) : failed(work, "D1 database", found, { named: name });
 
@@ -1008,7 +1084,7 @@ async function lookAt(work: Work, stands: boolean, bound: Bound): Promise<Looked
   const tokens = await listTokens(work);
   const workflows = await listWorkflows(work);
   const files = await readFiles(work, stands, bound);
-  const database = await readDatabase(work, { id: bound.databaseId, stands });
+  const database = await readDatabase(work, { records: bound.records, stands });
   const looked: Looked = { reach, access, alerts, tokens, workflows, files, database };
 
   return unansweredOf(looked) ?? looked;
@@ -1030,7 +1106,7 @@ async function readReach(work: Work): Promise<Reach | undefined> {
 function unansweredOf(looked: Looked): CloudflareFailure | undefined {
   const { files, database, access } = looked;
   const applications = !access.applications.ok && isAccessOff(access.applications) ? undefined : access.applications;
-  const found = database.found.ok || database.found.failure === "no-id" ? undefined : database.found;
+  const found = database.kind === "own" || database.found.ok || database.found.failure === "no-id" ? undefined : database.found;
   const answers: readonly (Answer | undefined)[] = [
     ...reachAnswers(looked.reach),
     applications,
@@ -1071,7 +1147,7 @@ function isGone(objects: Listing<typeof listObjects> | undefined): boolean {
  * else the buckets, and the objects of poplin's, counted for a dry run and needed where the run may remove them.
  */
 async function readFiles(work: Work, stands: boolean, bound: Bound): Promise<Files> {
-  if (bound.files?.kind === "s3") return { kind: "own", bucket: bound.files.bucket, folders: await foldersOf(work, bound.databaseId) };
+  if (bound.files?.kind === "s3") return { kind: "own", bucket: bound.files.bucket, folders: await foldersOf(work, bound.records) };
 
   // The bucket is listed and emptied in the jurisdiction the Worker binds it in, which only its binding says; with the Worker gone, the account's own.
   const made = madeBucketOf(bound);
@@ -1103,7 +1179,7 @@ async function removeAll(work: Work, looked: Looked, worker: { readonly stands: 
 
   // The database goes last, once its record went: the Worker while one stands, else the bucket poplin made.
   const record = stands ? { free: workerGone, behind: WORDS.workerStands } : { free: filesWent, behind: WORDS.bucketStands };
-  await removeDatabase(work, { boundId: bound.databaseId, bound: stands, ...record }, looked.database);
+  await removeDatabase(work, { boundId: bound.records?.kind === "d1" ? bound.records.id : undefined, bound: stands, ...record }, looked.database);
 }
 
 /** What a run came to, from what it gathered. Each permission a blocked row names is a block too, once. */
@@ -1138,12 +1214,13 @@ async function workerNow(found: Removable<Place>, where: Where): Promise<{ reado
  * Remove an install, or with a dry run list what a run would remove.
  *
  * @param where - the place the person named: its kind says which objects point at the Worker, and an install that is set must answer there
- * @param form - the address of the token's form, where a permission is added
+ * @param formOf - the address of the token's form, where a permission is added, by where the Worker's records are: no D1 right is asked for an install whose records are in a database of the person's own
+ * @param reach - what the run reaches a database of the person's own through
  * @param say - told each row as it is settled
  * @returns the rows in the order removed and what to type to confirm, where the plan asks a word; or why nothing was removed: no answer, an install of another place,
  * a run whose `confirmed` is not what its plan asks (a word for a plan that asks none included), or a Worker that came, went, or changed hands since the look
  */
-export async function removeInstall(found: Removable<Place>, where: Where, removal: Removal, form: string, say: (row: RemovalRow) => void): Promise<Removed<Where>> {
+export async function removeInstall(found: Removable<Place>, where: Where, removal: Removal, formOf: (records: "d1" | "libsql") => string, reach: WorldReach, say: (row: RemovalRow) => void): Promise<Removed<Where>> {
   const { place } = found;
   const read = await workerNow(found, where);
   if ("ok" in read) return read;
@@ -1154,7 +1231,8 @@ export async function removeInstall(found: Removable<Place>, where: Where, remov
   if (!zone.ok) return { ok: false, why: "unreachable", words: WORDS.unreachable };
 
   const { bound } = read;
-  const work: Work = { mode: removal.run === "apply" ? "apply" : "plan", place, data: removal.data, kind: where.kind, zoneId: zone.value, form, rows: [], say };
+  const form = formOf(bound.records?.kind === "libsql" ? "libsql" : "d1");
+  const work: Work = { mode: removal.run === "apply" ? "apply" : "plan", place, data: removal.data, kind: where.kind, zoneId: zone.value, form, token: where.databaseToken?.value, reach, rows: [], say };
   // Every list first: a run that started on one Cloudflare did not answer would remove around what it could not see.
   const looked = await lookAt(work, stands, bound);
   if ("failure" in looked) return { ok: false, why: "unreachable", words: WORDS.unreachable };

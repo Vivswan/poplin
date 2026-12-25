@@ -14,6 +14,7 @@
 //
 // The free limits are the account's, so every figure but the last is of the whole account, whatever else runs in it.
 // An install whose files are in a bucket of the person's own asks the two questions of R2 not at all: it has no bucket at Cloudflare, and the Usage screen shows the bytes its own records count.
+// One whose records are in a database of the person's own asks the two questions of D1 not at all, for the same reason.
 // Cloudflare answers nothing of a query when one dataset in it fails, so each dataset is asked for by itself: one that gives nothing leaves its figures out and the others stand.
 // https://developers.cloudflare.com/analytics/graphql-api/
 
@@ -141,6 +142,9 @@ interface Asking {
 
   /** Whether the install keeps its files in a bucket at Cloudflare, whose figures are asked for; `false` for a bucket of the person's own. */
   readonly bucket: boolean;
+
+  /** Whether the install keeps its records in a database at Cloudflare, whose figures are asked for; `false` for a database of the person's own. */
+  readonly database: boolean;
 }
 
 /** Why an answer Cloudflare sent holds no groups: the key may not read the dataset, or the answer is none this code can read. */
@@ -228,16 +232,17 @@ export async function readFigures(asking: Asking, now: number): Promise<Keyed<Ho
   const dayAgo = new Date(now - DAY_MS).toISOString();
   const times = { now: moment, dayStart: `${day}T00:00:00Z`, dayAgo, dayBefore: dayAgo.slice(0, DATE_LENGTH), monthStart: `${moment.slice(0, MONTH_LENGTH)}-01T00:00:00Z` };
   const ofBucket = async <Value>(asked: () => Promise<Value>): Promise<Value | undefined> => (asking.bucket ? asked() : undefined);
+  const ofDatabase = async <Value>(asked: () => Promise<Value>): Promise<Value | undefined> => (asking.database ? asked() : undefined);
   const [running, requests, rows, sizes, stored, calls, jobs] = await Promise.all([
     askRunning(asking),
     ask(asking, QUERIES.requests, { dayStart: times.dayStart, now: times.now }),
-    ask(asking, QUERIES.rows, { day }),
-    ask(asking, QUERIES.sizes, { dayBefore: times.dayBefore }),
+    ofDatabase(() => ask(asking, QUERIES.rows, { day })),
+    ofDatabase(() => ask(asking, QUERIES.sizes, { dayBefore: times.dayBefore })),
     ofBucket(() => ask(asking, QUERIES.stored, { dayAgo: times.dayAgo, now: times.now })),
     ofBucket(() => ask(asking, QUERIES.calls, { monthStart: times.monthStart, now: times.now })),
     ask(asking, QUERIES.jobs, { dayStart: times.dayStart }),
   ] as const);
-  const failed = refusalOf([requests, rows, sizes, ...[stored, calls].flatMap((asked) => (asked === undefined ? [] : [asked])), jobs], running);
+  const failed = refusalOf([requests, ...[rows, sizes, stored, calls].flatMap((asked) => (asked === undefined ? [] : [asked])), jobs], running);
   if (failed !== undefined) return failed;
 
   const value: HostFigures = {

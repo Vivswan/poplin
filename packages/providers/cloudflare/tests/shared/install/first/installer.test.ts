@@ -1,19 +1,29 @@
 // A whole install against an account at the fake API, a release published from the repository's own Worker configuration, and an install that answers.
 // Without these a dry run could promise what a run does not make, a first upload could lose a binding, a run that stopped could not be run again, or one kind of install could gain a piece the other lacks.
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { type Login, parseLogin } from "@poplin/core/src/auth/logins";
-import { type Found, type Installed, type Installer, LAST_WORDS_MS, type Reach, type Run, type Startable, type Token, type TokenForm, type Unanswered } from "@poplin/core/src/install/installer";
+import { type Found, type Installed, type Installer, LAST_WORDS_MS, type Reach, type Read, type Run, type Startable, type Token, type TokenForm, type Unanswered } from "@poplin/core/src/install/installer";
 import type { Place, Where } from "../../../../src/shared/install/first/find";
 import { installer } from "../../../../src/shared/install/first/installer";
 import { ACCOUNT, type Account, emptyAccount, KEY_VALUE_START, TOKEN } from "../support/fake-install";
 import { after } from "../../../../../../cli/src/install/line/command";
 import { withThen } from "../../../../../../cli/src/install/report";
 import { lineAt } from "../support/line";
-import { ownBucketOf, RELEASE, worldOf } from "../support/fake-reach";
+import { ownBucketOf, ownDatabaseOf, RELEASE, worldOf } from "../support/fake-reach";
+import { closeFakes } from "@poplin/core/tests/database/libsql/support/fake-libsql";
+import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
+import { OWN_SCHEMA } from "@poplin/core/src/database/open";
+import { SqlDatabase } from "@poplin/core/src/database/sql-database";
+import { migrate } from "../../../../../../core/src/migrations/migrate";
+import { STEPS } from "../../../../../../core/src/migrations/registry";
+import { defaultSettings } from "@poplin/core/src/records/settings";
 import { jsonOf } from "../../../../../../cli/tests/commands/support/harness";
 import { emptyAccount as cliAccount, runLine } from "../../../../../../cli/tests/install/support/stand-in";
 import { type Store, storeOf } from "../support/fake-store";
+
+// The servers in memory each keep a file of their own, which the file that made them removes once its cases ran.
+afterAll(closeFakes);
 
 /** The first login of every install here. */
 const LOGIN = loginOf("owner@example.com");
@@ -750,8 +760,8 @@ describe.each(Object.keys(KINDS) as (keyof typeof KINDS)[])("an install on the d
 
 // Drift: a run that stopped after its upload has made records and routes under a domain, or forwarders without one. Gone on with as the other kind, or removed as it, those stay in the account, and no command has a row for them.
 test.each([
-  ["domain", "no-domain", "POST /zones/zone-1/workers/routes", "This account has an incomplete install under example.com. Pass --domain example.com --storage r2."],
-  ["no-domain", "domain", `PUT /accounts/${ACCOUNT}/workers/scripts/poplin-private`, "This account has an incomplete install without a domain. Pass --no-domain --storage r2."],
+  ["domain", "no-domain", "POST /zones/zone-1/workers/routes", "This account has an incomplete install under example.com. Pass --domain example.com --storage r2 --database d1."],
+  ["no-domain", "domain", `PUT /accounts/${ACCOUNT}/workers/scripts/poplin-private`, "This account has an incomplete install without a domain. Pass --no-domain --storage r2 --database d1."],
 ] as const)("a run that stopped after its upload, %s, is gone on with and removed as that kind alone: a look for the other kind (%s) is refused and changes nothing, and its own kind removes what it made", async (kind, other, refuse, words) => {
   const account = fresh({ refuse, refuseAs: { status: 400, code: 10001 } });
   const stopped = await installed(account, kind, APPLY);
@@ -985,9 +995,10 @@ describe("the provider's own answers", () => {
     ["a new key from the variables alone, as a repair takes it", { flags: [["domain", "example.com"]], env: KEY_ENV }, { kind: "domain", domain: "example.com", account: undefined, storageKey: KEY_GIVEN }],
   ] as const)("reads %s", (_, given, where) => {
     const read = placeOf(given);
-    const shown = read.kind === "domain" ? { kind: read.kind, domain: read.layout.domain, account: read.account, subdomain: read.subdomain, storage: read.storage, storageKey: read.storageKey } : read;
+    const { account, subdomain, storage, storageKey, database, databaseToken } = read;
+    const shown = read.kind === "domain" ? { kind: read.kind, domain: read.layout.domain, account, subdomain, storage, storageKey, database, databaseToken } : read;
 
-    expect<unknown>(shown).toEqual({ storage: { kind: "r2" }, storageKey: undefined, ...where });
+    expect<unknown>(shown).toEqual({ storage: { kind: "r2" }, storageKey: undefined, database: { kind: "d1" }, databaseToken: undefined, ...where });
   });
 
   // Drift: the key is asked for at the terminal and named to a program, by the same questions. One left out of the list a program sees stops that program one answer at a time; one asked with the place's own question would be the place's answer.
@@ -1058,7 +1069,7 @@ describe("the provider's own answers", () => {
       ok: false,
       why: "refused",
       refused: "--account requires an account id: 32 lowercase hex characters",
-      at: { kind: "no-domain", account: undefined, subdomain: { value: "team", from: "line" }, storage: { kind: "r2" }, storageKey: undefined },
+      at: { kind: "no-domain", account: undefined, subdomain: { value: "team", from: "line" }, storage: { kind: "r2" }, storageKey: undefined, database: { kind: "d1" }, databaseToken: undefined },
     });
   });
 
@@ -1099,7 +1110,7 @@ describe("the provider's own answers", () => {
     expect(mending.map((form) => [names(form).length, names(form).includes("Workers R2 Storage: Edit"), keys(form).includes("workers_r2")])).toEqual([[9, false, false], [5, false, false]]);
     expect(installer.form(KINDS.domain.where, "remove", "needed")).toMatchObject({ link: domain.link, summary: domain.summary, before: domain.before });
     // The help of each kind of work lists what a run of that work is told it needs, a permission a line, in the name of its row on the form: a repair's list that held the bucket's permission asked for a wider token than the run takes.
-    const listed = (work: "install" | "repair" | "remove"): string[] => installer.tokenHelp[work].filter((line) => !line.includes("optional")).map((line) => line.replace(/ \((--domain|--storage r2)\)$/, ""));
+    const listed = (work: "install" | "repair" | "remove"): string[] => installer.tokenHelp[work].filter((line) => !line.includes("optional")).map((line) => line.replace(/ \((--domain|--storage r2|--database d1)\)$/, ""));
     const rows = (work: "install" | "repair" | "remove"): string[] => names(installer.form(KINDS.domain.where, work, "needed")).map((name) => (name === "API Tokens: Edit" ? "Account API Tokens: Edit" : name));
     expect((["install", "repair", "remove"] as const).map((work) => [...listed(work)].sort())).toEqual((["install", "repair", "remove"] as const).map((work) => rows(work).sort()));
     expect([listed("repair").includes("Workers R2 Storage: Edit"), installer.tokenHelp.install.filter((line) => line.length > 74)]).toEqual([false, []]);
@@ -1287,5 +1298,260 @@ describe("a run a person stops, through the command and the provider together", 
 
     // The stand-in's clock starts at the epoch, twelve seconds before the time named, and moves on by what the rider waits.
     expect([answered, ran.slept.slice(0, 2), waits]).toEqual([2, [12_000, 1000], ["Cloudflare asked to wait. Retrying in 12 s", "Cloudflare asked to wait. Retrying in 1 s"]]);
+  });
+});
+
+/** The options that put the records in a database of the person's own, by the name without the dashes. */
+const OWN_DATABASE_FLAGS = [
+  ["database", "libsql"],
+  ["database-url", "https://my-database-example.turso.io"],
+] as const;
+
+/** That database as the install reads it. */
+const OWN_DATABASE = { url: "https://my-database-example.turso.io" } as const;
+
+/** A token of that database, made up, and the variable that gives it. */
+const TOKEN_GIVEN = "example-database-token";
+const TOKEN_ENV = { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN } as const;
+
+/** An install under the domain whose records go to that database. */
+const ON_OWN_DATABASE = { where: placeOf({ flags: [["domain", "example.com"], ...OWN_DATABASE_FLAGS], env: TOKEN_ENV }), address: "https://poplin.example.com" } as const;
+
+/** The database's words at the head of its rows. */
+const DATABASE_WORDS = "my-database-example.turso.io";
+
+/** What a dry run's row says of the token: the run tries it against the server before it writes it. */
+const TOKEN_TRIED = "DATABASE_TOKEN: written once the server answers a batch with the token";
+
+/**
+ * Every row of a new install under the domain whose records go to a database of the person's own: the domain's rows, with the database's own in place of the install's database, and the variable that names the database.
+ *
+ * @param steps - whether the schema steps have a row: a database at this code's schema has none
+ * @param variable - the state of the database's variable: the first upload states it, so a run finds it in place and a dry run would make it
+ */
+function ownDatabaseRows(steps: "make" | undefined, variable: "make" | "leave"): string[] {
+  return rowsOf("domain").flatMap((row) => {
+    if (row === "D1 database | make | poplin") return [`Database | leave | ${DATABASE_WORDS}`, ...(steps === undefined ? [] : [`Database steps | make | ${DATABASE_WORDS}: schema 0 to ${OWN_SCHEMA}`])];
+
+    // The variables are written in the order of their names, the database's before the first settings.
+    if (row === "Worker variable | make | ACCOUNT_ID") return [row, `Worker variable | ${variable} | DATABASE`];
+
+    // A dry run's row says the run tries the token first; the run's says it was written.
+    if (row === "Upload key | make | poplin upload key") return [row, `Database token | make | ${variable === "make" ? TOKEN_TRIED : "DATABASE_TOKEN"}`];
+
+    return [row];
+  });
+}
+
+/** The database of the person's own in memory, asking for the token given or another. */
+function ownDatabase(token: string = TOKEN_GIVEN): ReturnType<typeof ownDatabaseOf> {
+  return ownDatabaseOf(OWN_DATABASE, token);
+}
+
+/**
+ * Seed the database of the person's own with an earlier install's records: the settings of an install whose users are the two kept ones, at this code's schema or at the first step's.
+ *
+ * @param schema - how many steps the database is stamped with: all of them, or the first alone, as an install of an older poplin left it
+ */
+async function recordsIn(own: ReturnType<typeof ownDatabaseOf>, schema: "current" | 1 = "current"): Promise<void> {
+  const [first, second] = KEPT_USERS;
+  const driver = new LibsqlDriver({ ...OWN_DATABASE, token: TOKEN_GIVEN }, { fetch: own.fake.fetch });
+  const migrated = await migrate(driver, schema === "current" ? STEPS : STEPS.slice(0, schema), 0);
+  if (migrated.kind !== "current") throw new Error(`the test's database did not open: ${migrated.kind}`);
+
+  const database = new SqlDatabase(driver);
+  await database.initSettings(defaultSettings({ installer: first }), { as: "first_login", by: first, at: 0 });
+  await database.addLogin(second, { as: "person", by: first, at: 1 });
+}
+
+describe("a new install whose records go to a database of the person's own", () => {
+  // Drift: the database is the person's, so the install makes none at Cloudflare and asks the token for no right to one; the Worker is told the database and given its token in the one change with the variables.
+  // A row, a call, or a binding of the install's own database here would make an install that pays for a database nobody reads, or a token form that asks for a right nobody uses.
+  // The server is asked as a libSQL server answers: the tables by the look and by the piece, the schema's standing, and on the run the steps that bring the database to this code's schema; a dry run writes nothing.
+  test("a dry run and the run list the database as the person's with its schema steps, make no D1 database, write the database and its token onto the Worker, and send nothing to the D1 API", async () => {
+    const account = fresh();
+    const own = ownDatabase();
+    const dry = await installed(account, "domain", DRY, own.meets, ON_OWN_DATABASE.where);
+    const planned = own.fake.ran.length;
+    const run = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+    const sent = [...dry.world.asked, ...run.world.asked].map((entry) => entry.path);
+    const [upload] = account.uploads as { metadata: { bindings: { name: string }[] } }[];
+    const database = account.bindings.find((binding) => binding.name === "DATABASE");
+
+    expect([shown(dry.done), shown(run.done), run.done.ok && run.done.ready, dry.calls.writes]).toEqual([ownDatabaseRows("make", "make"), ownDatabaseRows("make", "leave"), true, []]);
+    expect([own.fake.ran.slice(0, planned).some((step) => /^(CREATE|INSERT)/i.test(step.sql)), own.fake.ran.some((step) => step.sql.startsWith("INSERT INTO schema_steps"))]).toEqual([false, true]);
+    expect([account.databases, sent.filter((path) => path.includes("/d1/")), upload?.metadata.bindings.map((binding) => binding.name).includes("DB")]).toEqual([[], [], false]);
+    expect(account.bindings.map((binding) => `${binding.name}: ${binding.type}`).sort()).toEqual(
+      [
+        ...["ACCESS: json", "ACCOUNT_ID: plain_text", "DATABASE: json", "DATABASE_TOKEN: secret_text", "FIRST_SETTINGS: json", "INSTALL_PLACE: plain_text", "JOBS: workflow", "KEPT_KEY: secret_text"],
+        ...["MINUTE_LIMITS: ratelimit", "RELEASE: plain_text", "SITES: r2_bucket", "UPLOAD_KEY: secret_text", "WORKER_NAME: plain_text", "ZONE: json"],
+      ],
+    );
+    expect([database?.json, JSON.stringify([dry.done, run.done]).includes(TOKEN_GIVEN)]).toEqual([OWN_DATABASE, false]);
+  });
+
+  // Drift: a run that stopped after its first upload finds its own records in the database on its rerun: a look that read them as an earlier install's would ask the person to adopt what the run itself wrote.
+  test("a run that stopped after its first upload goes on over its own records on its rerun, and the steps have no row the second time", async () => {
+    const account = fresh({ refuse: SCHEDULING, refuseAs: { status: 400, code: 10001 } });
+    const own = ownDatabase();
+    const stopped = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+    delete account.refuse;
+    const resumed = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+
+    expect([stopped.done.ok && stopped.done.ready, resumed.found.state, shown(resumed.done).filter((row) => row.startsWith("Database")), resumed.done.ok && resumed.done.ready]).toEqual([
+      false,
+      "started",
+      [`Database | leave | ${DATABASE_WORDS}`, "Database token | make | DATABASE_TOKEN"],
+      true,
+    ]);
+  });
+
+  // Drift: a server that refuses the token, or a database holding somebody else's tables, would otherwise be taken for an empty database, and the run would go on to write onto a Worker that can open nothing.
+  // The server's own words quote the request, so the line carries fixed words.
+  test.each([
+    ["a server that refuses the token", async (): Promise<ReturnType<typeof ownDatabaseOf>> => ownDatabase("another-token"), `${DATABASE_WORDS} could not be read: the server refused the token`],
+    [
+      "a database holding tables that are not poplin's",
+      async (): Promise<ReturnType<typeof ownDatabaseOf>> => {
+        const own = ownDatabase();
+        await new LibsqlDriver({ ...OWN_DATABASE, token: TOKEN_GIVEN }, { fetch: own.fake.fetch }).batch([{ sql: "CREATE TABLE invoices (id INTEGER PRIMARY KEY)", params: [] }]);
+
+        return own;
+      },
+      `${DATABASE_WORDS} holds tables that are not poplin's: give the install an empty database`,
+    ],
+  ])("%s stops the look in fixed words, before anything is made", async (_name, make, words) => {
+    const account = fresh();
+    const own = await make();
+    const world = await worldOf(account, own.meets);
+    const found = await installer.find(KEY, ON_OWN_DATABASE.where, world.reach, "install");
+
+    expect([found, account.uploads.length, JSON.stringify(found).includes(TOKEN_GIVEN)]).toEqual([{ state: "refused", why: "unreachable", words }, 0, false]);
+  });
+
+  // Drift: a database holding an earlier install's records is taken only once a person said to; taken, its users are who logs in, and the run says the first login is not used, as a database of poplin's name that was kept does.
+  test("a database holding an earlier install's records is found as a leftover with the ways out, and a run that adopts it goes on with its users, runs no step, and names the first login as unused", async () => {
+    const account = fresh();
+    const own = ownDatabase();
+    await recordsIn(own);
+    const [first, second] = KEPT_USERS;
+    const run = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+    const found = run.found.state === "leftover" ? { words: run.found.words, address: run.found.address } : run.found;
+    const unused = `First user | leave-out | ${LOGIN}: not used. The database already has its 2 users, and only they can log in: ${first} and ${second}.`;
+
+    expect([found, shown(run.done).filter((row) => row.startsWith("Database") || row.startsWith("First user")), run.done.ok && [run.done.ready, run.done.unused]]).toEqual([
+      { words: `${DATABASE_WORDS} holds an earlier install's records. Rerun with --adopt to take them as they are, or give the install an empty database.`, address: undefined },
+      [`Database | leave | ${DATABASE_WORDS}`, unused, "Database token | make | DATABASE_TOKEN"],
+      [true, LOGIN],
+    ]);
+  });
+
+  // Drift: an earlier install's settings that this build does not read, at this code's schema, stop the Worker's start: a run that adopted them went on, and the install never answered. The steps a run applied before
+  // it read them are a change of the database all the same, which its row keeps saying; a database stamped beyond this code's schema runs no step, and its row says so.
+  test("adopting records at an older schema whose settings this build does not read: the run applies the steps, then blocks on the settings, both rows said; a database at a newer schema blocks on its steps, read nothing", async () => {
+    const stale = ownDatabase();
+    const driver = new LibsqlDriver({ ...OWN_DATABASE, token: TOKEN_GIVEN }, { fetch: stale.fake.fetch });
+    const migrated = await migrate(driver, STEPS.slice(0, 1), 0);
+    if (migrated.kind !== "current") throw new Error(`the test's database did not open: ${migrated.kind}`);
+
+    await driver.batch([{ sql: "INSERT INTO settings (id, value, updated_at) VALUES (1, ?1, 0)", params: [JSON.stringify({ unknown: true })] }]);
+    const newer = ownDatabase();
+    await recordsIn(newer);
+    await new LibsqlDriver({ ...OWN_DATABASE, token: TOKEN_GIVEN }, { fetch: newer.fake.fetch }).batch([
+      { sql: "INSERT INTO schema_steps (step, version, name, description, applied_at, fingerprint) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params: [OWN_SCHEMA + 1, "9.9.9", "later", "a later step", 0, "0".repeat(64)] },
+    ]);
+    const blocked = await installed(fresh(), "domain", APPLY, stale.meets, ON_OWN_DATABASE.where);
+    const [ledger] = await driver.batch([{ sql: "SELECT max(step) AS at FROM schema_steps", params: [] }]);
+    const stopped = await installed(fresh(), "domain", APPLY, newer.meets, ON_OWN_DATABASE.where);
+    const rows = (done: Installed | Unanswered<Where>): string[] => shown(done).filter((row) => row.startsWith("Database |") || row.startsWith("Database steps"));
+
+    expect([rows(blocked.done), blocked.done.ok && blocked.done.ready, ledger?.rows[0]?.at, rows(stopped.done), stopped.done.ok && stopped.done.ready]).toEqual([
+      [`Database | block | ${DATABASE_WORDS}: its stored settings are not the ones this build reads`, `Database steps | change | ${DATABASE_WORDS}: schema 1 to ${OWN_SCHEMA}`],
+      false,
+      OWN_SCHEMA,
+      [`Database | leave | ${DATABASE_WORDS}`, `Database steps | block | ${DATABASE_WORDS}: its schema does not match this CLI, so no step ran`],
+      false,
+    ]);
+  });
+
+  // Drift: the token is asked for at the terminal and named to a program, by the same question. One left out of the list a program sees stops that program one answer at a time; one asked with the place's own question would be the place's answer.
+  // At the terminal the key's answer once completed the place: the token's question, second in the list, was never asked, the look read no database, and a run went on over an earlier install's records unasked.
+  test("with a database of the person's own and no token, the token's question is open beside the place's and the key's, and at the terminal each answer asks the next, so the token is known before the look", () => {
+    const open = (given: Parameters<typeof placeOf>[0]): string[] => {
+      const read = installer.read({ flags: new Map(given.flags ?? []), env: given.env ?? {}, work: "install" });
+
+      return read.ok || read.why !== "open" ? [] : read.open.map((question) => `${question.key}: ${question.give}`);
+    };
+    // Each answer as a terminal gives it: the first open question's, which answers the next or the place.
+    type Reading = ReturnType<typeof installer.read> | Read<Where> | undefined;
+    const answered = (read: Reading, text: string): Reading => (read === undefined || read.ok || read.why !== "open" ? undefined : read.open[0].answer(text));
+    const keysOf = (read: Reading): string => {
+      if (read === undefined || read.ok) return String(read?.ok);
+
+      return read.why === "open" ? read.open.map((question) => question.key).join(",") : read.refused;
+    };
+    const both = installer.read({ flags: new Map<string, string | true>([["no-domain", true], ...OWN_BUCKET_FLAGS, ...OWN_DATABASE_FLAGS]), env: {}, work: "install" });
+    const id = answered(both, KEY_GIVEN.id);
+    const secret = answered(id, KEY_GIVEN.secret);
+    const whole = answered(secret, TOKEN_GIVEN);
+    const read = installer.read({ flags: new Map(OWN_DATABASE_FLAGS), env: {}, work: "install" });
+    const token = answered(answered(read, "example.com"), TOKEN_GIVEN);
+
+    expect([open({ flags: OWN_DATABASE_FLAGS }), open({ flags: [["no-domain", true], ...OWN_BUCKET_FLAGS, ...OWN_DATABASE_FLAGS] }), open({ flags: OWN_DATABASE_FLAGS, env: TOKEN_ENV })]).toEqual([
+      ["where: pass --domain <name> or --no-domain, or set POPLIN_DOMAIN", "database_token: set POPLIN_DATABASE_TOKEN"],
+      ["storage_key: set POPLIN_STORAGE_KEY_ID and POPLIN_STORAGE_KEY_SECRET", "database_token: set POPLIN_DATABASE_TOKEN"],
+      ["where: pass --domain <name> or --no-domain, or set POPLIN_DOMAIN"],
+    ]);
+    expect([keysOf(both), keysOf(id), keysOf(secret), keysOf(whole), whole?.ok ? [whole.where.storageKey, whole.where.databaseToken] : whole]).toEqual([
+      "storage_key,database_token",
+      "storage_key_secret",
+      "database_token",
+      "true",
+      [KEY_GIVEN, { value: TOKEN_GIVEN, from: "line" }],
+    ]);
+    expect<unknown>(token?.ok && token.where.kind === "domain" ? [token.where.layout.domain, token.where.databaseToken] : token).toEqual(["example.com", { value: TOKEN_GIVEN, from: "line" }]);
+  });
+
+  // Drift: an earlier install's records at an older schema read as another build's until the steps ran: a run that read them before its steps went on with the first login and the defaults, Access and the alerts
+  // mended to a person the records did not hold, and named no unused login. The run reads them after its steps; a dry run, which runs none, says so.
+  test("adopting an earlier install's records at an older schema: the run brings them to this code's schema, then goes on with their users and names the first login as unused; the dry run says the users are read after the steps", async () => {
+    const own = ownDatabase();
+    await recordsIn(own, 1);
+    const [first, second] = KEPT_USERS;
+    const account = fresh();
+    const dry = await installed(account, "domain", DRY, own.meets, ON_OWN_DATABASE.where);
+    const run = await installed(account, "domain", APPLY, own.meets, ON_OWN_DATABASE.where);
+    const rows = (done: Installed | Unanswered<Where>): string[] => shown(done).filter((row) => row.startsWith("Database |") || row.startsWith("Database steps") || row.startsWith("First user"));
+    const unused = `First user | leave-out | ${LOGIN}: not used. The database already has its 2 users, and only they can log in: ${first} and ${second}.`;
+
+    expect([rows(dry.done), dry.done.ok && dry.done.unused, rows(run.done), run.done.ok && [run.done.ready, run.done.unused]]).toEqual([
+      [`Database | leave | ${DATABASE_WORDS} (its users are read once its schema steps ran)`, `Database steps | change | ${DATABASE_WORDS}: schema 1 to ${OWN_SCHEMA}`],
+      undefined,
+      [`Database | leave | ${DATABASE_WORDS}`, `Database steps | change | ${DATABASE_WORDS}: schema 1 to ${OWN_SCHEMA}`, unused],
+      [true, LOGIN],
+    ]);
+    expect(account.bindings.find((binding) => binding.name === "FIRST_SETTINGS")?.json).toEqual({ users: first });
+  });
+
+  // Drift: an install on a database of the person's own has none at Cloudflare: a token form or a help line that asked for the D1 right would ask for a right nobody uses. A repair's and a removal's line names no
+  // database, so their forms ask for the work's every right, and their help marks none as the made database's.
+  test("the token form and the help of an install on a database of the person's own ask for no D1 right, which the install's help marks as the made database's; a repair's and a removal's help mark nothing", () => {
+    const names = (form: TokenForm): string[] => form.summary.flatMap((group) => group.rights.map((right) => right.name));
+    const asksD1 = (where: Where, work: "install" | "repair" | "remove"): boolean => names(installer.form(where, work, "needed")).includes("D1: Edit");
+    const marked = (work: "install" | "repair" | "remove"): string | undefined => installer.tokenHelp[work].find((line) => line.startsWith("D1: Edit"));
+
+    expect([asksD1(ON_OWN_DATABASE.where, "install"), asksD1(KINDS.domain.where, "install"), marked("install"), marked("repair"), marked("remove")]).toEqual([false, true, "D1: Edit (--database d1)", "D1: Edit", "D1: Edit"]);
+  });
+
+  // Drift: every install line carries the database option, so no variable of the environment stands in for it on the run that goes on; a repair's and a removal's line carry none, since those read the Worker.
+  test("the words of a place name the database on an install's line, every option written, and on no other", () => {
+    const words = (work: "install" | "repair" | "remove"): string => installer.placeWords(ON_OWN_DATABASE.where, work).join(" ");
+
+    expect([words("install"), words("repair"), words("remove"), installer.placeWords(KINDS.domain.where, "install").join(" ")]).toEqual([
+      "--domain example.com --storage r2 --database libsql --database-url https://my-database-example.turso.io",
+      "--domain example.com",
+      "--domain example.com",
+      "--domain example.com --storage r2 --database d1",
+    ]);
   });
 });
