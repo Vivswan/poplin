@@ -395,11 +395,10 @@ export async function giveUpUpload(session: Pick<Session, "client" | "afterStop"
  * Send the files of a begun upload and finish it.
  * Each file goes to the address its ticket names, with the ticket's headers. A file the begun upload answered no ticket for has one asked for, a hundred files a call, as the files go.
  * A ticket that another place than the install refuses is asked for anew once; refused again, the upload says so in one line and sends every file through the install.
- * Four files go at once; one the install fails on or does not answer is sent again after a pause it tells, up to three times more.
  * While the install lacks files, it is asked which, a page of them a call, sent those, and finished again; a file goes again twice at most, after which the finish's refusal stands.
  * A file that changed since it was read is among those, when another place than the install would not take it or `fetch` broke the request off for its length: it goes again, read anew.
- * An answer of "too many requests" to any call here counts as none of those: the upload rests as long as the answer asks, says so, and makes the call again, up to six rests a call.
- * The answer after the sixth rest is the failure. Once the person stops the command, during a rest or a call, the failure is `stopped` and no call is made after it.
+ * An answer of "too many requests" to any call here counts as none of those: all lanes share one rest, a second to a minute by the first answer, then the call is made again, as often as `unhurried` allows.
+ * Once the person stops the command, during a rest or a call, the failure is `stopped` and no call is made after it.
  * @returns the install's answer to the finish, or the first failure; the upload is then still there to be given up
  */
 export async function sendUpload<File extends UploadFile>(client: Client, begun: Begun, files: readonly File[], on: Sending<File>): Promise<Called<Published>> {
