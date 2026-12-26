@@ -34,6 +34,7 @@ export type NoRelease = "unreachable" | "no_release" | "bad_release" | "newer_re
  * Fetch the newest release the project published, with every digest checked.
  *
  * @returns the release, or why there is none; `newer_release` is one no upload of this code places: its manifest is not read as an upload, it keeps a binding this code has no first value for, or it states a binding no release may state
+ * @throws the run's stop: a cancel ends the run as a cancel, not as a release unreachable
  */
 export async function newestRelease(reach: Pick<Reach, "fetch">): Promise<Release | NoRelease> {
   const pins = await projectReleases({ fetch: reach.fetch }).pins();

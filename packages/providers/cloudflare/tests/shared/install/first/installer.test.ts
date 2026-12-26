@@ -1293,6 +1293,38 @@ describe("a run a person stops, through the command and the provider together", 
     ]);
   });
 
+  // Drift: a stop during the fetch of the releases was read as the website giving no answer: the run said Cloudflare or the project website gave no valid response and exited 5 as `unreachable`, where a
+  // stop at every other fetch of a run is the cancel it is, exit 1 with its two lines. The error is the signal's own, as the platform's `fetch` throws it, so a fetch sent without the run's stop shows; and the
+  // attempts are read off the command's own record, since the stand-in refuses one made after the stop before the world sees it.
+  test.each(["releases.json", "worker.js"])("an install stopped while %s is fetched is the cancel it is, that fetch its last attempt, once", async (file) => {
+    const account = fresh();
+    const world = await worldOf(account);
+    const cli = cliAccount();
+    const fetch: Reach["fetch"] = async (input, init) => {
+      const address = input instanceof Request ? input.url : String(input);
+      if (address.endsWith(file)) {
+        cli.stop?.();
+        const signal = init?.signal;
+        if (signal == null) throw new Error(`${file} was asked for without the run's stop`);
+
+        signal.throwIfAborted();
+      }
+
+      return world.reach.fetch(input, init);
+    };
+    const line = "install cloudflare --domain example.com --user owner@example.com --yes --json";
+    const ran = await runLine(line, cli, {
+      env: { POPLIN_INSTALL_TOKEN: TOKEN },
+      providers: [installer as Installer<unknown, unknown>],
+      reach: { ...world.reach, fetch },
+    });
+    const value = jsonOf(ran);
+    const tried = ran.reached.filter((address) => address.endsWith(file)).length;
+    const last = ran.reached.at(-1)?.endsWith(file) ?? false;
+
+    expect([ran.code, value.problem, ran.err, tried, last, account.uploads.length]).toEqual([1, "stopped", ["Cancelled", "Rerun to resume"], 1, true, 0]);
+  });
+
   // Drift: a stop during the making of a key was an answer cut short: the run went on to the next key, or to the change that writes them, after the person had stopped it, and said two keys were cut short.
   test.each([1, 2])("an install stopped during the making of key %i ends as the cancel it is, tells of no key cut short, and makes no key after it", async (which) => {
     const account = fresh();

@@ -5,6 +5,7 @@
 import { homepage } from "../../../../../../cli/package.json";
 import { textUpTo } from "@poplin/core/src/api/text-up-to";
 import { publishedPins, type ReleasePins } from "@poplin/core/src/records/release";
+import { isCancel } from "../../install/pieces/database/probe";
 
 /** The repository the releases are made in. */
 const REPOSITORY = "https://github.com/Vivswan/poplin";
@@ -23,7 +24,7 @@ const ANSWER_WITHIN = 60_000;
 
 /** A place releases are read from. */
 export interface ReleaseSource {
-  /** Reads which releases are published, each with the digest of its files; `undefined` for no answer that can be read. */
+  /** Reads which releases are published, each with the digest of its files; `undefined` for no answer that can be read. The run's stop, which aborted the read, is thrown as it is. */
   readonly pins: () => Promise<ReleasePins | undefined>;
 }
 
@@ -44,7 +45,9 @@ async function readPins(reach: Reach): Promise<ReleasePins | undefined> {
     const text = await textUpTo(answer.body, MOST_PINS_BYTES);
 
     return text === undefined ? undefined : publishedPins(text);
-  } catch {
+  } catch (error) {
+    if (isCancel(error)) throw error;
+
     return undefined;
   }
 }
