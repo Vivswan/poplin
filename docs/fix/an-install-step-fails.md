@@ -170,9 +170,9 @@ Press Create Token, then Create Custom Token. For each row below, press Add more
 | Zone      | Workers Routes                                        | Edit      | sending the addresses to the Worker         |
 | Zone      | Zone Settings                                         | Read      | seeing whether the domain redirects already |
 
-Then finish the form as in the table of [step 3](../start/install.md#3-make-the-account-token).
+Then finish the form as in the table of [step 3](../start/install.md#3-make-the-account-token). [The two, side by side](../start/your-own/README.md#the-two-side-by-side) has the row each piece of your own leaves out.
 
-**Without a domain**, add the six Account rows, five with a bucket or a database of your own, four with both, and no Zone row, and finish the form as [its own table](../start/without-a-domain.md#the-account-token) has it.
+**Without a domain**, add the Account rows alone and no Zone row: [Without a domain](../start/without-a-domain.md#the-account-token) counts them, and says how its form is finished.
 
 ## No code arrives
 
