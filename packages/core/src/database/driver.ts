@@ -1,6 +1,9 @@
-// The one thing core asks of a SQLite database: run statements, in order, as one atomic unit, and say so when its day of free use is over. Every SQL text lives in core; a driver only carries it.
+// The one thing core asks of a SQLite database: run statements, in order, as one atomic unit, say so when its day of free use is over, and say what its host lets one piece of work ask of it.
+// Every SQL text lives in core; a driver only carries it.
 //
 // A batch that only reads says so, through `readBatch`: a server that gives each transaction a connection then takes no write lock for it, and two page lookups at once take no turns.
+
+import type { QueryBudget } from "../records/call-budget";
 
 /** The milliseconds of one day. */
 const DAY_MS = 86_400_000;
@@ -34,6 +37,9 @@ export interface BatchOptions {
 
 /** A SQLite database with foreign keys enforced. */
 export interface SqlDriver {
+  /** The most queries one request or one scheduled run may make, and the pool they draw on: the host's own for a database bound to the instance, the outside's for one reached by fetch. */
+  readonly budget: QueryBudget;
+
   /**
    * Run statements in order as one transaction: every one takes effect, or none does.
    *

@@ -20,7 +20,8 @@ import type { Site } from "../../records/site";
 import { mintSiteFolder } from "../../records/site";
 import { type ManifestFile, mintUploadId, parseUploadId, UPLOAD_ID, type Upload, type UploadId } from "../../records/upload";
 import { dayOf } from "../../records/views";
-import { type CallBudget, MAX_LIST_LIMIT, type ObjectStore, REMOVAL_CALLS_PER_PAGE } from "../../storage/storage";
+import { type StoreBudget, storeBudgetBeside } from "../../records/call-budget";
+import { MAX_LIST_LIMIT, type ObjectStore, REMOVAL_CALLS_PER_PAGE } from "../../storage/storage";
 import { abandonPublish } from "../publish/abandon-publish";
 import { checkCount, checkManifest, publishRules, refuseFull, roomUnder, type UploadLimits } from "../publish/begin-publish";
 import { cutTitle, defaultExpiry, MAX_TITLE_LENGTH } from "./changes";
@@ -31,7 +32,7 @@ import { reachSite } from "../access/reach";
 import { type Install, type Refused, refuse } from "../records";
 import { cleanupPages, discardUpload, isWithinReach, missingFiles, removeUploadFiles, uploadKey } from "../publish/uploads";
 
-/** The most calls to the database one request that copies makes, whoever asks, the host's start among them: six under the invocation's 50, the report's 40 and the 10 kept for an instance's start. A count that is off by a few still fits. */
+/** The most calls to the database one request that copies makes, whoever asks, the host's start among them: six under the host's 50 an invocation. It guards `asking`; the share of a pool a database reached by fetch keeps is `storeBudgetBeside`'s. */
 const DATABASE_BUDGET = 44;
 
 /** The most calls to the database a host makes of its own in a request that starts it, which any request of a copy may be. */
@@ -125,10 +126,11 @@ type StagedNow = Staged & { readonly fresh: boolean };
  * A copy of up to one list page of files is finished, and so listed again, in the call that copies its last file; a longer one is finished in a call of its own.
  *
  * @param files - how many files the copy holds
- * @param budget - the store's budget: the calls one request may make, and the pages the cleanup of a failed copy walks, at two calls a page
- * @returns under a budget of 250 calls and ten pages: 112 up to a thousand files, 113 up to two thousand, and one fewer for every two thousand more, 109 for ten thousand; under 40 calls and three pages: 14, 15, and 11
+ * @param budget - the store's budget beside the database's, as `storeBudgetBeside` gives it: the calls one request may make to the store, and the pages the cleanup of a failed copy walks, at two calls a page
+ * @returns under a budget of 250 calls and ten pages: 112 up to a thousand files, 113 up to two thousand, and one fewer for every two thousand more, 109 for ten thousand; under 40 calls and three pages: 14, 15, and 11;
+ *   under 30 calls and three pages: 9, 10, and 6
  */
-export function copiesPerCall(files: number, budget: CallBudget): number {
+export function copiesPerCall(files: number, budget: StoreBudget): number {
   const pages = Math.ceil(files / MAX_LIST_LIMIT) + SPARE_PAGES;
   const finishing = files > MAX_LIST_LIMIT ? 0 : pages;
 
@@ -354,7 +356,7 @@ async function stageCopy(
  */
 async function advanceCopy(install: Install, actor: Actor, staged: StagedNow): Promise<Copying | Duplicated | Refused<DuplicateCode>> {
   const { upload, missing } = staged;
-  const batch = missing.slice(0, copiesPerCall(upload.files, install.store.budget));
+  const batch = missing.slice(0, copiesPerCall(upload.files, storeBudgetBeside(install.store.budget, install.database.budget)));
 
   if (!(await copyFiles(install, upload, batch))) {
     await discardUpload(install, upload);

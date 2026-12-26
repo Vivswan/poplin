@@ -110,7 +110,7 @@ describe("removeFiles", () => {
       return deleteMany(keys, foreign);
     };
     for (const name of ["a", "b", "c", "d", "e"]) await store.write(`${FOLDER}/v1/${name}.html` as ObjectKey, new Uint8Array(1), { contentType: "text/html" });
-    const budgeted = new Proxy(store, { get: (target, name) => (name === "budget" ? { pool: "outside", request: 40, run: 40, removalPages: 2 } : Reflect.get(target, name)) });
+    const budgeted = new Proxy(store, { get: (target, name) => (name === "budget" ? { pool: "outside", request: 40, removalPages: 2 } : Reflect.get(target, name)) });
 
     const left = await removeFiles(budgeted, [`${FOLDER}/v1/`]);
 

@@ -6,7 +6,7 @@ import type { hc, InferRequestType } from "hono/client";
 import { INSTALL_OBJECTS } from "../../../../src/shared/install/install-objects";
 import { emptyAccount, TOKEN } from "../../install/support/fake-install";
 import { ADMIN, cloudflareOf, done, OWNER } from "./install";
-import { type Budget, type BudgetRow, endsLogins, get, type Measured, post, sessionOf, sql, type Stage, unmeasured } from "./budget-stage";
+import { type Budget, type BudgetRow, COPIED_WHOLE, endsLogins, finished, get, type Measured, post, sessionOf, sql, type Stage, unmeasured } from "./budget-stage";
 import { endedTokens, manyEntries, manyProblems, manySites, manyTokens, manyVisits, newLinks, siteId, siteWithFiles, tokenId, waitingLogins } from "./budget-seeds";
 import { OWN_KEY, ownRelease } from "./own-release";
 
@@ -54,9 +54,6 @@ const GRAPH = { sites: 50, days: 365, daily: 90 } as const;
 
 /** The logins of computers that may wait at one moment, all visitors together. */
 const MOST_WAITING = 50;
-
-/** The files one request of a copy copies, for a site of up to a thousand files. */
-const COPIED_AT_ONCE = 112;
 
 /** The label of the made-up site 1, as the dashboard's addresses name a site. */
 const LABEL = `site-1--${siteId(1)}`;
@@ -157,7 +154,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/update", {}, session);
     },
     status: 200,
-    budget: { queries: 5, reads: 0, writes: 0 },
+    budget: { queries: 5, reads: 0, writes: 0, web: 10 },
   },
   {
     group,
@@ -171,7 +168,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/update/check", {}, session);
     },
     status: 200,
-    budget: { queries: 3, written: 1, reads: 0, writes: 0 },
+    budget: { queries: 3, written: 1, reads: 0, writes: 0, web: 1 },
   },
   {
     group,
@@ -257,14 +254,14 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
   },
   {
     group,
-    name: "Sites screen: duplicate a site of 112 files, whole in one request",
+    name: "Sites screen: duplicate a site whole in one request, of as many files as one copies",
     route: "POST /data/sites/:site/duplicate",
     // Worst of a small copy: as many files as one request copies, so the same request stages the copy, copies every file, lists it again, and makes the site.
     arrange: async (stage) => {
-      await siteWithFiles(stage, COPIED_AT_ONCE);
+      await siteWithFiles(stage, COPIED_WHOLE[stage.placed]);
       const session = await sessionOf(stage);
 
-      return (measured) => post(measured, `/data/sites/${LABEL}/duplicate`, { name: "copy" }, session);
+      return async (measured) => finished(await post(measured, `/data/sites/${LABEL}/duplicate`, { name: "copy" }, session));
     },
     status: 200,
     budget: { queries: 9, reads: 112, writes: 114 },
@@ -408,7 +405,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/people/add", { login: "second@example.com" }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 6 },
   },
   {
     group,
@@ -423,7 +420,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/people/remove", { login: "second@example.com" }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 6 },
   },
   {
     group,
@@ -646,7 +643,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/settings", { texts: { outside_pages: "allowed", search_engines_allowed: "on" } }, session);
     },
     status: 200,
-    budget: { queries: 5, reads: 0, writes: 0 },
+    budget: { queries: 5, reads: 0, writes: 0, web: 4 },
   },
   {
     group,
@@ -660,7 +657,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/settings/sign-everyone-out", {}, session);
     },
     status: 200,
-    budget: { queries: 2, reads: 0, writes: 0 },
+    budget: { queries: 2, reads: 0, writes: 0, web: 3 },
   },
   {
     group,
@@ -689,7 +686,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/domain/check", { token: TOKEN }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 18 },
   },
   {
     group,
@@ -704,7 +701,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/domain/check", { unasked: true }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 17 },
   },
   {
     group,
@@ -718,7 +715,8 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/domain/repair", { token: TOKEN }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 47 },
+    known: "a repair puts the whole login back in one request, up to 47 requests to Cloudflare, past the outside's 40: the calls the day's first run makes too, tracked with it as task 48",
   },
   {
     group,

@@ -257,6 +257,7 @@ describe("LibsqlDriver", () => {
     const release = { version: "0.2.0", released: "2026-12-01", notes: "https://example.com/releases/tag/v0.2.0", schema: OWN_SCHEMA };
     let asking: Promise<unknown> | undefined;
     const racing: SqlDriver = {
+      budget: inner.budget,
       batch: (statements, options) => {
         if (asking === undefined && statements.length === 1 && statements[0]?.sql.includes('from "update_check"')) asking = world.install.database.keepUpdateCheck({ checked_at: world.clock.now, news: release });
 
@@ -283,6 +284,7 @@ describe("LibsqlDriver", () => {
     await migrate(inner, older, NOW);
     let read: Promise<Migrated> | undefined;
     const stepping: SqlDriver = {
+      budget: inner.budget,
       batch: (statements, options) => {
         const sent = inner.batch(statements, options);
         // The batch that applies a step holds its stamp, an INSERT, where a read of the ledger holds SELECT statements alone.

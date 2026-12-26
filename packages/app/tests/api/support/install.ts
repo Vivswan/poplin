@@ -5,6 +5,7 @@ import type { Install } from "@poplin/core/src/actions/records";
 import { mintToken } from "@poplin/core/src/auth/tokens";
 import type { Database } from "@poplin/core/src/database/database";
 import type { BatchOptions, SqlDriver, Statement, StatementResult } from "@poplin/core/src/database/driver";
+import type { QueryBudget } from "@poplin/core/src/records/call-budget";
 import { openDatabase } from "@poplin/core/src/database/open";
 import type { Jobs } from "@poplin/core/src/jobs/jobs";
 import { DEFAULT_PUBLIC_WORD } from "@poplin/core/src/names/marker";
@@ -91,11 +92,14 @@ export interface ApiInstall {
 
 /** A driver that counts the batches it passes on. */
 class CountingDriver implements SqlDriver {
+  readonly budget: QueryBudget;
+
   readonly #inner: SqlDriver;
 
   readonly #calls: { database: number };
 
   constructor(calls: { database: number }, inner: SqlDriver) {
+    this.budget = inner.budget;
     this.#calls = calls;
     this.#inner = inner;
   }

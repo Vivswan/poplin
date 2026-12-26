@@ -396,6 +396,7 @@ const DATABASE_ERROR = "the database answered an error";
  */
 function tokenFree(driver: LibsqlDriver): SqlDriver {
   return {
+    budget: driver.budget,
     batch: (statements, options) =>
       driver.batch(statements, options).catch((error: unknown) => {
         if (isCancel(error)) throw error;

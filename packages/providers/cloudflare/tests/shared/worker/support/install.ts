@@ -61,8 +61,14 @@ const SPENT = {
   write: "D1_ERROR: Your account has exceeded D1's free tier daily row write limit.",
 } as const;
 
+/** The statuses that send a client on to another address. */
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+/** How many times the runtime follows before it gives up: workerd refuses the twenty-first redirect. */
+const MOST_HOPS = 20;
+
 /** The project's website with no file that names the newest version, so no test asks the real one. */
-const NO_WEBSITE: Outside["latest"] = { fetch: async () => new Response("Not found\n", { status: 404 }) };
+export const NO_WEBSITE: Outside["latest"] = { fetch: async () => new Response("Not found\n", { status: 404 }) };
 
 /** One Worker instance. */
 export type Worker = ReturnType<typeof createWorker>;
@@ -131,16 +137,40 @@ export function cloudflareOf(account: Account, asked: Asked[]): NonNullable<Outs
 }
 
 /**
+ * The runtime's `fetch` follows a redirect, and Cloudflare counts each hop as a request: a stand-in answers as the server does, and the following is done here, so whatever counts the requests sees every hop.
+ *
+ * @throws {Error} the twenty-first redirect of one request, where workerd refuses too
+ */
+function following(send: Outside["latest"]["fetch"]): Outside["latest"]["fetch"] {
+  return async (address, init) => {
+    let at = address;
+    let answer = await send(at, init);
+    for (let hops = 0; REDIRECTS.has(answer.status); hops += 1) {
+      const location = answer.headers.get("location");
+      if (location === null) return answer;
+
+      if (hops === MOST_HOPS) throw new Error(`too many redirects from ${address}`);
+
+      at = new URL(location, at).href;
+      answer = await send(at, init);
+    }
+
+    return answer;
+  };
+}
+
+/**
  * Make one Worker instance of a world.
  *
  * @param cloudflare - what answers a repair's calls; left out, a call to Cloudflare fails the test
  * @param latest - what answers the day's question about the newest version; left out, a website that has no such file
  * @param bucket - what answers a bucket of the person's own; left out, the runtime's own fetch, which the tests' runtime refuses
+ * @param database - what answers a database of the person's own; left out, the same
  */
-export function instance(from: World, cloudflare?: Outside["cloudflare"], latest: Outside["latest"] = NO_WEBSITE, bucket?: Outside["bucket"]): Worker {
+export function instance(from: World, cloudflare?: Outside["cloudflare"], latest: Outside["latest"] = NO_WEBSITE, bucket?: Outside["bucket"], database?: Outside["database"]): Worker {
   const unasked: NonNullable<Outside["cloudflare"]> = async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in"));
 
-  return createWorker({ now: () => from.clock.now, fetch: from.certs.fetch, cloudflare: cloudflare ?? unasked, latest, bucket });
+  return createWorker({ now: () => from.clock.now, fetch: from.certs.fetch, cloudflare: cloudflare ?? unasked, latest: { ...latest, fetch: following(latest.fetch) }, bucket, database });
 }
 
 export async function ask(worker: Worker, url: string, init: RequestInit = {}, bindings: Bindings = BINDINGS): Promise<Response> {

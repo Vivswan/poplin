@@ -15,6 +15,12 @@ const OWN_BINDINGS = ["SITES", "DB", "JOBS", "MINUTE_LIMITS", "WORKER_NAME", "AC
 /** The observability of a Worker whose logs are kept, as an install's first upload states it. */
 const KEPT = { enabled: true, head_sampling_rate: 1, logs: { enabled: true, invocation_logs: false } };
 
+/** The part of a release's download address that GitHub answers with a redirect to the assets' host. */
+const DOWNLOADS = "/releases/download/";
+
+/** Where the redirect sends the client for the bytes, as GitHub's assets host does. */
+const ASSETS_HOST = "https://release-assets.example.com";
+
 /** The built module of the release, as any text. */
 const MODULE = "export default {};\n";
 
@@ -105,8 +111,12 @@ export async function ownRelease(version: string): Promise<OwnRelease> {
     upload: { kept: OWN_BINDINGS.filter((name) => name !== "MINUTE_LIMITS"), observability: KEPT, module: MODULE, map: true },
     observability: () => worker.observability,
     latest: {
+      // A release's files are answered as GitHub answers them: the download address sends the client on to the assets' host, where the bytes are.
       fetch: async (address) => {
-        const file = published[address.slice(address.lastIndexOf("/") + 1)];
+        const name = address.slice(address.lastIndexOf("/") + 1);
+        if (address.includes(DOWNLOADS)) return Response.redirect(`${ASSETS_HOST}/${name}`, 302);
+
+        const file = published[name];
 
         return file === undefined ? new Response("no such file", { status: 404 }) : new Response(file);
       },

@@ -3,6 +3,7 @@
 // A change is one batch: the statement that changes a row carries its own condition, and each statement after it runs only when the one before it changed a row.
 // So a change and its audit entry are kept together or not at all, and nothing is decided from an earlier read.
 
+import type { QueryBudget } from "../records/call-budget";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, notExists, or, type SQL, sql as fragment } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import * as v from "valibot";
@@ -410,6 +411,8 @@ function requestsIn(result: StatementResult | undefined): number {
 
 /** Core's database over any SQLite a driver reaches: the host's own in an install, `bun:sqlite` in the tests. */
 export class SqlDatabase implements Database {
+  readonly budget: QueryBudget;
+
   readonly #driver: SqlDriver;
 
   readonly #mintId: () => SiteId;
@@ -419,6 +422,7 @@ export class SqlDatabase implements Database {
    * @param mintId - makes a candidate site id; the default draws 12 random base36 characters
    */
   constructor(driver: SqlDriver, mintId: () => SiteId = mintSiteId) {
+    this.budget = driver.budget;
     this.#driver = driver;
     this.#mintId = mintId;
   }

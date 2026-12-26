@@ -6,6 +6,7 @@
 // A number is bound as a real one. Every number core binds here is stored into a column of whole numbers, which takes it as one.
 
 import type { SqlDriver, SqlValue, Statement, StatementResult } from "@poplin/core/src/database/driver";
+import { HOST_QUERY_BUDGET } from "@poplin/core/src/records/call-budget";
 import { BaseDatabase } from "cloudflare/resources/d1/database/database";
 import { type CloudflareFailure, type Connection, callCloudflare } from "../install/client";
 import { allowanceSpent } from "./allowance";
@@ -79,6 +80,8 @@ function joined(statements: readonly Statement[]): { readonly sql: string; reado
  */
 export function apiDriver(connection: Connection, asked: Asked): SqlDriver {
   return {
+    // The database is D1, and a command runs in no invocation: its lines are the host's.
+    budget: HOST_QUERY_BUDGET,
     async batch(statements): Promise<readonly StatementResult[]> {
       if (statements.length === 0) return [];
 

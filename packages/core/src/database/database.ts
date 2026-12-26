@@ -5,6 +5,7 @@
 // An implementation keeps these rules itself, whatever it stores records in: a site always holds its live version, no two sites share a folder,
 // and no site's public name is any site's id. The cases every implementation runs are in `tests/database/support/database-contract.ts`.
 
+import type { QueryBudget } from "../records/call-budget";
 import type { ComputerLogin, LoginId, PendingLogin, UserCode } from "../auth/computer-logins";
 import type { Login } from "../auth/logins";
 import type { EndedToken, TokenExpiry, TokenId, TokenRecord } from "../auth/tokens";
@@ -533,6 +534,9 @@ export interface TokenStates {
 
 /** The one doorway to stored sites, tokens, pending logins, settings, the visitor key, the audit log, and the request counts of the last year. */
 export interface Database {
+  /** The most queries one request or one scheduled run may make, and the pool they draw on, as the driver declares them. */
+  readonly budget: QueryBudget;
+
   /** The site with this id, in the trash or not. */
   getSite(id: SiteId): Promise<Site | undefined>;
 

@@ -1,4 +1,4 @@
-// The database and the bucket bindings with every call told to a tally, counted the way Cloudflare counts them against a plan.
+// The database and the bucket bindings with every call told to a tally, counted the way Cloudflare counts them against a plan; the requests to the outside are told to it by the stage.
 //
 // D1's limits page: "a db.batch() call counts as a single query against it, not one query per statement." So a batch is one query here, whatever it holds.
 // The rows are the ones D1 bills: `rows_read` and `rows_written` of every statement's `meta`, which is what a day's free allowance is counted in.
@@ -14,7 +14,7 @@ import { BINDINGS } from "./install";
 /** The tally each call of the bucket is added to, by the call's name. A call that is none of these is added to none: the product makes no other. */
 const BUCKET_CALLS: Readonly<Record<string, "gets" | "heads" | "puts" | "lists" | "deletes">> = { get: "gets", head: "heads", put: "puts", list: "lists", delete: "deletes" };
 
-/** What the database and the bucket were asked since a tally was last emptied. */
+/** What the database, the bucket, and the outside were asked since a tally was last emptied. */
 export interface Tally {
   /** The queries as D1 counts them against one invocation: a batch is one. */
   queries: number;
@@ -42,11 +42,14 @@ export interface Tally {
 
   /** The removals from the bucket, up to a thousand keys each. */
   deletes: number;
+
+  /** The requests to the outside past the two services: Cloudflare's API, and the website with a release's files. The keys Access signs with, kept an hour once fetched, are left out: a row measures its own request. */
+  web: number;
 }
 
 /** A tally of nothing. */
 export function emptyTally(): Tally {
-  return { queries: 0, read: 0, written: 0, bound: 0, gets: 0, heads: 0, puts: 0, lists: 0, deletes: 0 };
+  return { queries: 0, read: 0, written: 0, bound: 0, gets: 0, heads: 0, puts: 0, lists: 0, deletes: 0, web: 0 };
 }
 
 /** Add what one answer of the database says of itself to a tally. An answer that is no list of results says nothing of its rows. */

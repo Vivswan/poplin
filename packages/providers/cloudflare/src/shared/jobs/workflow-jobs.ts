@@ -59,7 +59,7 @@ function instanceOf(binding: Workflow<Job>, job: Job, round: number): Promise<Wo
 /**
  * Find the last round of a job's chain: Cloudflare holds an instance under the id of every round up to it, and under no later one.
  *
- * The round read doubles until one is missing, then halves between the last held and the first missing: a chain of three instances takes four readings, and no chain more than nineteen.
+ * The round read doubles until one is missing, then halves between the last held and the first missing: a chain of three instances takes four readings, and no chain more than twenty-one.
  *
  * @returns the last round, 0 for a job with no instance, and the instances read on the way, by round
  */

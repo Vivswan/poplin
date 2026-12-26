@@ -9,7 +9,6 @@ import {
   type ForeignKey,
   HashMismatch,
   type HeadResult,
-  HOST_STORE_BUDGET,
   type ListCursor,
   type ListOptions,
   type ListPage,
@@ -24,6 +23,7 @@ import {
   type WriteBody,
   type WriteOptions,
 } from "@poplin/core/src/storage/storage";
+import { HOST_STORE_BUDGET } from "@poplin/core/src/records/call-budget";
 import { base64ToUint8Array, uint8ArrayToBase64, uint8ArrayToHex } from "uint8array-extras";
 
 /** The most keys one R2 delete call takes. */

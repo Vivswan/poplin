@@ -6,7 +6,8 @@ import { type Actor, mayReachSite } from "../../auth/scopes";
 import { COUNT, MOMENT, POSITIVE } from "../../records/fields";
 import { type ManifestFile, UPLOAD_ID, UPLOAD_STATE, type Upload } from "../../records/upload";
 import { contentsOf, type VersionContents } from "../../records/version-contents";
-import { type CallBudget, MAX_KEY_BYTES, MAX_LIST_LIMIT, type ObjectStore } from "../../storage/storage";
+import type { StoreBudget } from "../../records/call-budget";
+import { MAX_KEY_BYTES, MAX_LIST_LIMIT, type ObjectStore } from "../../storage/storage";
 import { TICKET, TICKETS_PER_CALL, type Ticket, type Tickets } from "../../storage/tickets";
 import { fileKey, removeFiles, sitePrefix, versionPrefix } from "../sites/files";
 import type { Install } from "../records";
@@ -56,7 +57,7 @@ export function uploadObject(upload: Upload): UploadObject {
  * The list pages one removal of an upload's files, or of a finished upload's dropped versions, walks: what the store's budget gives a removal, up to ten.
  * The scheduled sweep counts a step's removals by the budget's figure, so a cleanup never walks past it; a copy reserves two calls a page for the cleanup of one that fails.
  */
-export function cleanupPages(budget: CallBudget): number {
+export function cleanupPages(budget: StoreBudget): number {
   return Math.min(MOST_CLEANUP_PAGES, budget.removalPages);
 }
 

@@ -13,6 +13,7 @@
 // The server gives every stream a connection of its own (hrana/http/stream.rs of libsql-server) and runs the database in WAL mode, so a DEFERRED transaction that only reads goes on beside an
 // open write and never waits for the write lock. It refuses `PRAGMA query_only` with a value (query_analysis.rs), so a batch cannot turn query_only on for its connection: core checks the mark first.
 
+import { OUTSIDE_QUERY_BUDGET } from "../../records/call-budget";
 import type { BatchOptions, SqlDriver, Statement, StatementResult } from "../driver";
 import { type Condition, type Outcome, type Pipeline, readAnswer, type Step, toWireStatement } from "./wire";
 
@@ -128,8 +129,13 @@ function resultsOf(count: number, steps: readonly Outcome[]): StatementResult[] 
   return steps.slice(1, count + 1).map(ranResult);
 }
 
-/** A libSQL server behind core's driver interface: every batch one request and one transaction, over the `fetch` given. A server of one's own has no day's free allowance, so `AllowanceSpent` is never thrown and no rows read or written are kept. */
+/**
+ * A libSQL server behind core's driver interface: every batch one request and one transaction, over the `fetch` given, so its queries draw on the outside's pool.
+ * A server of one's own has no day's free allowance, so `AllowanceSpent` is never thrown and no rows read or written are kept.
+ */
 export class LibsqlDriver implements SqlDriver {
+  readonly budget = OUTSIDE_QUERY_BUDGET;
+
   readonly #pipeline: string;
 
   readonly #headers: Readonly<Record<string, string>>;

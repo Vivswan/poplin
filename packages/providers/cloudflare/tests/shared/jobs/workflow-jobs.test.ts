@@ -1,6 +1,6 @@
 // The jobs of an install on a Workflow stood in for: a round's start whose answer was lost, and a stop, which finds the chain's end among the ids in a few readings and ends the instances that still run from the end.
-// A stop reads at most 21 ids: ten doubling from the first round to the 512th, nine halving from there to the end, and two of the instances before the end that the halving did not visit; with three statuses and two endings, 26 calls.
-// Drift: a stop that read the chain from its first round would make 1,824 calls over the longest chain, 911 ids, 911 statuses, and two endings, in one request:
+// A stop reads at most 22 ids: eleven doubling from the first round to the 1,024th, nine halving from there to the end, and two of the instances before the end that the halving did not visit; with three statuses and two endings, 27 calls.
+// Drift: a stop that read the chain from its first round would make 3,338 calls over the longest chain, 1,668 ids, 1,668 statuses, and two endings, in one request:
 // past the thousand calls one invocation may make to Cloudflare's services, and that beside the request's own.
 
 import type { Job } from "@poplin/core/src/jobs/jobs";
@@ -22,18 +22,18 @@ const LEFT_FOR_A_STOP = CLOUDFLARE_FREE.serviceCallsAnInvocation.most - CEILINGS
 /** The last round a job may have, and the one in the middle of them. */
 const [LAST, MIDDLE] = [mostRounds(), Math.ceil(mostRounds() / 2)];
 
-/** The chain of 533 instances, whose end the halving reaches from above: the two before it are read in the walk back. */
-const UNVISITED = 533;
+/** The chain of 512 instances, whose end the doubling lands on and the halving never reaches from above: the two before it are read in the walk back. */
+const UNVISITED = 512;
 
-/** The chains a stop meets, each with what the stop asks of the Workflow (ids read, statuses, rounds to end, last first); the rows read from `mostRounds()` pin their counts at its 911, the cost page's figure, so a budget that moves it moves them. */
+/** The chains a stop meets, each with what the stop asks of the Workflow (ids read, statuses, rounds to end, last first); the rows read from `mostRounds()` pin their counts at its 1,668, the cost page's figure, so a budget that moves it moves them. */
 const CHAINS: readonly (readonly [what: string, chain: Chain, asked: Asked])[] = [
   ["a chain of one instance, which runs", { length: 1, running: [1], refusing: [] }, { ids: 2, statuses: 1, endings: [1] }],
   ["a chain of three in a handoff: the second starting the third, both running, and the third ending before it is ended", { length: 3, running: [2, 3], refusing: [3] }, { ids: 4, statuses: 3, endings: [3, 2] }],
   ["a chain of three whose every instance has ended", { length: 3, running: [], refusing: [] }, { ids: 4, statuses: 1, endings: [] }],
   ["a chain of three whose first waits to start the second again, behind the second, which has ended, and the third, which runs", { length: 3, running: [1, 3], refusing: [] }, { ids: 4, statuses: 2, endings: [3] }],
-  ["a chain ending in the middle of the rounds a job may have, its last two running", { length: MIDDLE, running: [MIDDLE - 1, MIDDLE], refusing: [] }, { ids: 20, statuses: 3, endings: [MIDDLE, MIDDLE - 1] }],
-  ["the chain that takes the most readings, its last two running", { length: UNVISITED, running: [UNVISITED - 1, UNVISITED], refusing: [] }, { ids: 21, statuses: 3, endings: [UNVISITED, UNVISITED - 1] }],
-  ["the longest chain a job may have, its last two running", { length: LAST, running: [LAST - 1, LAST], refusing: [] }, { ids: 20, statuses: 3, endings: [LAST, LAST - 1] }],
+  ["a chain ending in the middle of the rounds a job may have, its last two running", { length: MIDDLE, running: [MIDDLE - 1, MIDDLE], refusing: [] }, { ids: 21, statuses: 3, endings: [MIDDLE, MIDDLE - 1] }],
+  ["the chain that takes the most readings, its last two running", { length: UNVISITED, running: [UNVISITED - 1, UNVISITED], refusing: [] }, { ids: 22, statuses: 3, endings: [UNVISITED, UNVISITED - 1] }],
+  ["the longest chain a job may have, its last two running", { length: LAST, running: [LAST - 1, LAST], refusing: [] }, { ids: 21, statuses: 3, endings: [LAST, LAST - 1] }],
   ["a job with no instance", { length: 0, running: [], refusing: [] }, { ids: 1, statuses: 0, endings: [] }],
 ];
 

@@ -72,7 +72,7 @@ jobs:
   #
   #   every run        the job's summary: the standing, one row a ceiling, then every table; and the `free-plan-budget` artifact: every row as JSON
   #   a pull request   the summary and an annotation lead with what the change did to the costs, against the newest green run on main;
-  #                    one comment holds the same report as the summary, and each push writes it again in place
+  #                    one comment holds the report without the summary's folded tables of every row, and each push writes it again in place
   budget:
     name: free-plan budget
     permissions:
