@@ -38,13 +38,13 @@ interface ListedFolder {
   /** A page that was answered, as every result of an action says. */
   readonly ok: true;
 
-  /** The folders right in the folder, each by its path in the version. */
+  /** The folders right in the folder, each by its path in the version, which `folder` takes to open it. */
   readonly folders: readonly string[];
 
   /** The files right in the folder, each by its path in the version, with its length in bytes. */
   readonly files: readonly { readonly path: string; readonly size: number }[];
 
-  /** How many objects right in the folder the page leaves out: ones under keys no publish writes, which a console or another tool put there. */
+  /** How many objects and folders right in the folder the page leaves out, their keys refused by the key rules: a folder counts once, however many keys it holds. */
   readonly foreign: number;
 
   /** What `cursor` takes to get the following page of this very listing; absent on the last. */
@@ -100,17 +100,29 @@ export function sitePrefix(folder: SiteFolder): string {
 }
 
 /**
- * The prefix of everything in one folder of a version: the key a file at the folder's path would have, and the separator after it, so no folder reaches outside its version.
+ * The key a folder of a version has: the prefix of everything in it, less the separator after it. This is the one rule that says whether a path names a folder, for one a caller asks for and for one a bucket names alike.
+ *
+ * @param top - the version's own prefix
+ * @param folder - the folder's path in the version; the empty one a bucket names for a doubled slash right under the top breaks the empty-segment rule here, where `folderPrefix` reads it as the top a caller left out
+ * @param keyBytes - the longest key the store takes, `store.keyBytes`; the separator's byte is kept out of the key's share, so the prefix fits a key, as a console's marker for the folder is one
+ * @returns the key, or the key rule the path breaks
+ */
+function folderKey(top: string, folder: string, keyBytes: number): CheckedKey {
+  return keyUnder(top, folder, keyBytes - SEPARATOR.length);
+}
+
+/**
+ * The prefix of everything in one folder of a version: the folder's key and the separator after it, so no folder reaches outside its version.
  *
  * @param top - the version's own prefix
  * @param folder - the folder's path in the version; empty for the version's top
- * @param keyBytes - the longest key the store takes, `store.keyBytes`; the separator's byte is kept out of the key's share, so the prefix fits a key, as a console's marker for the folder is one
+ * @param keyBytes - the longest key the store takes, `store.keyBytes`
  * @returns the prefix, or `undefined` for a path no file can lie under
  */
 function folderPrefix(top: string, folder: string, keyBytes: number): string | undefined {
   if (folder === "") return top;
 
-  const key = keyUnder(top, folder, keyBytes - SEPARATOR.length);
+  const key = folderKey(top, folder, keyBytes);
 
   return key.ok ? `${key.key}${SEPARATOR}` : undefined;
 }
@@ -126,10 +138,10 @@ async function listingMark(prefix: string): Promise<string> {
 
 /**
  * List one page of what one folder of a kept version of a site holds, from the store: one listing a call, of that folder alone and of nothing inside its folders.
- *
  * @param request - `site` is a reference to the site and `version` one of its kept versions; `folder` is the folder's path in the version, segments joined by `/`, and the version's top when left out;
  *   `limit` is 1 to 1000, of folders and files together; `cursor` is the `next` of the page before, of the same site, version, and folder
- * @returns the page, for the site's owner or an admin; a folder the version does not hold has neither folders nor files. An object right in the folder under a key no publish writes is counted in `foreign` and shown nowhere.
+ * @returns the page, for the site's owner or an admin; a folder the version does not hold has neither folders nor files.
+ *   An object right in the folder under a key no publish writes, or a folder whose own path breaks a key rule, is counted in `foreign` and shown nowhere.
  *   `no_such_version` for a version the site does not keep, or `bad_argument` naming the key that was refused: `folder` for a path no file can lie under,
  *   and `cursor` for one without this listing's mark, or with nothing after it: the `next` of another folder, of another version, or of the files before an import stored them anew. What follows the mark is the store's to judge
  * @throws {Error} the store failed, or refused the cursor
@@ -161,10 +173,13 @@ export async function listFolder(
 
   const paging = cursor === undefined ? {} : { cursor: continued as ListCursor };
   const page = await install.store.list({ prefix, limit, shallow: true, ...paging });
+  const named = page.folders.map((held) => held.slice(top.length, -SEPARATOR.length));
+  // A bucket names a folder after any key under it, a Windows path written past the store among them: one the key rules refuse counts once among the foreign, however many keys it holds.
+  const folders = named.filter((path) => folderKey(top, path, install.store.keyBytes).ok);
   const listed = {
-    folders: page.folders.map((held) => held.slice(top.length, -SEPARATOR.length)),
+    folders,
     files: page.objects.map((object) => ({ path: object.key.slice(top.length), size: object.size })),
-    foreign: page.foreign.length,
+    foreign: page.foreign.length + named.length - folders.length,
     total: kept.files,
   };
   if (!page.more) return { ok: true, ...listed };
