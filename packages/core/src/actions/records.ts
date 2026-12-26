@@ -48,6 +48,19 @@ export interface Refused<Code extends string> {
 }
 
 /**
+ * What a `not_found` is about beside a site: an upload that ran out or was given up, a file's path a version or an upload does not hold, or a route the API has none at.
+ * Words for each are owed wherever a refusal is worded, and a thing with none does not compile.
+ * The CLI's own `not_found` about a URL that is no site's is of no kind here: it is made on the client with the URL in words, never by the install.
+ */
+export type NotFoundAbout = "upload" | "path" | "route";
+
+/**
+ * What a code is about: for `not_found`, one of the things it is made about; for every other code, the argument, the limit, or the path in words.
+ * A union of codes with `not_found` among them is about anything in words, as its other members are: the guard holds where a maker names its code, and every maker does.
+ */
+export type AboutOf<Code extends string> = Code extends "not_found" ? NotFoundAbout : string;
+
+/**
  * How a change is asked for. With `dry_run` the action reads what it would read, judges as it would judge, and answers what the change would come to: it writes no row, no file, and no audit entry.
  */
 export type Rehearsal = v.InferInput<typeof REHEARSAL>;
@@ -64,9 +77,9 @@ export async function settingsOf(install: Pick<Install, "database" | "knownSetti
 /**
  * Build a refusal.
  *
- * @param about - the argument, the limit, or the path the code is about
+ * @param about - the argument, the limit, or the path the code is about; for `not_found`, the thing that is missing
  */
-export function refuse<Code extends string>(code: Code, about?: string): Refused<Code> {
+export function refuse<Code extends string>(code: Code, about?: AboutOf<Code>): Refused<Code> {
   if (about === undefined) return { ok: false, code };
 
   return { ok: false, code, about };

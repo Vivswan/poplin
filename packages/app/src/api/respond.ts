@@ -1,6 +1,6 @@
 // The one form every answer of the API takes: the JSON of a done action, or the error object with the HTTP status of its code.
 
-import type { Refused } from "@poplin/core/src/actions/records";
+import type { AboutOf, Refused } from "@poplin/core/src/actions/records";
 import { type AllowanceSpent, secondsToNextDay } from "@poplin/core/src/database/driver";
 import { type ApiError, STORED_TYPE_HEADER } from "@poplin/core/src/api/routes";
 import type { TypedResponse } from "hono";
@@ -143,10 +143,11 @@ function json(status: number, body: unknown, extra: Readonly<Record<string, stri
 /**
  * Build the response of a refusal.
  *
- * @param about - the argument, the limit, or the path the code is about, as the action named it; one that holds a token or a login's secret is left out, since a caller may have sent one where a name goes
+ * @param about - the argument, the limit, or the path the code is about, as the action named it, and for `not_found` the thing that is missing;
+ *   one that holds a token or a login's secret is left out, since a caller may have sent one where a name goes
  * @param headers - headers to send beside the fixed ones, such as `Allow`
  */
-export function refusal(code: Code, about?: string, headers?: Readonly<Record<string, string>>): Refusal {
+export function refusal<Refusing extends Code>(code: Refusing, about?: AboutOf<Refusing>, headers?: Readonly<Record<string, string>>): Refusal {
   const named = about !== undefined && !TOKEN_SHAPE.test(about);
   const error: ApiError["error"] = named ? { code, message: MESSAGES[code], about } : { code, message: MESSAGES[code] };
 
