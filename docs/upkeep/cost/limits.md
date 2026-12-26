@@ -76,7 +76,7 @@ A finish, a look at an upload, a delete, a copy, and a backup's list of files ea
 
 On a bucket of your own the same counts stand against your provider's price per request, where it has one, in place of a free amount: `max_storage_writes_per_day` then protects against a bill for what poplin asks, and caps nothing the provider keeps of its own: [What you need](../../start/your-own/bucket.md#what-you-need).
 
-The storage warnings of Settings that name a free amount, All sites together, One site, Files per day, Storage writes per day, and the storage reads under Requests per day, are not shown there. [What it costs](../../start/your-own/bucket.md#what-it-costs) has each provider.
+The storage warnings of Settings that name a free amount, All sites together, One site, Files per day, Storage writes per day, and the storage reads under Requests per day, are not shown there. [What each provider bills](what-can-cost-money.md#what-each-provider-bills) has each provider.
 
 ## Cloudflare's limit and poplin's own
 
