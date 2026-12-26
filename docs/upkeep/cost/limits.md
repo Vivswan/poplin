@@ -80,7 +80,7 @@ The storage warnings of Settings that name a free amount, All sites together, On
 
 ## Cloudflare's limit and poplin's own
 
-Cloudflare's free plan limits what one request, one run of the background work, and one day may ask of the database and the storage, and what the database may hold. Under most of those limits poplin draws a line of its own.
+Cloudflare's free plan limits what one request, one run of [the sweep](../../about/how-it-is-built.md#the-sweep), and one day may ask of the database and the storage, and what the database may hold. Under most of those limits poplin draws a line of its own.
 
 | What is counted | Cloudflare's limit | poplin's own limit |
 | --- | --- | --- |

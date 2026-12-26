@@ -92,7 +92,7 @@ Linux:    open a new window of the program named Terminal
 
 A key your provider shows once, as Backblaze B2 does, is the same: keep its page open through both runs too.
 
-**The login of step 4** is the last question of step 3e. On the page `Approve this login?`, choose Admin under Can change, on a machine of your own: [Access](../dashboard/access.md#this-machine) says what each choice gives. The agent uses that login.
+**The login of step 4** is the last question of step 3e. On the page `Approve this login?`, choose Admin under Can change, on a machine of your own: [Tokens](../dashboard/access.md#tokens) says what each choice gives. The agent uses that login.
 
 **The run's last lines** name the same line, `npx skills add Vivswan/poplin`. If you installed the skill yourself, it is done. If you pasted the first line instead, the agent of this chat has read the skill, and the line installs it for a later chat.
 

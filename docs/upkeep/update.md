@@ -65,11 +65,12 @@ Updated the install from 0.3.0 to 0.3.1
 | the Worker's log settings                              | the upload states them again: the release's, or else the Worker's own |
 | the schedule of the sweep                              | written only when the release's differs                          |
 
-**The login after an update.** Within half an hour the install checks its login with the kept key, as it does once a day. Where the new version expects another login than the one before, it writes it, and Activity says what it wrote.
+**The login after an update.** On the schedule of [the sweep](../about/how-it-is-built.md#the-sweep), the install checks its login with the kept key after an update. Where the new version expects another login than the one before, it writes it, and Activity says what it wrote.
 
 | The install finds                                         | It answers            | Changed |
 | --------------------------------------------------------- | --------------------- | ------- |
 | no release above the running version, or `--to` the version it runs | `no_update` | nothing |
+| a version asked for by name, above the running one or [the version before](#go-back), that the website publishes no built files for | `release_refused`, about a release that is not published | nothing: the dashboard says `No built files are published for that version, so poplin cannot take it by itself. Nothing was changed.`, and `poplin update` with no `--to` takes the newest |
 | a start in the same minute                                | `too_many_requests`   | nothing |
 | a key Cloudflare no longer takes, or none                 | `key_refused`, `no_key` | nothing |
 | a key made before poplin could update itself              | `lacks_right`, about `Workers Scripts Write` | nothing |

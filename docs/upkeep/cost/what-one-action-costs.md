@@ -30,8 +30,8 @@ What Cloudflare's free plan and poplin's own line allow a request, a run, and a 
 - **A publish** is three requests: its start, its one file, its finish. One of more than 100 files adds a request for every 100 files, which reads 2 rows and writes none.
 - **With the upload key**, past [the first minutes of a new one](../../about/security.md#the-upload-key), or a bucket of your own that takes an upload's files straight, a file is no request to the install: [A publish spends requests too](limits.md#what-is-capped-or-protected) has the count.
 - **The bucket's writes stay the same** either way, and the read before each write goes.
-- **On a bucket of your own** the table does not hold: each call to the bucket is one of the 50 the free plan allows a request or a run, poplin's line 40: [Cloudflare's limit and poplin's own](limits.md#cloudflares-limit-and-poplins-own).
-- **A database of your own draws on the same 50**: each query is one of them, and with both a request keeps 10 calls for the database and 30 for the bucket.
+- **On a bucket of your own** the table does not hold: each call to the bucket draws on the smaller pool of calls to another service: [Cloudflare's limit and poplin's own](limits.md#cloudflares-limit-and-poplins-own) has the figures.
+- **A database of your own draws on the same pool**: each query is one call of it, and with both a request shares the pool between the two, as that section says.
 - **The bytes a read of your bucket returns** are egress at your provider.
 - **A copy** of up to 112 files is one request, on R2. A larger one goes on in rounds, each with a read and a write for every file it copies and a listing for every 1,000 files of the site.
 - **On a bucket of your own the first request copies fewer**: 14 files of a site of up to a thousand, 15 up to two thousand, 11 at ten thousand, and the job takes the rest; beside a database of your own, 9, 10, and 6. A copy of 15 files, one request on R2, takes one instance of the Workflow there.
@@ -40,7 +40,7 @@ What Cloudflare's free plan and poplin's own line allow a request, a run, and a 
 - **The day's count** is written for every request of a day's first 2,000, then for 1 in 2, then 1 in 3, and so on down to 1 in 50 from 98,000 on. A request that is not counted writes no row, and is 1 query on a Worker that served the site a moment before.
 - **The storage** is read once for a page view. A path that names no file reads it up to 3 times.
 - **A Worker that starts** with a request asks 2 queries more for it.
-- **The clean-up**, every 15 minutes, removes at most 100 Activity entries and 25 ended tokens that are over 90 days old: 125 rows written. With none that old it writes no row. A run moves to the trash or removes for good at most 15 sites: a site removed for good writes about 11 rows, so a run that finds a full trash writes 168.
+- **One run of [the sweep](../../about/how-it-is-built.md#the-sweep)** removes at most 100 Activity entries and 25 ended tokens that are over 90 days old: 125 rows written. With none that old it writes no row. A run moves to the trash or removes for good at most 15 sites: a site removed for good writes about 11 rows, so a run that finds a full trash writes 168.
 - **The Usage screen** reads the most rows when its graph shows 90 days of 50 sites: a row for each day of each site. A longer stretch is drawn week by week and reads one row a week of each site, so a year of 50 sites reads 3,012 rows.
 - **The Activity screen** reads the most rows when it is narrowed to a site or a kind: it then looks at up to 5,000 entries.
 

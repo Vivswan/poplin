@@ -142,7 +142,7 @@ Under a domain, five rows stand in place of `Forwarder`: `Worker route`, `DNS re
 
 A `Certificate alert` row follows `Budget alert`, for an install that has that alert. A `Bot settings` row says what stays there. A run under a domain removes 18 resource types at most.
 
-The `Login method` row is of both kinds: the three login methods are [the account's, not the install's](../start/install.md#4-read-what-it-made), and another application of the account may use them, so an uninstall leaves them. To remove them, open Zero Trust at Cloudflare.
+The `Login method` row is of both kinds: the three login methods are [the account's, not the install's](../start/install.md#4-read-what-it-made), so an uninstall leaves them. To remove them, open Zero Trust at Cloudflare.
 
 A rule set is Cloudflare's holder for rules of one kind. One that poplin made goes once no rule but poplin's is in it. One of the domain's own, which poplin only added a rule to, stays and has no row.
 
@@ -367,7 +367,7 @@ npx poplin uninstall cloudflare --no-domain --confirm poplin.your-name.workers.d
 | --------- | ----------------------------------------------------------------------------- |
 | 0         | removed; or a dry run that is ready                                           |
 | 1         | nothing was removed, or not all of it                                         |
-| 2         | the line is written wrong, or an answer is missing in a run that asks nothing, as [Every answer as an option](../start/options.md) has it for the install |
+| 2         | the line is written wrong, or an answer is missing in a run that asks nothing, as [Exit codes](../start/options.md#exit-codes) has it for the install |
 | 5         | Cloudflare gave no answer: the first of the install's cases there                |
 
 ## By hand, at Cloudflare
@@ -406,7 +406,7 @@ Write down the install's own folders under it too, from a dry run with `--keep-d
 - **The second application** lets `/api` pass the login. It has a policy of its own.
 - **A policy** goes after the application that uses it.
 - **The Workflow** stays when the Worker is deleted, so it is a row of its own. It runs the copy of a large site, and holds no site's files.
-- **The Worker** takes its values, its 15-minute timer, and its `workers.dev` address with it.
+- **The Worker** takes its values, the schedule of [the sweep](../about/how-it-is-built.md#the-sweep), and its `workers.dev` address with it.
 - **Without a domain** the first five rows do not exist. Two more Workers do, `poplin-sites` and `poplin-private`: delete them under Workers & Pages, before the Worker `poplin`.
 - **The bucket**, with R2, holds every site's files. If Cloudflare asks for an empty bucket, empty it there, then delete it. With a bucket of your own, nothing of the files is at Cloudflare.
 - **The database**, with D1, holds every record. With a database of your own, nothing of the records is at Cloudflare.

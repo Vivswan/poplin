@@ -140,9 +140,9 @@ A repair takes no newer release, whatever `auto_update` says: where one is out, 
 
 **To look first**, add `--dry-run`: it lists the same rows as `would create` and `unchanged`, and changes nothing. Its last line starts `A run would` and counts what a run would create or update, or says `The install needs no repair`; it starts `A run would be incomplete` where a run would be stopped, and exits as the run would, as far as a read can see: [the dry run](../start/install.md#check-first-the-dry-run).
 
-On an install with a bucket of your own, a repair with `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` set for that one run proves the new key on the bucket first, then replaces the Worker's: [The storage key](../about/security.md#the-storage-key) has the probe, the dry run's words, and the object it may name.
+On an install with a bucket of your own, a repair with `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` set for that one run replaces the Worker's key: [The storage key](../about/security.md#the-storage-key) has the run.
 
-On an install with a database of your own, a repair needs the database's token, since the Worker's secret cannot be read back: at its question, or in `POPLIN_DATABASE_TOKEN`. With the variable set, it proves the new token on the server first, then replaces the Worker's: [The database token](../about/security.md#the-database-token) has the probe and the dry run's words.
+On an install with a database of your own, a repair needs the database's token, since the Worker's secret cannot be read back: at its question, or in `POPLIN_DATABASE_TOKEN`. With the variable set it replaces the Worker's: [The database token](../about/security.md#the-database-token) has the run.
 
 The row `Database token` says `DATABASE_TOKEN`: `created` where the Worker held none and the variable gave one, `updated` where the variable's replaced the Worker's, and `unchanged` where the Worker holds its secret and the question's token read the records. A Worker that holds none, with the token from the question alone, says `blocked`, with `DATABASE_TOKEN: set POPLIN_DATABASE_TOKEN, and run the repair again`.
 
@@ -232,4 +232,4 @@ Do not type an `export` line with the token into a terminal: the shell keeps the
 | --------- | ----------------------------------------------------------------------------- |
 | 0         | nothing is left undone; or a dry run that says a run would leave nothing undone |
 | 1         | something is left undone; or a dry run that says a run would be stopped       |
-| 2, 5      | 2 when the line is written wrong, or an answer is missing in a run that asks nothing. 5 when no answer came: [Every answer as an option](../start/options.md) has each |
+| 2, 5      | 2 when the line is written wrong, or an answer is missing in a run that asks nothing. 5 when no answer came: [Exit codes](../start/options.md#exit-codes) has each |

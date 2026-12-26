@@ -167,7 +167,7 @@ workers.dev subdomain (this account has none; Cloudflare requires one, and no ad
 
 Type a name of your own: letters, digits, and hyphens, with no hyphen first or last, and 36 characters at most. Where the name is taken, the command says so, makes nothing, and asks again.
 
-The command makes the subdomain first of what it makes: Cloudflare runs no Worker on a timer in an account without one. Under a domain no address of yours holds the name. [Without a domain](without-a-domain.md) it is the `your-name` of every address.
+The command makes the subdomain first of what it makes: in an account without one, Cloudflare runs no Worker on a schedule, so [the sweep](../about/how-it-is-built.md#the-sweep) could not run. Under a domain no address of yours holds the name. [Without a domain](without-a-domain.md) it is the `your-name` of every address.
 
 Before it the run proves [a database of your own](your-own/database.md#before-anything-is-made) takes a write and probes [a bucket of your own](your-own/README.md#the-look-the-release-then-the-probe), each once the release's code is checked against it; a bucket whose key may list and not write stops the run with no subdomain made. The schema steps of your own database come after the subdomain.
 
@@ -245,6 +245,7 @@ A run that did not use `--user` has one line in their place, the repair with `--
 | A row starts with    | Means                                                                |
 | -------------------- | -------------------------------------------------------------------- |
 | `created`, `updated` | the thing was not there, or differed, and now is as it should be     |
+| `removed`            | a piece of poplin's own that this install no longer wants, such as a Worker route of an earlier layout or a guard rule a setting turned off. A dry run shows it as `would update`, with `(stale)` after its name |
 | `unchanged`          | it was there already, as it should be                                |
 | `skipped`            | it is optional and was not made: the token lacks its permission, or the domain or its plan has no room for it. Nothing is wrong. `First user` is skipped where a kept database holds its own users and the email is none of them. A `skipped` row that says `not attempted` was not reached by the run |
 | `blocked`            | it cannot be made until you act: the lines under the rows say where  |
@@ -270,7 +271,7 @@ A run that did not use `--user` has one line in their place, the repair with `--
 
 Under a domain, the command adds records, routes, and rules of its own. A website or a mailbox on the domain stays as it is.
 
-**The three login methods** are your Cloudflare account's, not the install's. An account that has one already keeps it, and its row says `unchanged`. The login page of the install offers these three and no other.
+**The three login methods** are your Cloudflare account's, not the install's. An account that has one already keeps it, and its row says `unchanged`; another application of the account may use them, so an uninstall leaves them. The login page of the install offers these three and no other.
 
 | Row | A user logs in |
 | --- | --- |
@@ -348,9 +349,7 @@ Your URL and your code differ. If no browser opens, copy the URL of the second l
 | Code from your terminal | paste it, or type it: all 8 letters     |
 | Approve                 | press it                                |
 
-Can change has two roles, and the page opens on Publisher. Choose Admin on a machine of your own: it reaches every site and the settings, which `npx poplin config`, `export`, `import`, and `update` need. A publisher's login reaches the sites it published and no other: [Tokens](../dashboard/access.md#tokens) has what each can and cannot.
-
-An agent on this machine uses the same login. As an admin it reaches a site that an earlier login published. As a publisher it does not: after a new login it no longer reaches the sites of the login before.
+Can change has two roles, and the page opens on Publisher. Choose Admin on a machine of your own: [Tokens](../dashboard/access.md#tokens) has what each role reaches, and what an agent on this machine reaches with it.
 
 The Expires row starts at the role's own, 30 days for Admin and until you revoke it for Publisher, and the pencil beside it sets another moment, or never: [This machine](../dashboard/access.md#this-machine) has the choices.
 

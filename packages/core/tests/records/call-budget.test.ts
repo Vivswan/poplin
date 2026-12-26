@@ -13,7 +13,7 @@ import { HOST_QUERY_BUDGET, OUTSIDE_QUERY_BUDGET, OUTSIDE_STORE_BUDGET, POOL_CAL
 /** The most files a publish may hold, the cost page's largest copy. */
 const MOST_FILES = 10_000;
 
-/** The two pages that state the figures. */
+/** The two pages that state the figures: the cost page what one call copies and a job's cap, the limits page the split of a request, which the cost page links. */
 const PAGES = {
   costs: fileURLToPath(new URL("../../../../docs/upkeep/cost/what-one-action-costs.md", import.meta.url)),
   limits: fileURLToPath(new URL("../../../../docs/upkeep/cost/limits.md", import.meta.url)),
@@ -33,7 +33,6 @@ describe("the outside pool's split", () => {
     const stated = [
       `: ${host[0]} files of a site of up to a thousand, ${host[1]} up to two thousand, ${host[2]} at ten thousand, and the job takes the rest; beside a database of your own, ${outside[0]}, ${outside[1]}, and ${outside[2]}.`,
       `poplin gives a job ${mostRounds().toLocaleString("en-US")} instances at the most`,
-      `a request keeps ${OUTSIDE_QUERY_BUDGET.kept} calls for the database and ${storeBudgetBeside(OUTSIDE_STORE_BUDGET, OUTSIDE_QUERY_BUDGET).request} for the bucket`,
     ];
 
     expect(stated.filter((phrase) => !page.includes(phrase))).toEqual([]);
