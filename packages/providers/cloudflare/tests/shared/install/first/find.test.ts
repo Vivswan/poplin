@@ -933,7 +933,7 @@ describe("where a command line of poplin's is written in source", () => {
     "packages/cli/src/install/line/command.ts": 6,
     "packages/cli/src/local/invoked.ts": 7,
     "packages/core/src/actions/start-update.ts": 1,
-    "packages/dashboard/src/access/tokens/tokens-tab.tsx": 1,
+    "packages/dashboard/src/access/tokens/login-command.tsx": 1,
     "packages/dashboard/src/sites/sites-screen.tsx": 1,
     "packages/providers/cloudflare/src/shared/worker/worker.ts": 3,
   };

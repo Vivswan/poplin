@@ -1,12 +1,15 @@
-// The Tokens tab of Access: one list of the logins that wait and the tokens that work, with Review at a waiting row, Change expiry and Revoke at a token, and the removed tokens folded away under it. A token's value and a login's code are never here.
+// The Tokens tab of Access: one list of the logins that wait and the tokens that work, with Review at a waiting row, Change expiry and Revoke at a token, and the removed tokens folded away under it.
+// Add a token makes one here, in a dialog that shows its value this once; a login's code is never here.
 
-import { CopyIcon, PlusIcon } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { PlusIcon } from "lucide-react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 
 import type { AccessActions } from "@/access/access-actions";
 import type { Ended, Token, Waiting, WaitingLogin } from "@/access/access-queries";
 import { computerName, SCOPE_WORDS, TOKEN_ORDERS } from "@/access/access-values";
+import { AddTokenDialog } from "@/access/tokens/add-token-dialog";
 import { ChangeExpiryDialog } from "@/access/tokens/change-expiry-dialog";
+import { LoginCommand } from "@/access/tokens/login-command";
 import { RemovedTokens } from "@/access/tokens/removed-tokens";
 import { RowMenu } from "@/access/row-menu";
 import { type TokenRow, tokenRows } from "@/access/tokens/token-rows";
@@ -14,7 +17,6 @@ import { Unread } from "@/shared/unread";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { expiryOf, shortMoment, wholeMoment } from "@/lib/sites";
 import { Confirm, type Question } from "@/shared/confirm";
@@ -116,46 +118,13 @@ function Allowed({ token }: { readonly token: Token }): ReactNode {
   );
 }
 
-/**
- * The command that logs a computer in at this dashboard, with the way to copy it: a button with its word, since the box opens with the focus on it and a hint shown there would lie over the words above.
- *
- * The address is the one this page was answered from. The space between its two parts is text, so a selection copies the command whole.
- */
-function LoginCommand({ onCopy }: { readonly onCopy: AccessActions["copyCommand"] }): ReactNode {
-  const [run, server] = ["npx poplin login", `--server ${window.location.origin}`];
-  const command = `${run} ${server}`;
-
+/** The button that makes a token here. */
+function AddToken({ onPress }: { readonly onPress: () => void }): ReactNode {
   return (
-    <span className="flex min-w-0 items-center gap-1">
-      <code className="flex min-w-0 flex-1 flex-wrap rounded-md border bg-muted/40 px-2.5 py-1.5 text-left font-mono text-xs" title={command}>
-        <span className="whitespace-pre">{run} </span>
-        <span className="min-w-0 wrap-anywhere">{server}</span>
-      </code>
-      <Button variant="ghost" size="sm" aria-label="Copy the command" className="shrink-0 pointer-coarse:min-h-10" onClick={() => void onCopy(command)}>
-        <CopyIcon data-icon="inline-start" />
-        Copy
-      </Button>
-    </span>
-  );
-}
-
-/** How a token is made: said behind a button, since the computer that gets it starts the login. */
-function AddToken({ onCopy }: { readonly onCopy: AccessActions["copyCommand"] }): ReactNode {
-  return (
-    <Popover>
-      <PopoverTrigger render={<Button variant="outline" className="max-md:min-h-10" />}>
-        <PlusIcon data-icon="inline-start" />
-        Add a token
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-88 max-w-[calc(100vw-2rem)]">
-        <PopoverHeader>
-          <PopoverTitle>Add a token</PopoverTitle>
-          <PopoverDescription>Run this on the machine or agent:</PopoverDescription>
-        </PopoverHeader>
-        <LoginCommand onCopy={onCopy} />
-        <p className="text-[13px] text-muted-foreground">It then waits here: press Review to approve it.</p>
-      </PopoverContent>
-    </Popover>
+    <Button variant="outline" className="max-md:min-h-10" onClick={onPress}>
+      <PlusIcon data-icon="inline-start" />
+      Add a token
+    </Button>
   );
 }
 
@@ -230,6 +199,9 @@ function leavingQuestion(token: Token | undefined): Question | undefined {
 export function TokensTab({ tokens, ended, waiting, failure, waitingFailure, sort, onSort, onReview, actions, onRetry }: TokensTabProps): ReactNode {
   const [leaving, setLeaving] = useState<Token>();
   const [changing, setChanging] = useState<Token>();
+  // Which opening of the dialog that adds a token is on, counted over the tab's life: each press opens a blank one.
+  const openings = useRef(0);
+  const [adding, setAdding] = useState<number>();
   // The removed tokens under the list are told what the list measured, so no column of theirs is narrower than the list's. The list is told nothing: opening them moves none of its columns.
   const [fitted, setFitted] = useState<Fitted>();
   const rows = useMemo(() => tokenRows(waiting?.logins ?? [], tokens ?? []), [waiting, tokens]);
@@ -265,6 +237,10 @@ export function TokensTab({ tokens, ended, waiting, failure, waitingFailure, sor
     if (yes && leaving !== undefined) void actions.removeToken(leaving);
 
     setLeaving(undefined);
+  };
+  const openAdding = (): void => {
+    openings.current += 1;
+    setAdding(openings.current);
   };
   const list = (): ReactNode => {
     if (unreadTokens !== undefined && rows.length === 0) return <Unread title="The tokens could not be read" failure={unreadTokens} onRetry={onRetry} />;
@@ -335,12 +311,13 @@ export function TokensTab({ tokens, ended, waiting, failure, waitingFailure, sor
         </p>
         <div className="ml-auto flex items-center gap-2">
           {tokens === undefined || tokens.length < 2 ? null : <OrderSelect sort={sort} onSort={onSort} />}
-          <AddToken onCopy={actions.copyCommand} />
+          <AddToken onPress={openAdding} />
         </div>
       </div>
       {list()}
       <Confirm question={leavingQuestion(leaving)} onAnswer={answer} />
       <ChangeExpiryDialog token={changing} actions={actions} onClose={() => setChanging(undefined)} />
+      <AddTokenDialog opening={adding} actions={actions} onClose={() => setAdding(undefined)} />
     </section>
   );
 }

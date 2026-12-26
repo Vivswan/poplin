@@ -4,22 +4,25 @@
 import * as v from "valibot";
 
 import type { Actor } from "../../auth/scopes";
-import { type EndedToken, mintToken, type TokenId, type TokenRecord } from "../../auth/tokens";
+import { defaultExpiry, type EndedToken, mintToken, type TokenId, type TokenRecord } from "../../auth/tokens";
 import { type Holder, MOMENT, TOKEN_ID } from "../../records/fields";
 import { ADDRESS_LAYOUT } from "../../sites/address-layout";
-import { readExpires } from "../sites/changes";
+import { ONE_LINE, readExpires } from "../sites/changes";
 import { personOf, signedBy } from "./reach";
 import { type Install, type Refused, refuse } from "../records";
 import { UPDATE_NOTICE } from "../update/update";
 
 /** The longest note a token carries, in characters. */
-const MAX_NOTE_LENGTH = 200;
+export const MAX_NOTE_LENGTH = 200;
 
 /** How many ended tokens a listing tells of: the ones that ended last, in the 90 days an ended token is kept. */
 const MOST_ENDED = 50;
 
-/** What a new token is asked with: its scope, and a note that says what it is for, such as a workspace's name. */
-export const TOKEN_REQUEST = v.strictObject({ scope: v.picklist(["publisher", "admin"]), note: v.pipe(v.string(), v.maxLength(MAX_NOTE_LENGTH)) });
+/**
+ * What a new token is asked with: its scope, a note of one line that says what it is for, such as a workspace's name, and `expires`, when it runs out, in a form `readExpires` takes.
+ * `expires` left out, the token lasts as `defaultExpiry` has it for its scope.
+ */
+export const TOKEN_REQUEST = v.strictObject({ scope: v.picklist(["publisher", "admin"]), note: v.pipe(v.string(), v.maxLength(MAX_NOTE_LENGTH), ONE_LINE), expires: v.optional(v.string()) });
 
 /** A token as an answer holds it. */
 export const TOKEN_OBJECT = v.object({
@@ -69,12 +72,13 @@ export function tokenObject(record: TokenRecord): TokenObject {
 }
 
 /**
- * Issue a new token, which runs out as `defaultExpiry` has it for its scope.
+ * Issue a new token, which runs out when the request says, or as `defaultExpiry` has it for its scope.
  *
- * An admin may issue a publisher token. An admin token is issued only by a person, an actor whose holder is a login: a token that could issue admin tokens would outlive its own expiry.
+ * An admin may issue a publisher token, and choose its expiry: it lasts until it is revoked when nobody chose, so a choice only shortens it.
+ * An admin token is issued only by a person, an actor whose holder is a login: a token that could issue admin tokens would outlive its own expiry.
  *
- * @param request - the scope and the note; anything is taken and checked
- * @returns the token, which is shown this once, and its record. `not_allowed` for a publisher, for a token asking for an admin token, for a token whose user was removed while it asked, and for a person removed while they asked
+ * @param request - the scope, the note, and when the token runs out; anything is taken and checked
+ * @returns the token, shown this once, and its record. `not_allowed` for a publisher, a token asking for an admin token, and a holder removed meanwhile; `bad_argument` about a `note` that is long or not one line, or an `expires` that is not ahead
  * @throws {Error} the database failed
  */
 export async function issueToken(
@@ -90,7 +94,11 @@ export async function issueToken(
   if (asked.output.scope === "admin" && personOf(actor) === undefined) return refuse("not_allowed");
 
   const now = install.now();
-  const minted = await mintToken({ ...asked.output, now });
+  const { scope, note, expires: chosen } = asked.output;
+  const expires = chosen === undefined ? defaultExpiry(scope, now) : readExpires(chosen, now);
+  if (expires === undefined) return refuse("bad_argument", "expires");
+
+  const minted = await mintToken({ scope, note, now, expires });
   const added = await install.database.addToken(minted.record, signedBy(actor, now));
   if (added.kind === "signer_gone") return refuse("not_allowed");
 

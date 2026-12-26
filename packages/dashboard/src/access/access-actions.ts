@@ -1,4 +1,4 @@
-// What is done on the Access screen: a waiting login is allowed or denied, a person is added or taken out, a token is removed or told to expire at another moment, every browser is signed out. Each change is sent and its result said in one line.
+// What is done on the Access screen: a waiting login is allowed or denied, a person is added or taken out, a token is made, removed, or told to expire at another moment, every browser is signed out. Each change is sent and its result said in one line.
 
 import type { InferRequestType } from "hono/client";
 
@@ -46,6 +46,15 @@ export type Decision = InferRequestType<typeof api.logins.decide.$post>["json"];
 /** How a decision ended. `code` is a refusal of what was typed, with its sentence to say at the field; `gone` a login that no longer waits; `refused` any other refusal. The last two were said in a line. */
 export type Decided = { readonly kind: "done" | "gone" | "refused" } | { readonly kind: "code"; readonly sentence: string };
 
+/** What a token made on the screen asks for, as its route takes it: its name, its role, and when it expires. */
+export type NewToken = InferRequestType<typeof api.tokens.add.$post>["json"];
+
+/** A token that was made: the token itself, which is shown this once, and its record, as the list will show it. */
+export type Made = { readonly kind: "done"; readonly token: string; readonly record: Token };
+
+/** How adding a token ended: the token with its record, or a refusal with the field it is about, which is said at that field. */
+export type Added = Made | { readonly kind: "refused"; readonly about: string | null; readonly sentence: string };
+
 /** The changes of the Access screen. */
 export interface AccessActions {
   /** Allows or denies the login under review. `asked` is what that login asked to change: a done decision that gives it less says so. */
@@ -57,6 +66,9 @@ export interface AccessActions {
   /** Takes a person out. */
   readonly removePerson: (email: string) => Promise<void>;
 
+  /** Makes a token here. It answers the token, which is shown this once, or the refusal with the field it is about; the list reads again once the token is made. */
+  readonly addToken: (request: NewToken) => Promise<Added>;
+
   /** Removes a token, which stops working at once. */
   readonly removeToken: (token: Token) => Promise<void>;
 
@@ -65,6 +77,9 @@ export interface AccessActions {
 
   /** Copies the command that logs a computer in, and says so. */
   readonly copyCommand: (command: string) => Promise<void>;
+
+  /** Copies a token that was just made, and says so. */
+  readonly copyToken: (token: string) => Promise<void>;
 
   /** Ends every login of the dashboard and of private sites, this one too, and says so. The page stays: the login in front asks again within some seconds. */
   readonly signEveryoneOut: () => Promise<void>;
@@ -179,6 +194,19 @@ export function accessActions(onChanged: () => void, onUsersChanged: () => void)
         throw error;
       }
     },
+    addToken: async (request) => {
+      // A refused name or moment is said at its field, where it is corrected.
+      try {
+        const added = await answerOf(api.tokens.add.$post({ json: request }));
+        onChanged();
+
+        return { kind: "done", token: added.token, record: added.record };
+      } catch (error) {
+        if (error instanceof Refused) return { kind: "refused", about: error.about, sentence: error.message };
+
+        throw error;
+      }
+    },
     removeToken: async (token) => {
       const done = await send(api.tokens[":token"].remove.$post({ param: { token: token.id }, json: {} }));
       if (done === undefined) return;
@@ -188,6 +216,7 @@ export function accessActions(onChanged: () => void, onUsersChanged: () => void)
     },
     changeExpiry: (token, expires) => changeExpiry(token, expires, onChanged),
     copyCommand: (command) => copy(command, { done: "Copied.", failed: "Not copied. Select the command and copy it." }),
+    copyToken: (token) => copy(token, { done: "Copied.", failed: "Not copied. Select the token and copy it." }),
     signEveryoneOut: async () => {
       const done = await send(api.settings["sign-everyone-out"].$post({ json: {} }));
       if (done !== undefined) sayDone(SIGNED_OUT);

@@ -8,24 +8,18 @@ import { type FormEvent, type ReactNode, type RefObject, useRef, useState } from
 
 import type { AccessActions, Decision } from "@/access/access-actions";
 import type { Review } from "@/access/access-queries";
-import { ROLE_WORDS, SCOPE_WORDS } from "@/access/access-values";
+import { SCOPE_WORDS } from "@/access/access-values";
 import { ExpiresChoice } from "@/access/tokens/expires-choice";
+import { ROLES_GIVE, RoleChoice } from "@/access/tokens/role-choice";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type Expiry, sentFor } from "@/dialog/expiry/expiry-moments";
 import { thenHome } from "@/lib/focus";
 import { shortMoment, wholeMoment } from "@/lib/sites";
 import { useOnePress } from "@/dialog/one-press";
 import { PanelFact, PanelFacts } from "@/shared/side-panel";
-
-/** The scopes a computer that asked for everything can be let in with, the least first. */
-const CHOICES = ["publisher", "admin"] as const;
-
-/** What each role of the choice may change, said where it is chosen. */
-const ROLES_GIVE = "A publisher changes its own sites only. An admin changes every site, the settings, and who has access.";
 
 /** What the review says first, by how the person came: one who came by an address, and pressed nothing here, is told that a link proves nothing. */
 const SAYS_FIRST = {
@@ -74,23 +68,7 @@ function ScopeChoice({
 }): ReactNode {
   if (asked !== "admin") return SCOPE_WORDS[asked];
 
-  return (
-    <ToggleGroup
-      aria-label="Can change"
-      value={[scope]}
-      onValueChange={(value) => (value[0] === undefined ? undefined : onChoose(value[0] as Review["scope"]))}
-      variant="outline"
-      size="sm"
-      spacing={0}
-      className="max-md:w-full"
-    >
-      {CHOICES.map((choice) => (
-        <ToggleGroupItem key={choice} value={choice} className="w-31 aria-pressed:bg-chosen aria-pressed:font-bold max-md:min-h-10 max-md:w-auto max-md:flex-1">
-          {ROLE_WORDS[choice]}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  );
+  return <RoleChoice scope={scope} onChoose={onChoose} />;
 }
 
 /** The check that the login is the person's own: the page knows no part of its code, and the person types or pastes the whole of it from the terminal, which only the one who began the login has. */

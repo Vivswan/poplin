@@ -30,10 +30,13 @@ interface ExpiryPickerProps {
 
   /** Called with the moment the menu opens at. */
   readonly onOpen?: (now: number) => void;
+
+  /** `true` while no choice is taken, such as while what was chosen is on its way: the pencil is off. */
+  readonly disabled?: boolean;
 }
 
 /** Draw when something expires, with the pencil beside it that opens the menu of what it may be changed to. A choice saves nothing by itself: whoever draws the picker does. */
-export function ExpiryPicker({ expires, spans, daySays, onChoose, onDay, onOpen }: ExpiryPickerProps): ReactNode {
+export function ExpiryPicker({ expires, spans, daySays, onChoose, onDay, onOpen, disabled = false }: ExpiryPickerProps): ReactNode {
   const opener = useRef<HTMLButtonElement>(null);
   // The moment the menu opened: each span is written as the moment it ends when counted from then, and a choice takes the moment that was written.
   const [opened, setOpened] = useState(() => Date.now());
@@ -57,7 +60,7 @@ export function ExpiryPicker({ expires, spans, daySays, onChoose, onDay, onOpen 
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span>{expiryMoment(expires)}</span>
         <DropdownMenu onOpenChange={(next) => (next ? open() : undefined)}>
-          <IconButton label="Change when it expires" opens={<DropdownMenuTrigger ref={opener} type="button" />} className="-my-1 pointer-coarse:-my-2.5">
+          <IconButton label="Change when it expires" opens={<DropdownMenuTrigger ref={opener} type="button" disabled={disabled} />} className="-my-1 pointer-coarse:-my-2.5">
             <PencilIcon />
           </IconButton>
           <DropdownMenuContent align="start" className="w-64">

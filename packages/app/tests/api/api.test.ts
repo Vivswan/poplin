@@ -630,11 +630,11 @@ describe("createApi", () => {
     const owner = part(await answered(asOwner.whoami.$get({ query: {} })), "token").id as string;
 
     const admin = await answered(install.routes.tokens.$post({ json: { scope: "admin", note: "more" }, query: {} }));
-    const unknown = await answered(install.routes.tokens.$post({ json: { scope: "publisher", note: "ci", expires: "never" } as never, query: {} }));
+    const unknown = await answered(install.routes.tokens.$post({ json: { scope: "publisher", note: "ci", machine: "ci" } as never, query: {} }));
     const others = await asStranger.tokens[":token"].$delete({ param: { token: owner }, query: {} });
     const own = await asOwner.tokens[":token"].$delete({ param: { token: owner }, query: {} });
 
-    expect([admin.status, part(admin, "error").code, unknown.status, part(unknown, "error")]).toEqual([403, "not_allowed", 400, expect.objectContaining({ code: "bad_argument", about: "expires" })]);
+    expect([admin.status, part(admin, "error").code, unknown.status, part(unknown, "error")]).toEqual([403, "not_allowed", 400, expect.objectContaining({ code: "bad_argument", about: "machine" })]);
     expect<number[]>([others.status, own.status, (await asOwner.whoami.$get({ query: {} })).status]).toEqual([403, 200, 401]);
   });
 
