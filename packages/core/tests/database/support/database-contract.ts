@@ -85,17 +85,37 @@ function sweepPlace(label: string, makeDatabase: DatabaseFactory): void {
       expect([before, first, second, await database.readSweepPlace()]).toEqual([undefined, inTrash, inLeftovers, undefined]);
     });
 
-    // Drift: a scheduled run starts from one read of three records. One that gave the place, the settings, or the last asking differently from its own read would start a walk anew every run, or ask the website 96 times a day.
-    test("a run's start reads the last asking, the settings, the walk's place, and the kept run of the domain together, each as its own read gives it: nothing on an empty install, then each once it is kept", async () => {
+    // Drift: a scheduled run starts from one read of five records. One that gave the place, the settings, or the last asking differently from its own read would start a walk anew every run, or ask the website 96 times a day,
+    // and one that gave the start a piece ran for wrongly would repair the login on every run of a day, or never.
+    test("a run's start reads the last asking, the settings, the walk's place, the kept run of the domain, and the start each piece ran for together, each as its own read gives it: nothing on an empty install, then each once it is kept", async () => {
       const database = await opened(makeDatabase);
       const empty = await database.readSweepStart();
       await database.initSettings(SETTINGS, BY_ADA);
       await database.keepUpdateCheck({ checked_at: NOW, news: null });
       await database.keepSweepPlace({ uploads: true });
       await database.keepDomainCheck({ ran_at: NOW, by: ADA, run: "check", pieces: [] }, null);
+      await database.keepStartPiece("login", NOW);
       const each = { updateCheck: await database.readUpdateCheck(), settings: await database.readSettings(), place: await database.readSweepPlace(), domainCheck: await database.readDomainCheck() };
 
-      expect([empty, Object.values(each).includes(undefined), await database.readSweepStart()]).toEqual([{ updateCheck: undefined, settings: undefined, place: undefined, domainCheck: undefined }, false, each]);
+      expect([empty, Object.values(each).includes(undefined), await database.readSweepStart()]).toEqual([
+        { updateCheck: undefined, settings: undefined, place: undefined, domainCheck: undefined, pieces: new Map() },
+        false,
+        { ...each, pieces: new Map([["login", NOW]]) },
+      ]);
+    });
+
+    // Drift: a piece is due again once a later start wants it, which only the kept moment tells. One that read back as an earlier start would run the piece on every run; one piece's keeping that moved another's would skip that one;
+    // and two runs that overlap a midnight keep the piece in either order, so an earlier start kept after a later one would run the piece again for the day it was done for.
+    test("the start a piece ran for reads back as kept, the later start kept for a piece is the one read whichever was kept last, and another piece's stays", async () => {
+      const database = await opened(makeDatabase);
+      await database.keepStartPiece("login", NOW);
+      await database.keepStartPiece("logs", NOW);
+      const first = (await database.readSweepStart()).pieces;
+      await database.keepStartPiece("login", NOW + 1);
+      const later = (await database.readSweepStart()).pieces;
+      await database.keepStartPiece("login", NOW);
+
+      expect([first, later, (await database.readSweepStart()).pieces]).toEqual([new Map([["login", NOW], ["logs", NOW]]), new Map([["login", NOW + 1], ["logs", NOW]]), new Map([["login", NOW + 1], ["logs", NOW]])]);
     });
   });
 }

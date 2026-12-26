@@ -24,7 +24,7 @@ The login could not be checked     15 Nov 2026, 11:59 once        Domain
 | the sections button, on a phone         | the same sign, for all sections together                                         |
 | an arrow in a circle at Settings        | no problem: [a newer version is out](../upkeep/update.md#a-newer-version)        |
 | Problems, on the Usage screen           | every problem of the last 7 or 30 days; a press on a row opens it                |
-| the Domain screen                       | a problem of the login, the users, the rules, or the upload key, with what to do |
+| the Domain screen                       | a problem of the login, the users, the rules, the logs' setting, or the upload key, with what to do |
 | Settings, under Updates                 | an update that did not go as it should, with what to do                                    |
 | `poplin doctor`                         | the `problems` row: `failed` for a problem of today, `ok` for none or an older one |
 
@@ -52,6 +52,7 @@ An opened problem says when it came, how often, and what to do. Copy the details
 | `update_went_back`       | An update could not change the database, so poplin went back | nothing is lost; [report it](https://github.com/Vivswan/poplin/issues), and update again once a later release is out |
 | `users_not_carried`      | A change of the users or the alerts did not take effect | open Domain and press Repair            |
 | `rules_not_carried`      | A changed setting did not reach every rule of the domain | open Domain and press Repair               |
+| `logs_not_stated`        | The setting of the logs did not take effect     | open Domain and press Repair                        |
 | `copy_failed`            | A copy of a site was not made                   | duplicate the site again                            |
 | `direct_upload_refused`  | The store refused files sent straight to it, so they went through the install | open Domain and press Repair |
 | `login_not_repaired`     | The install could not repair its own login      | open Domain and press Repair                        |
@@ -69,7 +70,7 @@ A daily limit of files or of storage writes is noted once the day has none left.
 | ------------------- | --------------------------------------------------------------------------------------------------- |
 | What is kept        | one entry per kind and UTC day: how often, the first and the last time, the failure's name and message |
 | For how long        | 30 days                                                                                             |
-| What ends sooner    | of today and the day before: `login_unchecked` and `login_not_repaired` once a check or a repair finds the login standing; `users_not_carried`, `rules_not_carried`, and `direct_upload_refused` once a repair leaves nothing to repair |
+| What ends sooner    | of today and the day before: `login_unchecked` and `login_not_repaired` once a check or a repair finds the login standing; `users_not_carried`, `rules_not_carried`, `logs_not_stated`, and `direct_upload_refused` once a repair leaves nothing to repair |
 | What is never kept  | the address asked, headers, bodies, tokens, emails, visitors' addresses, files                      |
 | The message         | only its plain words and short numbers; everything else reads `...`, and it is cut to 200 characters |
 | Where it is kept    | in the install's own database; nothing is read from Cloudflare's logs, and nothing is sent anywhere |

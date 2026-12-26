@@ -308,6 +308,12 @@ export const sweepPlace = sqliteTable(
   (table) => [check("sweep_place_one_row", sql`${table.id} = 1`), check("sweep_place_place", sql`json_valid(${table.place})`)],
 );
 
+/** The pieces a scheduled run does once for each start, a UTC day's beginning or an update, each with the moment of the start it last ran for; no row for one that never ran. A piece this code does not know is left as it is. */
+export const startPieces = sqliteTable("start_pieces", {
+  piece: text().notNull().primaryKey(),
+  since: integer().notNull(),
+});
+
 /** When the install last asked for the newest release, the newest it has learned of, as JSON, when it first learned of that version, and its last try to start an update by itself, as JSON. */
 export const updateCheck = sqliteTable(
   "update_check",

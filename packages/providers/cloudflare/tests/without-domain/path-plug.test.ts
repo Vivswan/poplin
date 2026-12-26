@@ -106,12 +106,12 @@ test("a check of an account with nothing in it names the two forwarders, the log
 });
 
 // Drift: the count is what one request of a Worker spends on a repair: past 50 the Domain screen's one press could not finish on the free plan.
-test("a repair makes every object in 34 calls, the forwarders bound to the one Worker and the login over the dashboard and the whole private host; a check then finds all present, and a second repair sends no change", async () => {
+test("a repair makes every object in 32 calls, the forwarders bound to the one Worker and the login over the dashboard and the whole private host; a check then finds all present, and a second repair sends no change", async () => {
   const account = deployed();
 
   await withAccount(account, async (plug, asked) => {
     expect(shown(await plug.repair(TOKEN, SETTINGS))).toEqual(table({ all: "created" }));
-    expect(asked).toHaveLength(34);
+    expect(asked).toHaveLength(32);
     expect(account.workers).toEqual(
       ["poplin-sites", "poplin-private"].map((id) => ({ id, tags: ["poplin-forwarder"], bindings: [{ type: "service", name: "POPLIN", service: "poplin" }], enabled: true, previews_enabled: false })),
     );
@@ -266,7 +266,7 @@ test("a repair with a token without Notifications: Edit fails nothing: every oth
     const reading = await plug.repair(TOKEN, SETTINGS);
 
     expect(shown(reading)).toEqual(rest({ all: "created" }));
-    expect([asked.length, account.alerts, reading.ok ? summaryOf("repair", reading.rows, false).summary : undefined]).toEqual([33, [], { line: "13 repaired", tone: "good" }]);
+    expect([asked.length, account.alerts, reading.ok ? summaryOf("repair", reading.rows, false).summary : undefined]).toEqual([31, [], { line: "13 repaired", tone: "good" }]);
 
     const sent = asked.length;
 
@@ -309,7 +309,7 @@ async function withKey(account: Account, run: (plug: ReturnType<typeof createPat
 }
 
 // Drift: the count is what one request of a Worker spends each time the Domain screen opens on a check that is old. With no token to prove, a call for the account's free address, to the databases, or to the tokens is one the check has no use for.
-test("an install that holds its key checks with no token: every piece a repair made reads as present in 19 calls, each a read sent with the key, and the database's row says the install runs on it", async () => {
+test("an install that holds its key checks with no token: every piece a repair made reads as present in 15 calls, each a read sent with the key, and the database's row says the install runs on it", async () => {
   const account = deployed();
 
   await withKey(account, async (plug, own, asked) => {
@@ -319,7 +319,7 @@ test("an install that holds its key checks with no token: every piece a repair m
     const calls = asked.slice(sent);
 
     expect(rows).toEqual(table({}).map((row) => (row.startsWith("D1 database") ? "D1 database | present | poplin: the install is running on it" : row)));
-    expect([calls.length, [...new Set(calls.map((call) => `${call.method} ${call.key}`))], calls.filter((call) => /\/(d1|tokens|workers\/subdomain)(\/|\?|$)/.test(call.path))]).toEqual([19, [`GET Bearer ${KEPT}`], []]);
+    expect([calls.length, [...new Set(calls.map((call) => `${call.method} ${call.key}`))], calls.filter((call) => /\/(d1|tokens|workers\/subdomain)(\/|\?|$)/.test(call.path))]).toEqual([15, [`GET Bearer ${KEPT}`], []]);
   });
 });
 

@@ -44,6 +44,12 @@ export interface Stage {
 
   /** The upload key the measured instance holds, as its secret's text. A row sets it to measure an install that sends files straight to the bucket; left alone, the install holds none. */
   uploadKey?: string;
+
+  /** The update that put the measured instance's code in place, as the upload stated it on the Worker. A row sets it to measure a run after an update; left alone, no update did. */
+  lastUpdate?: Bindings["LAST_UPDATE"];
+
+  /** The Worker's minute limiter for the measured instance. A row that starts an update sets one that allows every start: the limiter keeps real time, which the rows share, and a start a row before took would refuse this one's. */
+  limiter?: Bindings["MINUTE_LIMITS"];
 }
 
 /** Where a measured instance keeps its files and records: `provider`, the bucket and the database poplin made, bound to it; `own`, a bucket and a database of the person's own, reached by `fetch`. */
@@ -52,10 +58,11 @@ export type Placed = "provider" | "own";
 /** The most files one request copies whole, by where the instance keeps them: as many as its store's share pays for beside its database, pinned by hand as `copiesPerCall` states it. */
 export const COPIED_WHOLE: Readonly<Record<Placed, number>> = { provider: 112, own: 9 };
 
-/** The stand-ins a measured instance reaches the outside through, every request counted. */
+/** The stand-ins a measured instance reaches the outside through, every request counted: Cloudflare's API, the website, and the keys Access signs with. */
 export interface Through {
   readonly cloudflare: Outside["cloudflare"];
   readonly latest: Outside["latest"];
+  readonly fetch: Outside["fetch"];
 }
 
 /** The instance a row's request is sent to, and the counted bindings every request to it carries. */
@@ -274,7 +281,10 @@ function outbound(input: string | URL | Request): boolean {
   return !addressOf(input).startsWith(IN_MEMORY);
 }
 
-/** The stage's stand-ins with every request to the outside added to the tally under `web`: Cloudflare's API where the row gave it a stand-in, and the website, which answers no file unless the row set one. */
+/**
+ * The stage's stand-ins with every request to the outside added to the tally under `web`: Cloudflare's API where the row gave it a stand-in, the website, which answers no file unless the row set one,
+ * and the keys Access signs with, which an instance fetches once an hour for its first login.
+ */
 function countedOutside(stage: Stage, tally: Tally): Through {
   const { cloudflare, latest = NO_WEBSITE } = stage.outside;
   const api: Outside["cloudflare"] =
@@ -296,6 +306,11 @@ function countedOutside(stage: Stage, tally: Tally): Through {
         return latest.fetch(address, init);
       },
     },
+    fetch: (...asked) => {
+      tally.web += 1;
+
+      return stage.w.certs.fetch(...asked);
+    },
   };
 }
 
@@ -309,13 +324,21 @@ export async function costOf(row: BudgetRow, placed: Placed): Promise<Cost> {
   const stage = await stageOf(placed);
   const step = await row.arrange(stage);
   const tally = emptyTally();
-  const extra = { ...(stage.keptKey === undefined ? {} : { KEPT_KEY: stage.keptKey }), ...(stage.uploadKey === undefined ? {} : { UPLOAD_KEY: stage.uploadKey }), ...(stage.jobs === undefined ? {} : { JOBS: stage.jobs }) };
+  const extra = {
+    ...(stage.keptKey === undefined ? {} : { KEPT_KEY: stage.keptKey }),
+    ...(stage.uploadKey === undefined ? {} : { UPLOAD_KEY: stage.uploadKey }),
+    ...(stage.jobs === undefined ? {} : { JOBS: stage.jobs }),
+    ...(stage.lastUpdate === undefined ? {} : { LAST_UPDATE: stage.lastUpdate }),
+    ...(stage.limiter === undefined ? {} : { MINUTE_LIMITS: stage.limiter }),
+  };
   const through = countedOutside(stage, tally);
-  const provider: Measured = { worker: instance(stage.w, through.cloudflare, through.latest), bindings: { ...talliedBindings(tally), ...extra }, w: stage.w };
+  const provider: Measured = { worker: instance(stage.w, through.cloudflare, through.latest, undefined, undefined, through.fetch), bindings: { ...talliedBindings(tally), ...extra }, w: stage.w };
   const measured = placed === "provider" ? provider : await ownMeasured(stage, tally, extra, through);
 
   if (row.start !== "new") {
-    await get(measured, `${ADMIN}/api/whoami`);
+    // A page of a login an hour old, which writes no line: the instance then holds the settings and the keys Access signs with, as one that served the dashboard does, and a row measures its own request.
+    const began = Math.floor((stage.w.clock.now - LOGIN_AGE_MS) / 1000);
+    await get(measured, `${ADMIN}/`, await accessHeaders(stage.w, { iat: began, nbf: began }));
     stage.w.clock.now += SETTINGS_LAPSE_MS;
     if (row.start === "warm") await answered(step, measured);
 

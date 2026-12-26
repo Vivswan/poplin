@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import type { UsersFollow } from "@poplin/app/src/console/access/users-follow";
 import type { Login } from "@poplin/core/src/auth/logins";
 import { readKeptKey } from "../../../../src/shared/install/key/kept-key";
-import { createUsersFollow } from "../../../../src/shared/install/key/users-follow";
+import { createUsersFollow, PUSH_CALLS } from "../../../../src/shared/install/key/users-follow";
 import { BUDGET_ALERT } from "../../../../src/shared/install/pieces/alerts/budget-alert";
 import { CERTIFICATE_ALERT } from "../../../../src/with-domain/pieces/alerts/certificate-alert";
 import { INSTALL_OBJECTS } from "../../../../src/shared/install/install-objects";
@@ -62,11 +62,21 @@ function writes(asked: readonly Asked[]): unknown[] {
 /** A failure of Cloudflare's own, which the SDK tries again at once. */
 const DOWN = (): Response => refusal(503, 1, `Service unavailable ${KEY}`, { "retry-after-ms": "1" });
 
+/** The page a list request asks for: the first where it names none. */
+function pageOf(asked: Asked): number {
+  return Number(new URL(asked.path, "http://localhost").searchParams.get("page") ?? "1");
+}
+
+/** One page of a list of `total` pages of one item each. */
+function pageOfMany(number: number, item: unknown, total: number): Response {
+  return reply([item], { page: number, per_page: 1, total_pages: total, count: 1, total_count: total });
+}
+
 describe("createUsersFollow", () => {
   // Drift: the policy is the one thing of Access a change of the users writes, by its own id and with every email. An application read or rewritten here would cost calls and could undo a repair.
   test("a change writes the policy of the users with every user and sends the alert to the first, and touches no application", async () => {
     await withFake(account({}), async (connection, asked) => {
-      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT]);
+      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT], "run");
       const pushed = await follow.push(USERS, FIRST);
 
       const include = [{ email: { email: "ada@example.com" } }, { email: { email: "zoe@example.com" } }];
@@ -86,7 +96,7 @@ describe("createUsersFollow", () => {
     const sent = { ...HELD_ALERT, mechanisms: { email: [{ id: "ada@example.com" }] } };
 
     await withFake(account({ alerts: (asked) => page(asked, [sent]) }), async (connection, asked) => {
-      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT]);
+      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT], "run");
       const pushed = [await follow.push(["ada@example.com", "zoe@example.com"] as Login[], ["ada@example.com"] as Login[]), await follow.push(["ada@example.com"] as Login[], ["ada@example.com"] as Login[])];
       const body = (emails: readonly string[]): unknown => ({ name: INSTALL_OBJECTS.accessPolicy, decision: "allow", include: emails.map((email) => ({ email: { email } })) });
 
@@ -106,7 +116,7 @@ describe("createUsersFollow", () => {
   // Drift: the key holds the right to make the alert, and no token is pasted after install. An account left without one here would have no alert until a person added a right to a token and pressed Repair.
   test("an account with no alert gets one from a change of the users, mailed to the first of them, with the key and no token", async () => {
     await withFake(account({ alerts: (asked) => page(asked, []) }), async (connection, asked) => {
-      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT]);
+      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT], "run");
 
       expect(await follow.push(USERS, FIRST)).toEqual({ ok: true, stood: false });
       expect(writes(asked).at(-1)).toEqual(["POST", PATHS.alerts, expect.objectContaining({ name: BUDGET_ALERT.name, alert_type: "billing_budget_alert", mechanisms: { email: [{ id: "zoe@example.com" }] } })]);
@@ -117,7 +127,7 @@ describe("createUsersFollow", () => {
   // Drift: an install with a domain keeps two alerts, and both go to the first user. A carry that kept the first alone would leave the certificate alert mailing a person who was removed.
   test("an install with a domain sends both its alerts to the first user in one carry: the budget alert it holds is written, and the certificate alert it lacks is made", async () => {
     await withFake(account({}), async (connection, asked) => {
-      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT, CERTIFICATE_ALERT]);
+      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT, CERTIFICATE_ALERT], "run");
       const to = { mechanisms: { email: [{ id: "zoe@example.com" }] } };
 
       expect(await follow.push(USERS, FIRST)).toEqual({ ok: true, stood: false });
@@ -134,13 +144,13 @@ describe("createUsersFollow", () => {
     const sent = { ...HELD_ALERT, mechanisms: { email: [{ id: "zoe@example.com" }, { id: "ada@example.com" }] } };
 
     await withFake(account({}), async (connection, asked) => {
-      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT]);
+      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT], "run");
 
       expect(await follow.push(USERS, chosen)).toEqual({ ok: true, stood: false });
       expect(writes(asked).at(-1)).toEqual(["PUT", `${PATHS.alerts}/alert-1`, expect.objectContaining({ mechanisms: { email: [{ id: "ada@example.com" }, { id: "zoe@example.com" }] } })]);
     });
     await withFake(account({ alerts: (asked) => page(asked, [sent]) }), async (connection, asked) => {
-      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT]);
+      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT], "run");
 
       expect([await follow.push(USERS, chosen), writes(asked).length]).toEqual([{ ok: true, stood: true }, 1]);
     });
@@ -152,6 +162,7 @@ describe("createUsersFollow", () => {
     { name: "Cloudflare failing while the policy is read", answers: { policies: DOWN }, ends: { ok: false, refusal: "unreachable" }, written: 0 },
     { name: "an account with no policy of the users", answers: { policies: (asked) => page(asked, []) }, ends: { ok: false, refusal: "not_made" }, written: 0 },
     { name: "a key with no right for the alert, after the policy was written", answers: { alerts: () => refusal(403, 10_000, "Authentication error") }, ends: { ok: false, refusal: "lacks_right", written: true }, written: 1 },
+    // The SDK sends the write three times before it gives up, and the alerts' keeping has room for them after its list: the policy's write and the three attempts.
     { name: "Cloudflare failing while the alert is written", answers: { alertWrite: DOWN }, ends: { ok: false, refusal: "unreachable", written: true }, written: 4 },
   ];
 
@@ -159,7 +170,7 @@ describe("createUsersFollow", () => {
   // It says that the policy was written, so no screen tells a person the login list is as it was.
   test.each(refused)("$name ends as $ends, and no text of the answer holds the key", async ({ answers, ends, written }) => {
     await withFake(account(answers), async (connection, asked) => {
-      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT]);
+      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT], "run");
       const pushed = await follow.push(USERS, FIRST);
 
       expect([pushed, writes(asked).length]).toEqual([ends, written]);
@@ -167,9 +178,59 @@ describe("createUsersFollow", () => {
     });
   });
 
+  // Drift: Cloudflare answers a list busy now and then, and the SDK sends it again. A try whose count had no room for that stopped before the alert, and a person's change of the users reached no alert until the day's repair.
+  test("the policies on two pages, one answered busy once, and the alerts' list answered busy once: the run's try writes the policy and both alerts in exactly its count", async () => {
+    let [secondPages, alertLists] = [0, 0];
+    const twoPages = (asked: Asked): Response => {
+      const number = pageOf(asked);
+      if (number === 2 && secondPages++ === 0) return DOWN();
+
+      return pageOfMany(number, number === 1 ? { id: "theirs", name: "their policy", decision: "allow", include: [] } : HELD_POLICY, 2);
+    };
+    const busyList = (asked: Asked): Response => (alertLists++ === 0 ? DOWN() : page(asked, [HELD_ALERT]));
+
+    await withFake(account({ policies: twoPages, alerts: busyList }), async (connection, asked) => {
+      const follow = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT, CERTIFICATE_ALERT], "run");
+
+      expect([await follow.push(USERS, FIRST), asked.map((entry) => entry.method), asked.length]).toEqual([{ ok: true, stood: false }, ["GET", "GET", "GET", "PUT", "GET", "GET", "PUT", "POST"], PUSH_CALLS]);
+    });
+  });
+
+  // Drift: the alerts' count is the scheduled run's. A person's change held to it, with the list and the first alert each answered busy once, had the second alert refused before it reached Cloudflare.
+  test("a person's change, with the alerts' list and the first alert each answered busy once, makes both alerts; a run's try stops before the second", async () => {
+    const answers = (): Account => {
+      let [lists, wrote] = [0, 0];
+
+      return { alerts: (asked) => (lists++ === 0 ? DOWN() : page(asked, [HELD_ALERT])), alertWrite: () => (wrote++ === 0 ? DOWN() : reply({ id: HELD_ALERT.id })) };
+    };
+    const sent = (asked: readonly Asked[]): string[] => writes(asked).map((write) => (Array.isArray(write) ? `${write[0]} ${write[1]}` : ""));
+
+    await withFake(account(answers()), async (connection, asked) => {
+      const person = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT, CERTIFICATE_ALERT], "person");
+
+      expect([await person.push(USERS, FIRST), sent(asked)]).toEqual([{ ok: true, stood: false }, [`PUT ${PATHS.policies}/policy-1`, `PUT ${PATHS.alerts}/alert-1`, `PUT ${PATHS.alerts}/alert-1`, `POST ${PATHS.alerts}`]]);
+    });
+    await withFake(account(answers()), async (connection, asked) => {
+      const run = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT, CERTIFICATE_ALERT], "run");
+
+      expect([await run.push(USERS, FIRST), sent(asked).length]).toEqual([{ ok: false, refusal: "no_room", written: true }, 3]);
+    });
+  });
+
+  // Drift: the count is the scheduled run's. A person's change held to it stopped at the account's size and told the person to press Repair, where the plain key reads the lists whole.
+  test("a person's change reads the policies whole, past the count a run's try stops at", async () => {
+    const fifty = (asked: Asked): Response => pageOfMany(pageOf(asked), { id: `other-${pageOf(asked)}`, name: "other", decision: "allow", include: [] }, 50);
+
+    await withFake(account({ policies: fifty }), async (connection, asked) => {
+      const person = createUsersFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT], "person");
+
+      expect([await person.push(USERS, FIRST), asked.length > PUSH_CALLS]).toEqual([{ ok: false, refusal: "not_made" }, true]);
+    });
+  });
+
   test("an install with no key answers so, says it holds none, and asks Cloudflare nothing", async () => {
     await withFake(account({}), async (connection, asked) => {
-      const follow = createUsersFollow(readKeptKey(undefined, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT]);
+      const follow = createUsersFollow(readKeptKey(undefined, { baseUrl: connection.baseUrl }), ACCOUNT, [BUDGET_ALERT], "run");
 
       expect([follow.holdsKey(), await follow.push(USERS, FIRST), asked, follow.where]).toEqual([false, { ok: false, refusal: "no_key" }, [], "Cloudflare"]);
     });

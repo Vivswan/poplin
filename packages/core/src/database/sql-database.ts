@@ -16,7 +16,7 @@ import { type AuditAction, type AuditEntry, auditFromRow, HISTORY_KEPT_MS } from
 import type { CarriedRules, CarriedUsers, DomainCheck, RememberedCheck } from "../records/domain-check";
 import { computerLoginFromRow } from "../records/computer-login";
 import type { Mend, Problem } from "../records/problem";
-import { LOGIN, SITE_ID } from "../records/fields";
+import { LOGIN, MOMENT, SITE_ID } from "../records/fields";
 import { SETTING_CHANGES, SETTING_VALUES, type SettingValues, type StoredUsers, storedUsers } from "../records/settings";
 import { visitorKeyFromRow, visitorKeyToText } from "../records/secret";
 import { NEW_SITE, SITE_DETAILS, SITE_FOLDER, type Site, type SiteAccess, type SiteFolder, siteFromRow, siteToRow } from "../records/site";
@@ -99,6 +99,7 @@ import {
   secrets,
   settings,
   sites,
+  startPieces,
   sweepPlace,
   tokens,
   totals,
@@ -221,6 +222,9 @@ const READ_UPDATE_CHECK = built(
 
 /** Where the scheduled sweep's walk stopped, as JSON text. */
 const READ_SWEEP_PLACE = built(BUILD.select({ place: sweepPlace.place }).from(sweepPlace).where(eq(sweepPlace.id, 1)));
+
+/** The start each piece of a scheduled run last ran for. */
+const READ_START_PIECES = built(BUILD.select({ piece: startPieces.piece, since: startPieces.since }).from(startPieces));
 
 /** The form of a day: a date such as `2026-11-13`, which sorts as text in the order of time. */
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -381,6 +385,17 @@ function placeIn(result: StatementResult | undefined): SweepPlace | undefined {
   const place = v.safeParse(SWEEP_PLACE, JSON.parse(text));
 
   return place.success ? place.output : undefined;
+}
+
+/** The start each piece last ran for, by name; a row whose moment is no moment is left out, as a piece that never ran. */
+function piecesIn(result: StatementResult | undefined): ReadonlyMap<string, number> {
+  const pieces = new Map<string, number>();
+  for (const row of result?.rows ?? []) {
+    const since = v.safeParse(MOMENT, row.since);
+    if (typeof row.piece === "string" && since.success) pieces.set(row.piece, since.output);
+  }
+
+  return pieces;
 }
 
 function updateCheckIn(result: StatementResult | undefined): UpdateCheck | undefined {
@@ -1131,9 +1146,16 @@ export class SqlDatabase implements Database {
   }
 
   async readSweepStart(): Promise<SweepStart> {
-    const [update, stored, place, domain] = await this.#driver.batch([READ_UPDATE_CHECK, READ_SETTINGS, READ_SWEEP_PLACE, domainCheckAsked()]);
+    const [update, stored, place, domain, pieces] = await this.#driver.batch([READ_UPDATE_CHECK, READ_SETTINGS, READ_SWEEP_PLACE, domainCheckAsked(), READ_START_PIECES]);
 
-    return { updateCheck: updateCheckIn(update), settings: settingsIn(stored), place: placeIn(place), domainCheck: domainCheckIn(domain) };
+    return { updateCheck: updateCheckIn(update), settings: settingsIn(stored), place: placeIn(place), domainCheck: domainCheckIn(domain), pieces: piecesIn(pieces) };
+  }
+
+  async keepStartPiece(piece: string, since: number): Promise<void> {
+    const ran = { piece, since: v.parse(MOMENT, since) };
+    // The later start stays: two runs that overlap a midnight may keep the piece in either order.
+    const kept = { since: fragment`max(${qualified(startPieces.since)}, excluded.${bare(startPieces.since)})` };
+    await this.#driver.batch([built(BUILD.insert(startPieces).values(ran).onConflictDoUpdate({ target: startPieces.piece, set: kept }))]);
   }
 
   async keepSweepPlace(place: SweepPlace | undefined): Promise<void> {

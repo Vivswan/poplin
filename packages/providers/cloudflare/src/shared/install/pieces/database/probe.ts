@@ -34,6 +34,7 @@ const SERVER_TABLES: ReadonlySet<string> = new Set(["_litestream_seq", "_litestr
 /** Every table poplin's schema steps make, first step to this code's: a database holding the ledger and no table outside this set is poplin's at some schema, one with a table beside them is somebody's; the probe's test pins the set to the steps. */
 export const OWN_TABLES: ReadonlySet<string> = new Set([
   "schema_steps",
+  "start_pieces",
   "sites",
   "versions",
   "earlier_ids",

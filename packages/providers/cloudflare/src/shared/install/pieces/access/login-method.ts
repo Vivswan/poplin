@@ -14,7 +14,7 @@
 
 import { BaseIdentityProviders, type IdentityProviderCreateParams } from "cloudflare/resources/zero-trust/identity-providers/identity-providers";
 import { BaseOrganizations } from "cloudflare/resources/zero-trust/organizations/organizations";
-import { type CloudflareResult, type Connection, callCloudflare } from "../../client";
+import { type CloudflareResult, type Connection, callCloudflare, everyItem } from "../../client";
 import { INSTALL_OBJECTS } from "../../install-objects";
 import { applySteps, type Mode, reportOf, type Synced } from "../../sync";
 
@@ -68,7 +68,7 @@ export function offeredMethods(held: HeldMethods, pending?: ""): string[] {
  * @returns the id of each one the account has, or the refusal of a key that may not read them
  */
 export async function readLoginMethods(connection: Connection, accountId: string): Promise<CloudflareResult<HeldMethods>> {
-  const listed = await callCloudflare(connection, (api) => Array.fromAsync(new BaseIdentityProviders(api).list({ account_id: accountId })));
+  const listed = await callCloudflare(connection, async (api) => everyItem(await new BaseIdentityProviders(api).list({ account_id: accountId })));
   if (!listed.ok) return listed;
 
   const methods: readonly AccountMethod[] = listed.value;

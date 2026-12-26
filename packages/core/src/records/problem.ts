@@ -32,6 +32,7 @@ export const PROBLEM_KINDS = [
   "update_went_back",
   "users_not_carried",
   "rules_not_carried",
+  "logs_not_stated",
   "copy_failed",
   "direct_upload_refused",
   "login_not_repaired",
@@ -84,6 +85,7 @@ export const PROBLEM_WORDS: Readonly<Record<ProblemKind, ProblemWords>> = {
   update_went_back: { sentence: "An update could not change the database, so poplin went back", todo: "Nothing is lost: the install runs the version before. Report it, and update again once a later release is out.", home: "settings", setting: null },
   users_not_carried: { sentence: "A change of the users or the alerts did not take effect", todo: PRESS_REPAIR, home: "domain", setting: null },
   rules_not_carried: { sentence: "A changed setting did not reach every rule of the domain", todo: PRESS_REPAIR, home: "domain", setting: null },
+  logs_not_stated: { sentence: "The setting of the logs did not take effect", todo: PRESS_REPAIR, home: "domain", setting: null },
   copy_failed: { sentence: "A copy of a site was not made", todo: "Duplicate the site again.", home: "usage", setting: null },
   login_not_repaired: { sentence: "The install could not repair its own login", todo: PRESS_REPAIR, home: "domain", setting: null },
   direct_upload_refused: { sentence: "The store refused files sent straight to it, so they went through the install", todo: PRESS_REPAIR, home: "domain", setting: null },
@@ -101,6 +103,7 @@ const ENDED_BY: Readonly<Partial<Record<ProblemKind, Mend>>> = {
   login_not_repaired: "login_stands",
   users_not_carried: "repaired",
   rules_not_carried: "repaired",
+  logs_not_stated: "repaired",
   direct_upload_refused: "repaired",
 };
 

@@ -39,9 +39,10 @@ const ASKS = { list: "list-type", removal: "delete" } as const;
 
 /** The rows whose cost on a bucket and a database of the person's own differs from their cost on the bucket and the database poplin made, by name, each with the most it may cost there; every other row costs the same on both. */
 export const OWN_BUDGETS: Readonly<Record<string, Budget>> = {
-  "scheduled run: the costliest, new instance": { queries: 10, reads: 0, writes: 0, web: 14 },
-  "Domain screen: a check the screen runs on opening, with the kept key": { queries: 4, reads: 0, writes: 0, web: 18 },
-  "Domain screen: repair": { queries: 4, reads: 0, writes: 0, web: 43 },
+  "scheduled run: the day's first, which takes an update, new instance": { queries: 10, reads: 0, writes: 0, web: 13 },
+  "scheduled run: the run after, which repairs the login, new instance": { queries: 7, reads: 0, writes: 0, web: 14 },
+  "Domain screen: a check the screen runs on opening, with the kept key": { queries: 4, reads: 0, writes: 0, web: 16 },
+  "Domain screen: repair": { queries: 4, reads: 0, writes: 0, web: 40 },
   "Sites screen: duplicate a site whole in one request, of as many files as one copies": { queries: 8, reads: 9, writes: 11 },
   "Sites screen: duplicate a site of 1,001 files: first request": { queries: 5, reads: 10, writes: 12 },
   "Sites screen: duplicate a site of 1,001 files: a later request, on an install with no Workflow": { queries: 4, reads: 10, writes: 11 },
@@ -56,7 +57,7 @@ export const OWN_BUDGETS: Readonly<Record<string, Budget>> = {
 
 /** Why a row over a ceiling on a bucket and a database of the person's own is let through for now, by name. */
 export const OWN_KNOWN: Readonly<Record<string, string>> = {
-  "Domain screen: repair": "a repair puts the whole login back in one request, 43 requests to Cloudflare and 4 queries, past the outside's 40: the calls the day's first run makes too, tracked with it as task 48",
+  "Domain screen: repair": "a repair puts the whole login back in one request, 40 requests to Cloudflare and 4 queries, past the outside's 40 with them: a request is not sized as a scheduled run's pieces are, tracked as task 48",
 };
 
 /** The rows not measured on a bucket and a database of the person's own, by name, each with why: a row that would measure another scenario there under its own name. */
@@ -124,5 +125,5 @@ export async function ownMeasured(stage: Stage, tally: Tally, extra: Partial<Bin
   };
   const bindings: Bindings = { ...BINDINGS, DB: undefined, SITES: undefined, STORAGE: OWN_BUCKET, STORAGE_KEY: JSON.stringify(BUCKET_KEY), DATABASE: OWN_DATABASE, DATABASE_TOKEN, ...extra };
 
-  return { worker: instance(stage.w, through.cloudflare, through.latest, asked, queried), bindings, w: stage.w };
+  return { worker: instance(stage.w, through.cloudflare, through.latest, asked, queried, through.fetch), bindings, w: stage.w };
 }
