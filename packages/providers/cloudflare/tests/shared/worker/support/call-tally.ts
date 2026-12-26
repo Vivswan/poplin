@@ -43,7 +43,7 @@ export interface Tally {
   /** The removals from the bucket, up to a thousand keys each. */
   deletes: number;
 
-  /** The requests to the outside past the two services: Cloudflare's API, and the website with a release's files. The keys Access signs with, kept an hour once fetched, are left out: a row measures its own request. */
+  /** The requests to the outside past the two services: Cloudflare's API, and the website with a release's files. The keys Access signs with, kept an hour once fetched, count once on a new instance's first login, and no more while they are kept. */
   web: number;
 }
 

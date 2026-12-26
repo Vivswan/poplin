@@ -8,16 +8,21 @@
 //   the install, with the key it keeps             the same, at a change of the users and on the run that begins a UTC day
 //
 // The key holds "Notifications Write" on an install of either kind, so no token is pasted for an alert the account lacks.
+// With the key, one keeping on scheduled work sends `ALERT_CALLS` requests at most and stops at them, answering `no_room` with what it wrote named: the alert left is kept by the next bounded try.
+// A keeping for a person's change runs on the key as it is, held to no run's count.
 
 import { BasePolicies, type PolicyCreateParams } from "cloudflare/resources/alerting/policies";
 import type { KeyRefusal } from "@poplin/app/src/console/key/records";
 import * as v from "valibot";
 import { type CloudflareResult, type Connection, callCloudflare } from "../../client";
-import { type KeptKey, keyed } from "../../key/kept-key";
+import { boundedKey, type KeptKey, keyed, type Sent } from "../../key/kept-key";
 import { applySteps, type Mode, reportOf, type Synced } from "../../sync";
 
 /** Cloudflare's name of the right an alert is read and written under with the kept key. */
 const KEY_RIGHT = "Notifications Write";
+
+/** The requests one keeping of the alerts with the key sends at most, and stops at: the account's alerts listed, listed again where Cloudflare answered busy once, and each of two made or changed. */
+export const ALERT_CALLS = 4;
 
 /** One alert poplin keeps in an account. */
 export interface AccountAlert {
@@ -34,10 +39,10 @@ export interface AccountAlert {
   readonly filters?: Readonly<Record<string, readonly [string]>>;
 }
 
-/** What keeping the alerts with the kept key came to: the name of each alert that was made or changed, and why the keeping stopped, where it did. One that stopped has kept what it wrote before. */
+/** What keeping the alerts with the kept key came to: the name of each alert that was made or changed, and why the keeping stopped, where it did: `no_room` where it sent its count. One that stopped has kept what it wrote before. */
 export interface KeptAlerts {
   readonly wrote: readonly string[];
-  readonly refusal?: KeyRefusal;
+  readonly refusal?: KeyRefusal | "no_room";
 }
 
 /** A notification policy as the account has it now. Its filters and mechanisms are read as plain objects, since the SDK types the filters of poplin's alerts nowhere. */
@@ -106,20 +111,23 @@ export function listAlerts(connection: Connection, accountId: string): Promise<C
  * @param key - the kept key, or `undefined` on an install that holds none, which answers `no_key` and calls nothing
  * @param alerts - the alerts of the install's kind, kept in this order from one list of the account's policies
  * @param emails - whom every alert goes to: what `alertAddresses` reads from the install's settings, one address at least
- * @returns the name of each alert that was made or changed, none for one that stood, and the key's refusal where the keeping stopped. It throws for nothing Cloudflare answers, and no answer holds the key
+ * @param by - whose keeping this is: a `run`'s is held to `ALERT_CALLS`, a `person`'s to no count
+ * @returns the name of each alert that was made or changed, none for one that stood, and the key's refusal where the keeping stopped, `no_room` where it stopped at its count. It throws for nothing Cloudflare answers, and no answer holds the key
  */
-export async function keepAlerts(key: KeptKey | undefined, accountId: string, alerts: readonly AccountAlert[], emails: readonly string[]): Promise<KeptAlerts> {
+export async function keepAlerts(key: KeptKey | undefined, accountId: string, alerts: readonly AccountAlert[], emails: readonly string[], by: "run" | "person"): Promise<KeptAlerts> {
   const wrote: string[] = [];
-  const listed = await keyed(key, KEY_RIGHT, (connection) => listAlerts(connection, accountId));
-  if (!listed.ok) return { wrote, refusal: listed.refusal };
+  const sent: Sent = { calls: 0, stopped: false };
+  const bounded = key !== undefined && by === "run" ? boundedKey(key, ALERT_CALLS, sent) : key;
+  const listed = await keyed(bounded, KEY_RIGHT, (connection) => listAlerts(connection, accountId));
+  if (!listed.ok) return { wrote, refusal: sent.stopped ? "no_room" : listed.refusal };
 
   for (const alert of alerts) {
-    const kept = await keyed(key, KEY_RIGHT, async (connection): Promise<CloudflareResult<readonly string[]>> => {
+    const kept = await keyed(bounded, KEY_RIGHT, async (connection): Promise<CloudflareResult<readonly string[]>> => {
       const synced = await syncAlert(connection, accountId, alert, emails, "apply", { ok: true, value: listed.value });
 
       return synced.ok ? { ok: true, value: [...synced.report.created, ...synced.report.changed] } : synced;
     });
-    if (!kept.ok) return { wrote, refusal: kept.refusal };
+    if (!kept.ok) return { wrote, refusal: sent.stopped ? "no_room" : kept.refusal };
 
     wrote.push(...kept.value);
   }

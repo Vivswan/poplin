@@ -9,11 +9,15 @@ import type { Login } from "@poplin/core/src/auth/logins";
 import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
 import { OWN_SCHEMA, openDatabase } from "@poplin/core/src/database/open";
 import { POOL_CALLS } from "@poplin/core/src/records/call-budget";
+import type { RuleSettings } from "@poplin/core/src/records/settings";
 import { dayOf } from "@poplin/core/src/records/views";
 import { sha256Of } from "@poplin/core/src/storage/storage";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import manifest from "../../../../../cli/package.json?raw";
 import { INSTALL_OBJECTS } from "../../../src/shared/install/install-objects";
+import { createLoginRepair, REPAIR_CALLS } from "../../../src/shared/install/pieces/access/login-repair";
+import { createUsersFollow, PUSH_CALLS } from "../../../src/shared/install/key/users-follow";
+import { ALERT_CALLS } from "../../../src/shared/install/pieces/alerts/account-alert";
 import { BUDGET_ALERT } from "../../../src/shared/install/pieces/alerts/budget-alert";
 import { CERTIFICATE_ALERT } from "../../../src/with-domain/pieces/alerts/certificate-alert";
 import { botsExpression, outsidePagesExpression } from "../../../src/with-domain/pieces/rules/guards";
@@ -23,7 +27,7 @@ import type { Bindings } from "../../../src/shared/worker/bindings";
 import { runSweep } from "../../../src/shared/worker/sweep";
 import { ACCOUNT, emptyAccount, TEAM, TOKEN } from "../install/support/fake-install";
 import { LAYOUT } from "../install/support/layouts";
-import type { Asked } from "../install/support/replies";
+import { type Asked, refusal } from "../install/support/replies";
 import { ADMIN, api, ask, BINDINGS, cloudflareOf, countedBindings, done, freePlanBindings, installOf, instance, logIn, OWNER, page, problemsOf } from "./support/install";
 import { publish, refusingDatabase, send, sendFile, shortPages, sweep, tokenOf, type World, wait, world } from "./support/install";
 import { fakeLibsqlOverD1 } from "./support/fake-libsql-d1";
@@ -42,7 +46,7 @@ const WHOLE_REMOVAL = 15;
 const MOST_STEP_CALLS = 154;
 
 /** The requests the run's table says a repair of the login sends at the most with the two alerts kept and the carry of the users after it, where each list of the account fits one page. */
-const MOST_REPAIR_CALLS = 31;
+const MOST_REPAIR_CALLS = REPAIR_CALLS + ALERT_CALLS + 2 * PUSH_CALLS;
 
 /** The names of the two alerts an install with a domain keeps, in the order they are kept. */
 const ALERTS = [BUDGET_ALERT.name, CERTIFICATE_ALERT.name];
@@ -98,6 +102,12 @@ async function fiveSatOut(install: Install, w: World): Promise<void> {
 
 /** The token the libSQL server in the runtime asks for: made up, and no secret of anybody's. */
 const OWN_TOKEN = "example-database-token";
+
+/** Keep the pieces of the day's start as done, as the day's first runs leave them, so a test of what a run carries is about the carry alone: the login's repair, the logs, and the asking are other tests' concern. */
+async function dayStarted(database: Install["database"], now: number): Promise<void> {
+  const day = now - (now % DAY_MS);
+  for (const piece of ["update", "login", "logs"]) await database.keepStartPiece(piece, day);
+}
 
 /**
  * A store in hand seen as a bucket behind `fetch`: it declares the budget the S3 store declares, every call to it is counted under `bucket` and the website's under `web`,
@@ -158,6 +168,21 @@ async function behindFetchDatabase(w: World): Promise<{ readonly database: Insta
   return { database: opened.database, calls };
 }
 
+/** Cloudflare answering busy, with the wait the SDK reads before it sends the call again, once for each of `matches`, to the first request each names, and as the account does otherwise. */
+function busyOnce(answer: ReturnType<typeof cloudflareOf>, matches: readonly ((method: string, path: string) => boolean)[]): ReturnType<typeof cloudflareOf> {
+  const left = [...matches];
+
+  return async (input, init) => {
+    const request = new Request(input, init);
+    const at = left.findIndex((match) => match(request.method, new URL(request.url).pathname));
+    if (at < 0) return answer(request);
+
+    left.splice(at, 1);
+
+    return refusal(503, 1, "Service unavailable", { "retry-after-ms": "1" });
+  };
+}
+
 async function keysUnder(prefix: string): Promise<string[]> {
   return (await BINDINGS.SITES.list({ prefix })).objects.map((object) => object.key);
 }
@@ -177,7 +202,7 @@ beforeEach(async () => {
 describe("the scheduled run", () => {
   // Drift: with the login in front of the whole dashboard, an application deleted at Cloudflare shuts every user out, and nothing but this run puts it back with no person.
   // A run that wrote a login that stands, or asked on each of a day's 96 runs, would spend the account's calls for nothing.
-  test("the run that begins a day puts back a login that was removed at Cloudflare, for the stored users and inside its count of calls, and Activity says so; a login that stands is read and not written, and no other run of the day asks", async () => {
+  test("the run that begins a day puts back a login that was removed at Cloudflare, for the stored users and inside its count of calls, and Activity says so; a login that stands is read and not written, and the run after reads the logs only", async () => {
     const account = withMethods();
     const asked: Asked[] = [];
     const keyed = { ...BINDINGS, KEPT_KEY: TOKEN };
@@ -199,7 +224,7 @@ describe("the scheduled run", () => {
     const sameDay = asked.length - first.calls;
     wait(w, 23.75);
     await sweep(worker, w, keyed);
-    const nextDay = { calls: asked.length - first.calls, writes: written().length - first.writes };
+    const nextDay = { calls: asked.length - first.calls - sameDay, writes: written().length - first.writes };
     const said = (await database.listAudit({ limit: 100 })).filter((entry) => entry.action === "domain_synced").map(({ by, detail }) => ({ by, detail }));
 
     expect(made).toEqual({
@@ -208,7 +233,8 @@ describe("the scheduled run", () => {
       variable: { name: "ACCESS", type: "json", json: { team_domain: TEAM, audience: account.applications.find((application) => application.name === INSTALL_OBJECTS.accessApplication)?.aud } },
     });
     // The sixth and the seventh write are the two alerts, made for the first user before the users are carried; the eighth is the carry's own writing of the policy, which no list read just after the repair's is trusted to leave out.
-    expect([first.calls <= MOST_REPAIR_CALLS, first.writes, sameDay, nextDay.calls > 0, nextDay.writes]).toEqual([true, 8, 0, true, 0]);
+    // The run after reads the logs, which had no room beside the repair and the carry: one call, and no write.
+    expect([first.calls <= MOST_REPAIR_CALLS, first.writes, sameDay, nextDay.calls > 0, nextDay.writes]).toEqual([true, 8, 1, true, 0]);
     expect(account.alerts.map((alert) => [alert.name, alert.mechanisms])).toEqual(ALERTS.map((name) => [name, { email: [{ id: OWNER }] }]));
     expect(said).toEqual([
       {
@@ -219,9 +245,9 @@ describe("the scheduled run", () => {
     expect(JSON.stringify([said, await problemsOf(w)])).not.toContain(TOKEN);
   });
 
-  // Drift: a version may expect another login than the one before made, as the one that added a third method to the login's page. With no repair on the runs after an update the page would lack it for up to a day,
-  // and a repair on every run of an install that was updated once would spend the account's calls for good.
-  test("a run within half an hour of an update repairs a login the version before left another way, on any hour of the day; a run with no update behind it, and one after that half hour, read nothing of the login", async () => {
+  // Drift: a version may expect another login than the one before made, as the one that added a third method to the login's page. With no repair after an update the page would lack it for up to a day;
+  // a repair on every run of a window would spend the account's calls twice, and one on every run of an install that was updated once for good.
+  test("the first run after an update repairs a login the version before left another way, on any hour of the day, and once: the runs after it, and a run with no update behind it, read nothing of the login", async () => {
     const account = withMethods();
     const asked: Asked[] = [];
     const keyed = { ...BINDINGS, KEPT_KEY: TOKEN };
@@ -239,7 +265,7 @@ describe("the scheduled run", () => {
       const before = asked.length;
       await sweep(worker, w, bindings);
 
-      return [offered(), asked.length > before];
+      return [offered(), asked.slice(before).some((entry) => entry.path.includes("/access/") || entry.path.includes("/identity_providers"))];
     };
 
     const none = await offeredAfter(plain, keyed, 14);
@@ -251,7 +277,7 @@ describe("the scheduled run", () => {
     expect([none, soon, second, late]).toEqual([
       [["code-1", "passkeys-1"], false],
       [whole, true],
-      [whole, true],
+      [["code-1", "passkeys-1"], false],
       [["code-1", "passkeys-1"], false],
     ]);
   });
@@ -413,6 +439,7 @@ describe("the scheduled run", () => {
     const session = await logIn(worker, w, keyed);
     const { database } = await installOf(w);
     await database.keepDomainCheck({ ran_at: w.clock.now, by: OWNER, run: "repair", pieces: [] }, {});
+    await dayStarted(database, w.clock.now);
     const waits = async (): Promise<boolean | undefined> => database.readDomainCheck().then((kept) => (kept === undefined ? undefined : kept.users_changed_at !== null));
     const emails = (): unknown => account.policies.map((policy) => (policy.include as { email: { email: string } }[]).map((rule) => rule.email.email));
 
@@ -447,6 +474,7 @@ describe("the scheduled run", () => {
     const session = await logIn(worker, w, keyed);
     const { database } = await installOf(w);
     await database.keepDomainCheck({ ran_at: w.clock.now, by: OWNER, run: "repair", pieces: [] }, {});
+    await dayStarted(database, w.clock.now);
     const waits = async (): Promise<boolean | undefined> => database.readDomainCheck().then((kept) => (kept === undefined ? undefined : kept.rules_changed_at !== null));
     const refs = (): unknown => (account.rulesets.http_request_firewall_custom?.rules ?? []).map((rule) => rule.ref);
 
@@ -485,6 +513,7 @@ describe("the scheduled run", () => {
     const session = await logIn(worker, w, keyed);
     const { database } = await installOf(w);
     await database.keepDomainCheck({ ran_at: w.clock.now, by: OWNER, run: "repair", pieces: [] }, {});
+    await dayStarted(database, w.clock.now);
     const waits = async (): Promise<boolean> => database.readDomainCheck().then((kept) => (kept?.rules_changed_at ?? null) !== null);
     const refs = (): unknown => (account.rulesets.http_request_firewall_custom?.rules ?? []).map((rule) => rule.ref).sort();
     const save = async (value: string): Promise<number> => (await send(worker, `${ADMIN}/data/settings`, { texts: { outside_pages: value } }, session, keyed)).status;
@@ -516,12 +545,12 @@ describe("the scheduled run", () => {
     expect([written, await waits(), asked.length - calls, await problemsOf(w)]).toEqual([[all, true], false, 0, []]);
   });
 
-  // Drift: a version may want a guard rule the one before did not make, as the one that added the API rule. With no carry on the runs after an update the rule would wait for a Repair nobody is told to press,
-  // and the gate that upgrades a live install would find a repair with work left. The carry is one try as after a change, so a read that trails the write never ends the waiting.
+  // Drift: a version may want a guard rule the one before did not make, as the one that added the API rule. With no carry after an update the rule would wait for a Repair nobody is told to press,
+  // and the gate that upgrades a live install would find a repair with work left. The carry is one try as after a change, so a read that trails the write never ends the waiting: the run after confirms.
   test.each([
     ["keeps a run of its domain", true],
     ["keeps no run", false],
-  ])("a run within half an hour of an update writes the guard rule the version before did not make, on an install that %s; the run past that half hour confirms the rules, and a run with no update behind it writes nothing", async (_kind, keeps) => {
+  ])("the first run after an update writes the guard rule the version before did not make, once, on an install that %s; the run after confirms the rules, and a run with no update behind it writes nothing", async (_kind, keeps) => {
     const account = withMethods();
     const asked: Asked[] = [];
     const keyed = { ...BINDINGS, KEPT_KEY: TOKEN };
@@ -559,19 +588,15 @@ describe("the scheduled run", () => {
     const second = [await ruleWrites(updatedWorker, updated, 29), refs(), await waits()];
     const after = [await ruleWrites(updatedWorker, updated, 44), refs(), await waits()];
     const quiet = [await ruleWrites(updatedWorker, updated, 59), refs(), await waits()];
-    // A mark is later than every mark before it: the second run in the window set the change to wait anew, so its mark is the later one.
-    const [soonMark = null, secondMark = null] = [soon[2], second[2]].map((mark) => (typeof mark === "number" ? mark : null));
-    const renewed = keeps ? soonMark !== null && secondMark !== null && secondMark > soonMark : soonMark === null && secondMark === null;
 
     expect([plain, soon.slice(0, 2), typeof soon[2]]).toEqual([
       [[], two, keeps ? null : "no run"],
       [["POST /zones/zone-1/rulesets/set-custom/rules"], all],
       keeps ? "number" : "string",
     ]);
-    // The site rules were written anew with the settings' values, by their ids, and the API rule by nothing a second time.
-    expect([second.slice(0, 2), renewed, after, quiet, await problemsOf(w)]).toEqual([
-      [[], all],
-      true,
+    // The run after reads the rules as written and lets the mark go; the API rule is written by nothing a second time.
+    expect([second, after, quiet, await problemsOf(w)]).toEqual([
+      [[], all, keeps ? null : "no run"],
       [[], all, keeps ? null : "no run"],
       [[], all, keeps ? null : "no run"],
       [],
@@ -588,6 +613,7 @@ describe("the scheduled run", () => {
     const calls = api(worker, await tokenOf(w, "admin"), (input, init) => ask(worker, input, init, bindings), admin);
     const { database } = await installOf(w);
     await database.keepDomainCheck({ ran_at: w.clock.now, by: OWNER, run: "repair", pieces: [] }, {});
+    await dayStarted(database, w.clock.now);
     const mailed = (): unknown => account.alerts.map((alert) => [alert.name, alert.mechanisms]);
     const to = (email: string): unknown => alerts.map((name) => [name, { email: [{ id: email }] }]);
     const users = async (emails: string[]): Promise<unknown> => done(await calls.config.$patch({ query: {}, json: { users: emails as Login[] } }));
@@ -623,6 +649,7 @@ describe("the scheduled run", () => {
     const calls = api(worker, await tokenOf(w, "admin"), (input, init) => ask(worker, input, init, bindings), admin);
     const { database } = await installOf(w);
     await database.keepDomainCheck({ ran_at: w.clock.now, by: OWNER, run: "repair", pieces: [] }, {});
+    await dayStarted(database, w.clock.now);
     const mailed = (): unknown => account.alerts.map((alert) => [alert.name, alert.mechanisms]);
     const to = (emails: readonly string[]): unknown => alerts.map((name) => [name, { email: emails.map((id) => ({ id })) }]);
     const marks = async (): Promise<unknown> => database.readDomainCheck().then((kept) => [kept?.users_changed_at ?? null, (kept?.alerts_changed_at ?? null) !== null]);
@@ -673,7 +700,7 @@ describe("the scheduled run", () => {
   });
 
   // Drift: the run comes 96 times a day whether anything is due or not. One that walked every site to find the due ones, and read the settings at each step, asked more of the database the more sites an install held, for nothing.
-  test("a run with nothing due asks the database six questions on an instance that runs, and one more on a day's first run to keep what the website said, however many sites the install holds", async () => {
+  test("a run with nothing due asks the database six questions on an instance that runs, and two more on a day's first run, what the website said and the asking kept as done, however many sites the install holds", async () => {
     const tally = { calls: 0 };
     const worker = instance(w);
     await ask(worker, `${ADMIN}/api/whoami`, {}, countedBindings(tally));
@@ -694,7 +721,7 @@ describe("the scheduled run", () => {
     wait(w, 0.25);
     later.push(await run());
 
-    expect([first, later, await states()]).toEqual([7, [6, 6], { live: 12, trash: 0 }]);
+    expect([first, later, await states()]).toEqual([8, [6, 6], { live: 12, trash: 0 }]);
   });
 
   // Drift: the same run on an install that holds a key, which also confirms what a change carried to Cloudflare. A run that read the marks in a call of its own, or asked Cloudflare with no mark set, would spend a call 96 times a day for nothing;
@@ -709,6 +736,7 @@ describe("the scheduled run", () => {
     const session = await logIn(worker, w, keyed);
     const { database } = await installOf(w);
     await database.keepDomainCheck({ ran_at: w.clock.now, by: OWNER, run: "repair", pieces: [] }, {});
+    await dayStarted(database, w.clock.now);
     // One run a quarter of an hour on: its calls to the database, and to Cloudflare.
     const run = async (): Promise<readonly [number, number]> => {
       wait(w, 0.25);
@@ -733,7 +761,7 @@ describe("the scheduled run", () => {
     const alertsStand = await run();
 
     expect([quiet, await run()]).toEqual([[6, 0], [6, 0]]);
-    expect([rulesWritten, rulesStand, alertsWritten, alertsStand]).toEqual([[8, 5], [8, 3], [8, 6], [8, 4]]);
+    expect([rulesWritten, rulesStand, alertsWritten, alertsStand]).toEqual([[8, 4], [8, 2], [8, 5], [8, 3]]);
   });
 
   // Drift: R2 bills every listing past a month's free million writes, and the sweep lists a folder to empty it. A run that listed uncounted would have no bound; one that shared the day's bound with every publish could be kept from removing files for good.
@@ -803,8 +831,8 @@ describe("the scheduled run", () => {
   });
 
   // Drift: an install has no build between a release and its running code: the scheduled run is the whole of it.
-  // A run that read no key, sent the form another way than workerd does, or cost more queries than counted here would leave the switch dead or pass what D1 answers one invocation.
-  test("with auto_update on and a kept key, the run three days after a release was first seen uploads it once inside a Free invocation, three database calls above a day's first run and one more for the logs stated, and no later run does", async () => {
+  // A run that read no key, sent the form another way than workerd does, or asked more queries than one invocation's line would leave the switch dead or fail here, where the database refuses the query past the line.
+  test("with auto_update on and a kept key, the run three days after a release was first seen uploads it once inside a Free invocation, and no later run does", async () => {
     const release = await ownRelease("999.0.0");
     const tally = { calls: 0 };
     const run = async (): Promise<number> => {
@@ -827,10 +855,10 @@ describe("the scheduled run", () => {
     wait(w, 0.25);
     await run();
     wait(w, 24);
-    const dayAfter = await run();
+    await run();
     const started = (await database.listAudit({ limit: 100 })).filter((entry) => entry.action === "update_started").map(({ by, detail }) => ({ by, detail }));
 
-    expect([early, taking - dayAfter]).toEqual([0, 4]);
+    expect([early, taking <= INVOCATION_CALLS]).toEqual([0, true]);
     expect(release.uploads).toEqual([release.upload]);
     expect(started).toEqual([{ by: "sweep@poplin.invalid", detail: { from: OWN_VERSION, to: "999.0.0", automatic: true } }]);
     expect(await problemsOf(w)).toEqual([]);
@@ -940,27 +968,49 @@ describe("the scheduled run", () => {
     expect([await states(), (await keysUnder("")).length, calls, calls.bucket + calls.web <= run]).toEqual([{ live: 0, trash: 0 }, 0, { bucket: 30, web: 1 }, true]);
   });
 
-  // Drift: the users' carry after the login's repair reserves 12 calls, and a whole step of five removals never fitted the 40 beside them, so the trash was never emptied while a repair was pending.
-  // The fixture isolates that reservation; a keyed run reserves more and gets a smaller step by the same rule.
-  test("a run under the outside pool, a bucket behind fetch as the S3 store declares it, with the users' carry reserved against it after the login's repair, takes a step sized to what the 40 have left: four of five sat-out sites", async () => {
+  // Drift: the login's repair is taken as declared, 21, whatever the repair sent: a run that counted the requests sent alone would size its step on a pool it had promised away.
+  // And a whole step of five removals never fitted the 40 beside it, so the trash was never emptied while a repair was pending; the step is sized to what is left instead.
+  test("a run under the outside pool, a bucket behind fetch as the S3 store declares it, with the login's repair taken, takes a step sized to what the 40 have left: three of five sat-out sites", async () => {
     await ask(instance(w), `${ADMIN}/api/whoami`);
     const install = await installOf(w);
     await fiveSatOut(install, w);
     w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
     const { outside, asking, calls, run } = behindFetch(install.store);
-    const repair = async (): Promise<{ wrote: never[]; users: true; calls: 0; refusal: undefined }> => ({ wrote: [], users: true, calls: 0, refusal: undefined });
+    const repair = async (): Promise<{ wrote: never[]; users: false; calls: 0; refusal: undefined }> => ({ wrote: [], users: false, calls: 0, refusal: undefined });
     const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair } };
 
     await runSweep({ ...install, store: outside }, asking, running);
 
-    expect([await states(), (await keysUnder("")).length, calls, calls.bucket + calls.web <= run]).toEqual([{ live: 0, trash: 1 }, 3, { bucket: 24, web: 1 }, true]);
+    // The asking's 1 and the repair's 21 leave 18: three removals of 6.
+    expect([await states(), (await keysUnder("")).length, calls, calls.bucket + calls.web <= run]).toEqual([{ live: 0, trash: 2 }, 6, { bucket: 18, web: 1 }, true]);
+  });
+
+  // Drift: the login's repair and the users' carry after it are taken as declared, 21 and 16, whatever the repair sent: with 2 of the 40 left no removal fits, and a run that sized its step on the requests sent alone
+  // would have sent past the 40; the run after, with nothing of the day's left to do, empties the trash.
+  test("a run under the outside pool, a bucket behind fetch as the S3 store declares it, with the login's repair and the users' carry after it taken, has no room for a removal and leaves the trash to the run after", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    await fiveSatOut(install, w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const { outside, asking, calls, run } = behindFetch(install.store);
+    const repair = async (): Promise<{ wrote: string[]; users: true; calls: 0; refusal: undefined }> => ({ wrote: [INSTALL_OBJECTS.accessPolicy], users: true, calls: 0, refusal: undefined });
+    const push = async (): Promise<{ readonly ok: true; readonly stood: true }> => ({ ok: true, stood: true });
+    const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair }, follow: { where: "Cloudflare", holdsKey: () => true, push } };
+
+    await runSweep({ ...install, store: outside }, asking, running);
+    const first = [await states(), { ...calls }];
+    wait(w, 0.25);
+    await runSweep({ ...install, store: outside }, asking, running);
+
+    // The asking's 1, the repair's 21, and the carry's 16 leave 2: no removal of 6 fits; the run after removes all five in 30.
+    expect([first, await states(), calls, calls.bucket + calls.web <= run]).toEqual([[{ live: 0, trash: 5 }, { bucket: 0, web: 1 }], { live: 0, trash: 0 }, { bucket: 30, web: 1 }, true]);
   });
 
   // Drift: a database reached by fetch makes an outside call of every batch, which a bucket reached by fetch and the website share under the 50 of one invocation. A run that charged the database's calls to no pool
   // took a step of five removals beside them, and such a run on an install with pending uploads of thousands of files made 56 outside calls.
-  // The sizing, by the run's table: the start and the day's answer are 2 queries and the website 1 request; the walk's first step, over the expired sites, lists none for 1 query; at the trash, 3 queries so far,
-  // the step's 12 and the closing 2 leave 40 - 3 - 1 - 14 = 22 for the bucket, three removals of 6; the step's listing, removal, first write taken, and folders forgotten are 4 queries, so 18 bucket calls and 7 queries
-  // leave 40 - 7 - 1 - 18 - 14 = 0, no removal more, and the run ends with the meter settled and the place kept: 9 queries.
+  // The sizing, by the run's table: the start, the day's answer, and the asking kept as done are 3 queries and the website 1 request; the walk's first step, over the expired sites, lists none for 1 query; at the trash, 4 queries so far,
+  // the step's 12 and the closing 2 leave 40 - 4 - 1 - 14 = 21 for the bucket, three removals of 6; the step's listing, removal, first write taken, and folders forgotten are 4 queries, so 18 bucket calls and 8 queries
+  // leave 40 - 8 - 1 - 18 - 14 < 6, no removal more, and the run ends with the meter settled and the place kept: 10 queries.
   test("a run under the outside pool for both, a bucket and a database reached by fetch, takes a step sized to what the 40 have left beside its own queries: three of five sat-out sites, every call of the run inside the 40", async () => {
     await ask(instance(w), `${ADMIN}/api/whoami`);
     const install = await installOf(w);
@@ -970,28 +1020,433 @@ describe("the scheduled run", () => {
 
     await runSweep({ ...install, database, store: outside }, asking, keylessRunning(false));
 
-    expect([await states(), (await keysUnder("")).length, calls, queries, queries.database + calls.bucket + calls.web <= run]).toEqual([{ live: 0, trash: 2 }, 6, { bucket: 18, web: 1 }, { database: 9 }, true]);
+    expect([await states(), (await keysUnder("")).length, calls, queries, queries.database + calls.bucket + calls.web <= run]).toEqual([{ live: 0, trash: 2 }, 6, { bucket: 18, web: 1 }, { database: 10 }, true]);
   });
 
   // Drift: a database reached by fetch beside the bucket poplin made drew on the host's pool with the bucket, which had 290 left, so a day's first run whose repair had sent 31 requests still took a whole step of a dozen queries more,
-  // and the run's requests passed the 50 one invocation may send. The database's queries and the web's requests share the outside's 40 whatever the bucket draws on.
-  // The sizing: the website's 1 request, the repair's 31, and the alerts' 3 are 35; the start, the day's answer, and the problem ended are 3 queries; the step's 12 and the closing 2 would pass 40, so no step is taken,
-  // and the run's queries end at the place kept: 4 in all. The same run on the database poplin made charges no query to the outside, and the bucket's 150 fit the host's 290.
-  test("a run on a database reached by fetch beside the bucket poplin made, the login's repair having spent 31 requests, takes no step, and the same run on the database poplin made takes the whole step", async () => {
+  // and the run's requests passed the 50 one invocation may send. The database's queries and the web's requests share the outside's 40 whatever the bucket draws on: the start's query, the asking's 2 and 1 request,
+  // the release's 6 queries and 12 requests, and the login's 4 and 21 are 47 as the run's header adds them, 44 with the three queries the release made, so the repair waits for the run after, and the logs' 3 and 6 run;
+  // the kept starts say which ran. On D1 the queries draw on the host's pool,
+  // and the first run does all three.
+  test("on a database reached by fetch beside the bucket poplin made, the day's first run that takes a release leaves the login's repair for the run after and states the logs, as the kept starts say; on D1 one run does all", async () => {
+    const release = await ownRelease("999.0.0");
+    const server = fakeLibsqlOverD1(BINDINGS.DB, OWN_TOKEN);
+    const outside = { requests: 0 };
+    const asked: Asked[] = [];
+    const accountSide = cloudflareOf(withMethods(), asked);
+    // The login, the alerts, and the Worker's variable are the account's to answer; the release's reads and its upload are the stand-in's.
+    const cloudflare: ReturnType<typeof cloudflareOf> = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+
+      return ["/access/", "/identity_providers", "/alerting/", "/script-settings"].some((part) => pathname.includes(part)) ? accountSide(request) : release.cloudflare(request);
+    };
+    const counting = <Given extends unknown[]>(send: (...given: Given) => Promise<Response>): ((...given: Given) => Promise<Response>) => {
+      return (...given) => {
+        if (!(typeof given[0] === "string" && given[0].startsWith("data:"))) outside.requests += 1;
+
+        return send(...given);
+      };
+    };
+    const own = { ...BINDINGS, DB: undefined, DATABASE: { url: "https://my-database-example.turso.io" }, DATABASE_TOKEN: OWN_TOKEN, KEPT_KEY: OWN_KEY } as unknown as Bindings;
+    const keyed = { ...BINDINGS, KEPT_KEY: OWN_KEY };
+    const instanceOn = (ownDatabase: boolean): ReturnType<typeof instance> =>
+      instance(w, counting(cloudflare), { ...release.latest, fetch: counting(release.latest.fetch) }, undefined, ownDatabase ? counting((request: Request) => server.fetch(request)) : undefined);
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const { database } = await installOf(w);
+    await database.changeSettings({ auto_update: true }, { as: "person", by: OWNER, at: w.clock.now });
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const run = async (ownDatabase: boolean): Promise<readonly [requests: number, kept: Record<string, number>, uploads: number]> => {
+      outside.requests = 0;
+      await sweep(instanceOn(ownDatabase), w, ownDatabase ? own : keyed);
+
+      // The three pieces a day wants: the users carried after a repair and the rules after the update find their room in runs of their own, outside this test's claim.
+      return [outside.requests, Object.fromEntries([...(await database.readSweepStart()).pieces].filter(([name]) => ["update", "login", "logs"].includes(name))), release.uploads.length];
+    };
+    const dayOf = (): number => w.clock.now - (w.clock.now % DAY_MS);
+
+    // The run that learns of the release, on the database reached by fetch; three days on, the day's first run takes it.
+    const learned = await run(true);
+    const day0 = dayOf();
+    wait(w, 3 * 24);
+    const first = await run(true);
+    const day3 = dayOf();
+    wait(w, 0.25);
+    const second = await run(true);
+    wait(w, 0.25);
+    const third = await run(true);
+    wait(w, 24);
+    const nextDay = await run(false);
+    const day4 = dayOf();
+
+    expect([learned[1], learned[2], first[1], first[2]]).toEqual([{ update: day0, login: day0, logs: day0 }, 0, { update: day3, login: day0, logs: day3 }, 1]);
+    expect([second[1], second[2], third[1], nextDay[1], nextDay[2]]).toEqual([{ update: day3, login: day3, logs: day3 }, 1, { update: day3, login: day3, logs: day3 }, { update: day4, login: day4, logs: day4 }, 1]);
+    expect([learned[0], first[0], second[0], third[0]].every((requests) => requests <= POOL_CALLS.outside)).toBe(true);
+  });
+
+  // Drift: the guard rules written anew after an update cost seven queries where the settings change during the first write and the second write is refused: the change set to wait, two claims, two settlements, the problem
+  // noted, and the piece kept. Declared as six, the piece was admitted on a database reached by fetch with 22 calls taken, and the run ended at 41.
+  test("the rules written anew after an update, with the settings changed during the first write and the second refused, cost the run the seven queries they declare, and note the problem", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    await install.database.keepDomainCheck({ ran_at: w.clock.now, by: OWNER, run: "repair", pieces: [] }, {});
+    const { asking } = behindFetch(install.store);
+    const { database, calls: queries } = await behindFetchDatabase(w);
+    const pushed: string[] = [];
+    const rules = {
+      holdsKey: () => true,
+      push: async (settings: RuleSettings): Promise<{ readonly ok: true; readonly rules: "written" } | { readonly ok: false; readonly refusal: "lacks_right" }> => {
+        pushed.push(settings.outside_pages);
+        if (pushed.length > 1) return { ok: false, refusal: "lacks_right" };
+
+        // The settings change while the first write is under way, by a request of another instance: no query of this run.
+        await install.database.changeSettings({ outside_pages: "allowed" }, { as: "person", by: OWNER, at: w.clock.now });
+
+        return { ok: true, rules: "written" };
+      },
+    };
+    const running = { ...keylessRunning(false), updatedAt: w.clock.now - 60_000, rules };
+
+    await runSweep({ ...install, database }, asking, running);
+
+    // The start's 1, the asking's 2, the rules' 7, and the walk's 5 with nothing due.
+    expect([pushed, queries.database, await problemsOf(w)]).toEqual([["blocked", "allowed"], 15, [["rules_not_carried", 1, null]]]);
+  });
+
+  // Drift: a repair lists the account's applications and policies, which Cloudflare pages by the account's size, and the SDK sends a failed request again: no count knows them ahead.
+  // A repair that went on would pass the outside's 50 on a large account and die mid-way with the run; one that stopped silently would leave the login half made with nobody told.
+  test("a repair whose lists run to more pages than its count allows stops before the request that would pass it, says no_room, and has written nothing", async () => {
+    const sent: string[] = [];
+    const paging = async (input: string | URL | Request): Promise<Response> => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      sent.push(url.pathname);
+      const page = Number(url.searchParams.get("page") ?? "1");
+      // The methods fit one page, and a second asked for is empty; the policies run to fifty pages of one unrelated policy each.
+      if (url.pathname.endsWith("/identity_providers")) {
+        const methods = page === 1 ? [{ id: "code-1", name: "One-time PIN", type: "onetimepin", config: {} }] : [];
+
+        return Response.json({ success: true, errors: [], messages: [], result: methods, result_info: { page, per_page: 20, total_pages: 1, count: methods.length, total_count: 1 } });
+      }
+
+      const info = { page, per_page: 1, total_pages: 50, count: 1, total_count: 50 };
+
+      return Response.json({ success: true, errors: [], messages: [], result: [{ id: `other-${page}`, name: "other", decision: "allow", include: [] }], result_info: info });
+    };
+    const repair = createLoginRepair({ connection: { key: "example-key", fetch: paging } }, { accountId: ACCOUNT, script: "poplin", adminHost: LAYOUT.adminHostname, privateSites: "p" });
+
+    const repaired = await repair.repair([OWNER as Login]);
+    const policyPages = sent.filter((path) => path.endsWith("/access/policies")).length;
+
+    expect([repaired.refusal, repaired.calls, repaired.wrote, sent.length, policyPages >= 10]).toEqual(["no_room", REPAIR_CALLS, [], REPAIR_CALLS, true]);
+  });
+
+  // Drift: the carry of the users lists the account's policies, which Cloudflare pages by the account's size; a carry that went on would spend what the run took for it many times over, as the repair would.
+  test("a carry of the users whose policies list runs to more pages than a try's count allows stops at the count and answers no_room, which is noted and leaves the change pending", async () => {
+    const sent: string[] = [];
+    const paging = async (input: string | URL | Request): Promise<Response> => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      sent.push(url.pathname);
+      const page = Number(url.searchParams.get("page") ?? "1");
+
+      return Response.json({ success: true, errors: [], messages: [], result: [{ id: `other-${page}`, name: "other", decision: "allow", include: [] }], result_info: { page, per_page: 1, total_pages: 50, count: 1, total_count: 50 } });
+    };
+    const follow = createUsersFollow({ connection: { key: "example-key", fetch: paging } }, ACCOUNT, [], "run");
+
+    const pushed = await follow.push([OWNER as Login], []);
+
+    expect([pushed, sent.length]).toEqual([{ ok: false, refusal: "no_room" }, PUSH_CALLS]);
+  });
+
+  // Drift: a repair that sent its count of requests before it was through, tried again on every run of the day, spent its 16 on each and left the walk's smallest step no room: the trash was never emptied on such an account.
+  // One kept done with no problem would leave the login half made with nobody told.
+  test("a run whose login's repair stopped for room notes the cause and keeps the day's repair done, the runs after it step without repairing, and the next day's first run repairs again", async () => {
     await ask(instance(w), `${ADMIN}/api/whoami`);
     const install = await installOf(w);
     await fiveSatOut(install, w);
     w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const repairs: number[] = [];
+    const repair = async (): Promise<{ wrote: never[]; users: false; calls: number; refusal: "no_room" }> => {
+      repairs.push(w.clock.now);
+
+      return { wrote: [], users: false, calls: REPAIR_CALLS, refusal: "no_room" };
+    };
+    const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair } };
+    const { outside, asking, calls } = behindFetch(install.store);
+    const kept = async (): Promise<string[]> => [...(await install.database.readSweepStart()).pieces.keys()].sort();
+
+    await runSweep({ ...install, store: outside }, asking, running);
+    const first = [repairs.length, await kept(), await problemsOf(w), calls.bucket];
+    wait(w, 0.25);
+    await runSweep({ ...install, store: outside }, asking, running);
+    wait(w, 0.25);
+    await runSweep({ ...install, store: outside }, asking, running);
+    const sameDay = [repairs.length, await states(), (await keysUnder("")).length];
+    wait(w, 23.5);
+    await runSweep({ ...install, store: outside }, asking, running);
+
+    // The asking's 1 and the repair's 21 leave the bucket behind fetch 18 on the first run: three removals of 6; the two runs after remove the rest with no repair before them.
+    expect(first).toEqual([1, ["login", "update"], [["login_not_repaired", 1, "no_room: the account's Access lists run past the requests one run has"]], 18]);
+    expect([sameDay, repairs.length]).toEqual([[1, { live: 0, trash: 0 }, 0], 2]);
+  });
+
+  // Drift: the users carried anew after a repair make five queries at the most, two claims, two settlements, and a problem noted, and the piece is kept in one more: declared as five, the piece passed the pool by one
+  // on a database reached by fetch where the first try read users that changed meanwhile and the second was refused.
+  test("the users carried anew as a piece, with the users changed during the first try and the second refused, cost the run six queries, inside the seven the piece declares, and note the problem", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
     const { asking } = behindFetch(install.store);
     const { database, calls: queries } = await behindFetchDatabase(w);
-    const repair = async (): Promise<{ wrote: never[]; users: false; calls: number; refusal: undefined }> => ({ wrote: [], users: false, calls: MOST_REPAIR_CALLS, refusal: undefined });
-    const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair } };
+    const pushes: string[][] = [];
+    const repair = async (): Promise<{ wrote: string[]; users: true; calls: number; refusal: undefined }> => ({ wrote: [INSTALL_OBJECTS.accessPolicy], users: true, calls: REPAIR_CALLS, refusal: undefined });
+    const push = async (users: readonly Login[]): Promise<{ readonly ok: true; readonly stood: false } | { readonly ok: false; readonly refusal: "lacks_right" }> => {
+      pushes.push([...users]);
+      if (pushes.length > 1) return { ok: false, refusal: "lacks_right" };
 
+      // The users change while the first try is under way, by a request of another instance: no query of this run.
+      await install.database.addLogin("bo@example.com" as Login, { as: "person", by: OWNER, at: w.clock.now });
+
+      return { ok: true, stood: false };
+    };
+    const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair }, follow: { where: "Cloudflare", holdsKey: () => true, push } };
+
+    // The first run repairs and has no room for the carry; the second does the carry alone: the start's 1, the piece's 6, and the walk's 5 with nothing due.
     await runSweep({ ...install, database }, asking, running);
-    const outside = [await states(), (await keysUnder("")).length, queries.database];
+    wait(w, 0.25);
+    Object.assign(queries, { database: 0 });
+    await runSweep({ ...install, database }, asking, running);
+
+    expect([pushes.map((users) => users.length), queries.database, await problemsOf(w)]).toEqual([[1, 2], 12, [["users_not_carried", 1, null]]]);
+  });
+
+  // Drift: a carry deferred after the repair wrote the policy, done as its piece, was admitted a second time by the run's carry of what waits, which read the domain's marks as the run's start found them:
+  // two carries spent 24 requests on a database reached by fetch, and the walk's smallest step found no room.
+  test("a deferred carry of the users, on an install whose domain already holds a pending mark, is carried once by the run that has room for it, and that run still steps", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    await install.database.keepDomainCheck({ ran_at: w.clock.now, by: OWNER, run: "repair", pieces: [] }, {});
+    await install.database.settleUsers({ users: null, since: 0 }, w.clock.now);
+    await fiveSatOut(install, w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    // The day's pieces are done, and a repair wrote the policy on a run with no room to carry after it: the piece alone is due, on a pool with nothing taken.
+    await dayStarted(install.database, w.clock.now);
+    await install.database.keepStartPiece("policy-written", w.clock.now);
+    const { asking } = behindFetch(install.store);
+    const pushes: number[] = [];
+    const push = async (): Promise<{ readonly ok: true; readonly stood: true }> => {
+      pushes.push(w.clock.now);
+
+      return { ok: true, stood: true };
+    };
+    const running = { ...keylessRunning(true), follow: { where: "Cloudflare", holdsKey: () => true, push } };
+
     await runSweep(install, asking, running);
 
-    expect([outside, await states(), (await keysUnder("")).length]).toEqual([[{ live: 0, trash: 5 }, 15, 4], { live: 0, trash: 0 }, 0]);
+    // The piece's 16 and a second carry's 16 would both fit the 40: only the run's word that the piece ran keeps the carry of what waits from making a second; the bucket poplin made pays the removals.
+    expect([pushes.length, await states()]).toEqual([1, { live: 0, trash: 0 }]);
+  });
+
+  // Drift: a user added while the day's repair wrote the policy is carried anew after it; a carry the run had no room for was remembered by nothing on an install that keeps no run of its domain, so two stored users
+  // met one in the policy until the next day, with no problem noted.
+  test("the users' carry a run had no room for after the repair wrote their policy is carried by the next run, on an install that keeps no run of its domain, under a database reached by fetch", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const { asking } = behindFetch(install.store);
+    const { database } = await behindFetchDatabase(w);
+    const pushes: number[] = [];
+    const repair = async (): Promise<{ wrote: string[]; users: true; calls: number; refusal: undefined }> => ({ wrote: [INSTALL_OBJECTS.accessPolicy], users: true, calls: REPAIR_CALLS, refusal: undefined });
+    const push = async (): Promise<{ readonly ok: true; readonly stood: true }> => {
+      pushes.push(w.clock.now);
+
+      return { ok: true, stood: true };
+    };
+    const follow = { where: "Cloudflare", holdsKey: () => true, push };
+    const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair }, follow };
+    const kept = async (): Promise<string[]> => [...(await install.database.readSweepStart()).pieces.keys()].sort();
+
+    // The start's 1, the asking's 2 and 1, and the login's 4 and 21 leave the piece's 7 and 16 no room: 52.
+    await runSweep({ ...install, database }, asking, running);
+    const first = [pushes.length, await kept()];
+    wait(w, 0.25);
+    await runSweep({ ...install, database }, asking, running);
+    const second = [pushes.length, await kept()];
+    wait(w, 0.25);
+    await runSweep({ ...install, database }, asking, running);
+
+    expect([first, second, pushes.length]).toEqual([[0, ["login", "policy-written", "update"]], [1, ["login", "policy-written", "update", "users"]], 1]);
+  });
+
+  // Drift: a repair Cloudflare did not answer was kept as done for the day, so the login stayed as it was until the next day's run, with nothing noted and nobody told.
+  test("a repair Cloudflare does not answer leaves the login due and notes nothing: the next run puts the login back and keeps the piece", async () => {
+    const account = withMethods();
+    const asked: Asked[] = [];
+    const keyed = { ...BINDINGS, KEPT_KEY: TOKEN };
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const { database } = await installOf(w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const kept = async (): Promise<string[]> => [...(await database.readSweepStart()).pieces.keys()].sort();
+    // The repair's first request, the login methods listed, is answered busy three times: the SDK gives the call up.
+    const methods = (method: string, path: string): boolean => method === "GET" && path.endsWith("/identity_providers");
+    const down = instance(w, busyOnce(cloudflareOf(account, asked), [methods, methods, methods]));
+
+    await sweep(down, w, keyed);
+    const first = [await kept(), account.applications.length, asked.filter((entry) => entry.method !== "GET").length, await problemsOf(w)];
+    wait(w, 0.25);
+    await sweep(instance(w, cloudflareOf(account, asked)), w, keyed);
+
+    expect(first).toEqual([["logs", "update"], 0, 0, []]);
+    expect([await kept(), account.applications.map((application) => application.name).sort()]).toEqual([
+      ["login", "logs", "policy-written", "update", "users"],
+      [INSTALL_OBJECTS.accessApplication, INSTALL_OBJECTS.accessOpenApplication],
+    ]);
+  });
+
+  // Drift: a carry of the users Cloudflare did not answer, done as the piece after the repair wrote their policy, was kept as done on an install that keeps no run of its domain: the users stood as the repair wrote them until the next repair.
+  test("the users carried anew after a repair, when Cloudflare does not answer the try, stay due and are carried by the next run, on an install that keeps no run of its domain", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const { asking } = behindFetch(install.store);
+    const pushes: number[] = [];
+    const repair = async (): Promise<{ wrote: string[]; users: true; calls: number; refusal: undefined }> => ({ wrote: [INSTALL_OBJECTS.accessPolicy], users: true, calls: REPAIR_CALLS, refusal: undefined });
+    const push = async (): Promise<{ readonly ok: true; readonly stood: true } | { readonly ok: false; readonly refusal: "unreachable" }> => {
+      pushes.push(w.clock.now);
+
+      return pushes.length === 1 ? { ok: false, refusal: "unreachable" } : { ok: true, stood: true };
+    };
+    const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair }, follow: { where: "Cloudflare", holdsKey: () => true, push } };
+    const kept = async (): Promise<string[]> => [...(await install.database.readSweepStart()).pieces.keys()].sort();
+
+    await runSweep(install, asking, running);
+    const first = [pushes.length, await kept()];
+    wait(w, 0.25);
+    await runSweep(install, asking, running);
+
+    // The piece remembers the change the install's domain does not: the try nothing answered notes nothing, and the next run carries.
+    expect([first, pushes.length, await kept(), await problemsOf(w)]).toEqual([[1, ["login", "policy-written", "update"]], 2, ["login", "policy-written", "update", "users"], []]);
+  });
+
+  // Drift: the guard rules written anew after an update, when Cloudflare did not answer, were kept as done: a rule the new version wants stayed unmade until a person changed a setting or pressed Repair.
+  test("the guard rules written anew after an update, when Cloudflare does not answer the try, stay due and are written by the next run", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    await dayStarted(install.database, w.clock.now);
+    const { asking } = behindFetch(install.store);
+    const pushes: number[] = [];
+    const push = async (): Promise<{ readonly ok: true; readonly rules: "written" } | { readonly ok: false; readonly refusal: "unreachable" }> => {
+      pushes.push(w.clock.now);
+
+      return pushes.length === 1 ? { ok: false, refusal: "unreachable" } : { ok: true, rules: "written" };
+    };
+    const running = { ...keylessRunning(false), updatedAt: w.clock.now - 60_000, rules: { holdsKey: () => true, push } };
+    const kept = async (): Promise<string[]> => [...(await install.database.readSweepStart()).pieces.keys()].sort();
+
+    await runSweep(install, asking, running);
+    const first = [pushes.length, await kept()];
+    wait(w, 0.25);
+    await runSweep(install, asking, running);
+
+    // The piece remembers the change the install's domain does not: the try nothing answered notes nothing, and the next run writes.
+    expect([first, pushes.length, await kept(), await problemsOf(w)]).toEqual([[1, ["login", "logs", "update"]], 2, ["login", "logs", "rules", "update"], []]);
+  });
+
+  // Drift: a keeping of the alerts that stopped at its count after the repair wrote the login was read as no answer and dropped: the alert left unmade was reported nowhere, and the day's repair was kept as done over it.
+  test("a keeping of the alerts that stops at its count after the repair notes the cause and leaves the login due: the next run reads the login standing, keeps the alert that was missing, and ends the problem", async () => {
+    const account = withMethods();
+    account.policies.push({ id: "policy-1", name: INSTALL_OBJECTS.accessPolicy, decision: "allow", include: [{ email: { email: OWNER } }] });
+    const asked: Asked[] = [];
+    const keyed = { ...BINDINGS, KEPT_KEY: TOKEN };
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const { database } = await installOf(w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const kept = async (): Promise<string[]> => [...(await database.readSweepStart()).pieces.keys()].sort();
+    const alerts = (): unknown[] => account.alerts.map((alert) => alert.name);
+    // The account's alerts listed and the first alert made are each answered busy once: the list read again and the alert sent again fill the keeping's count, and the second alert is past it.
+    const list = (method: string, path: string): boolean => method === "GET" && path.endsWith("/alerting/v3/policies");
+    const making = (method: string, path: string): boolean => method === "POST" && path.endsWith("/alerting/v3/policies");
+    const busy = instance(w, busyOnce(cloudflareOf(account, asked), [list, making]));
+
+    await sweep(busy, w, keyed);
+    const first = [await kept(), alerts(), await problemsOf(w)];
+    wait(w, 0.25);
+    await sweep(instance(w, cloudflareOf(account, asked)), w, keyed);
+
+    expect(first).toEqual([["logs", "update"], [BUDGET_ALERT.name], [["login_not_repaired", 1, "no_room: the account's alerts run past the requests one run has"]]]);
+    expect([await kept(), alerts(), await problemsOf(w)]).toEqual([["login", "logs", "update"], ALERTS, []]);
+  });
+
+  // Drift: a carry whose list changed again while it was written answered no refusal and was kept as done: on an install that keeps no run of its domain, the newest users were never carried.
+  test("the users carried anew as a piece, with the users changing during both tries, stay due with nothing noted, and the next run carries the newest list", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    const { asking } = behindFetch(install.store);
+    const pushes: string[][] = [];
+    const repair = async (): Promise<{ wrote: string[]; users: true; calls: number; refusal: undefined }> => ({ wrote: [INSTALL_OBJECTS.accessPolicy], users: true, calls: REPAIR_CALLS, refusal: undefined });
+    const push = async (users: readonly Login[]): Promise<{ readonly ok: true; readonly stood: false }> => {
+      pushes.push([...users]);
+      // The users change while each of the first two tries is under way, by a request of another instance.
+      if (pushes.length <= 2) await install.database.addLogin(`user-${pushes.length}@example.com` as Login, { as: "person", by: OWNER, at: w.clock.now });
+
+      return { ok: true, stood: false };
+    };
+    const running = { ...keylessRunning(true), login: { holdsKey: () => true, repair }, follow: { where: "Cloudflare", holdsKey: () => true, push } };
+    const kept = async (): Promise<string[]> => [...(await install.database.readSweepStart()).pieces.keys()].sort();
+
+    await runSweep(install, asking, running);
+    const first = [pushes.map((users) => users.length), await kept(), await problemsOf(w)];
+    wait(w, 0.25);
+    await runSweep(install, asking, running);
+
+    expect([first, pushes.map((users) => users.length), await kept(), await problemsOf(w)]).toEqual([
+      [[1, 2], ["login", "policy-written", "update"], []],
+      [1, 2, 3],
+      ["login", "policy-written", "update", "users"],
+      [],
+    ]);
+  });
+
+  // Drift: a carry of what waits that stopped at its count on every run, on an account past the stated sizes, reserved its requests each run: on a bucket and a database reached by fetch the steps had none left,
+  // and the trash was never emptied.
+  test("a carry of the users that stops at its count is noted and made by no later run of the day, which leaves the steps their room; the next day's first run tries again", async () => {
+    await ask(instance(w), `${ADMIN}/api/whoami`);
+    const install = await installOf(w);
+    await install.database.keepDomainCheck({ ran_at: w.clock.now, by: OWNER, run: "repair", pieces: [] }, {});
+    await install.database.settleUsers({ users: null, since: 0 }, w.clock.now);
+    await fiveSatOut(install, w);
+    w.clock.now = Math.ceil(w.clock.now / DAY_MS) * DAY_MS;
+    await dayStarted(install.database, w.clock.now);
+    const { outside, asking } = behindFetch(install.store);
+    const { database } = await behindFetchDatabase(w);
+    const pushes: number[] = [];
+    const push = async (): Promise<{ readonly ok: false; readonly refusal: "no_room" }> => {
+      pushes.push(w.clock.now);
+
+      return { ok: false, refusal: "no_room" };
+    };
+    const running = { ...keylessRunning(true), follow: { where: "Cloudflare", holdsKey: () => true, push } };
+    const kept = async (): Promise<string[]> => [...(await install.database.readSweepStart()).pieces.keys()].sort();
+
+    await runSweep({ ...install, database, store: outside }, asking, running);
+    const first = [pushes.length, await states(), await kept(), await problemsOf(w)];
+    wait(w, 0.25);
+    await runSweep({ ...install, database, store: outside }, asking, running);
+    const second = [pushes.length, await states()];
+    wait(w, 24);
+    await runSweep({ ...install, database, store: outside }, asking, running);
+    const nextDay = pushes.length;
+    wait(w, 0.25);
+    await runSweep({ ...install, database, store: outside }, asking, running);
+
+    // The first run: the start's 1, the carry's 4 queries made and 16 taken, and the step's 14 leave the bucket behind fetch 5, no removal of 6; the run after, with the carry stopped for the day, removes four.
+    // The next day's first run has no room for the carry beside the asking and the login's repair on a database reached by fetch, 51 of the 40; the run after it carries.
+    expect([first, second, nextDay, pushes.length]).toEqual([
+      [1, { live: 0, trash: 5 }, ["login", "logs", "update", "users-stopped"], [["users_not_carried", 1, null]]],
+      [1, { live: 0, trash: 1 }],
+      1,
+      2,
+    ]);
   });
 
   // Drift: a binding's calls and the database's draw on one pool of an invocation. A run that bounded the bucket's calls apart from the database's admitted a third step at 290 bucket calls and made 302 in all, past the 300 one invocation has.

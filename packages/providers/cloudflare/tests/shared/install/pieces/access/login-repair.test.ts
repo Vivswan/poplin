@@ -5,20 +5,17 @@ import { describe, expect, test } from "bun:test";
 import type { Login } from "@poplin/core/src/auth/logins";
 import type { Hostname } from "@poplin/core/src/names/hostname";
 import { readKeptKey } from "../../../../../src/shared/install/key/kept-key";
-import { createLoginRepair, type LoginRepair } from "../../../../../src/shared/install/pieces/access/login-repair";
+import { createLoginRepair, type LoginRepair, REPAIR_CALLS } from "../../../../../src/shared/install/pieces/access/login-repair";
 import { INSTALL_OBJECTS } from "../../../../../src/shared/install/install-objects";
 import { withFake } from "../../support/fake-cloudflare";
 import { ACCOUNT, type Account, answer, emptyAccount, TEAM, TOKEN } from "../../support/fake-install";
-import { type Asked, reply } from "../../support/replies";
+import { type Asked, refusal, reply } from "../../support/replies";
 
 /** The users the login is made to let through. */
 const USERS = ["zoe@example.com", "ada@example.com"] as Login[];
 
 /** Where the login stands: the dashboard's hostname and the private sites' pattern of an install under example.com. */
 const PLACE = { accountId: ACCOUNT, script: "poplin", adminHost: "poplin.example.com" as Hostname, privateSites: "*-p-poplin.example.com" };
-
-/** The requests the sweep's table says a repair sends at the most, where each list of the account fits one page. */
-const MOST_CALLS = 16;
 
 /** The account's two login methods a repair with a token makes, as it leaves them. */
 const METHODS = [
@@ -87,9 +84,9 @@ async function withRepair(respond: (asked: Asked) => Response, run: (login: Logi
 }
 
 describe("createLoginRepair", () => {
-  // Drift: the sweep fits its steps around the calls a repair says it sent, and its table states 16 for an account whose lists fit a page each.
+  // Drift: the sweep fits its steps around the calls a repair says it sent, and its table states 17 for an account whose lists fit a page each, one of them two, with one read answered busy once.
   // A repair that sent more, counted fewer than it sent, or wrote a login that stands would pass what one invocation may send.
-  test("writes every piece of a login the account holds none of, nothing of one that stands, and every piece of one that differs throughout, and counts every request it sent, 16 at the most", async () => {
+  test("writes every piece of a login the account holds none of, nothing of one that stands, and every piece of one that differs throughout, and counts every request it sent, inside its count", async () => {
     const account = withMethods();
 
     await withRepair(
@@ -103,17 +100,33 @@ describe("createLoginRepair", () => {
           { wrote: PIECES, users: true, calls: first.calls },
           { wrote: [], users: false, calls: asked.length - made },
         ]);
-        // The SDK asks its `fetch` once, with no request to Cloudflare, how a form is sent: the first repair counts that one too.
-        expect([first.calls - made, first.calls <= MOST_CALLS, writes(asked).length]).toEqual([1, true, 5]);
+        // The SDK asks its `fetch` once, with no request to Cloudflare, how a form is sent: the key lets it through uncounted.
+        expect([first.calls - made, first.calls <= REPAIR_CALLS, writes(asked).length]).toEqual([0, true, 5]);
 
         // The costliest repair: every list holds a page, and each of the five pieces differs.
         for (const held of [...account.policies, ...account.applications]) Object.assign(held, { decision: "deny", session_duration: "1h" });
         account.bindings = account.bindings.filter((binding) => binding.name !== INSTALL_OBJECTS.accessBinding);
         const third = await login.repair(USERS);
 
-        expect<unknown>([third.wrote, third.users, third.calls <= MOST_CALLS]).toEqual([PIECES, true, true]);
+        expect<unknown>([third.wrote, third.users, third.calls <= REPAIR_CALLS]).toEqual([PIECES, true, true]);
         expect(account.policies.find((policy) => policy.name === INSTALL_OBJECTS.accessPolicy)?.include).toEqual([{ email: { email: "ada@example.com" } }, { email: { email: "zoe@example.com" } }]);
         expect(account.bindings.find((binding) => binding.name === INSTALL_OBJECTS.accessBinding)?.json).toEqual({ team_domain: TEAM, audience: account.applications.find((application) => application.name === INSTALL_OBJECTS.accessApplication)?.aud });
+      },
+    );
+  });
+
+  // Drift: Cloudflare answers a read busy now and then, and the SDK sends it again. A repair held to the single-page worst alone stopped at its last write after one such read, and the login stood half made all day.
+  test("a methods list answered busy once is read again, and a repair from nothing still writes every piece inside its count", async () => {
+    const account = withMethods();
+    let listed = 0;
+    const methods = (asked: Asked): boolean => asked.method === "GET" && asked.path.includes("/identity_providers");
+
+    await withRepair(
+      (asked) => (methods(asked) && listed++ === 0 ? refusal(503, 1, `Service unavailable ${TOKEN}`, { "retry-after-ms": "1" }) : answer(account, asked)),
+      async (login, asked) => {
+        const repaired = await login.repair(USERS);
+
+        expect([repaired.wrote, repaired.refusal, repaired.calls <= REPAIR_CALLS, asked.filter(methods).length]).toEqual([PIECES, undefined, true, 2]);
       },
     );
   });

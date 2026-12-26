@@ -183,8 +183,14 @@ export interface Instance {
   /** Keeps the alerts of the install's kind with the kept key, sent to the given emails: a scheduled run makes one the account lacks. */
   readonly keepAlerts: (emails: readonly string[]) => Promise<KeptAlerts>;
 
+  /** The same side for the scheduled run, whose tries are held to a count. */
+  readonly runFollow: UsersFollow;
+
   /** The guard rules' side at Cloudflare: a change of a setting they are written from is carried there with the kept key. */
   readonly rules: RulesFollow;
+
+  /** The same side for the scheduled run, whose tries are held to a count. */
+  readonly runRules: RulesFollow;
 
   /** The logs' side at Cloudflare: a change of the setting that keeps them is carried to the Worker's observability with the kept key. */
   readonly logs: LogsFollow;
@@ -547,8 +553,8 @@ function assembled(ready: Ready): Instance {
   const counters = new CloudflareCounters({ limiter: env.MINUTE_LIMITS, database, rows: held });
   const logsKept = async (): Promise<boolean> => (await database.readSettings())?.provider_logs !== false;
   const update = createSelfUpdate({ key: kept, worker: own, version: VERSION, last: env.LAST_UPDATE, now: outside.now, fetch: outside.latest.fetch, logsKept });
-  const { key, domain, rules, alerts } = hosts.sideOf({ ...own, kept, uploadKey, storage: storage.placed, database: placedOf(records), fetch: outside.cloudflare, now: outside.now });
-  const carried = { follow: createUsersFollow(kept, own.accountId, alerts), endLogins: createEndLogins(kept, own.accountId), rules, logs: createLogsFollow(kept, own, "every time") };
+  const { key, domain, rules, runRules, alerts } = hosts.sideOf({ ...own, kept, uploadKey, storage: storage.placed, database: placedOf(records), fetch: outside.cloudflare, now: outside.now });
+  const carried = { follow: createUsersFollow(kept, own.accountId, alerts, "person"), endLogins: createEndLogins(kept, own.accountId), rules, logs: createLogsFollow(kept, own, "every time") };
   const api = createApi({
     ...install,
     readToken: (id) => database.getToken(id),
@@ -579,9 +585,11 @@ function assembled(ready: Ready): Instance {
     domain,
     key,
     ...carried,
+    runFollow: createUsersFollow(kept, own.accountId, alerts, "run"),
+    runRules,
     dailyLogs: createLogsFollow(kept, own, "where it differs"),
     login: createLoginRepair(kept, { ...own, adminHost: hosts.adminHost, privateSites: hosts.privateSites }),
-    keepAlerts: (emails) => keepAlerts(kept, own.accountId, alerts, emails),
+    keepAlerts: (emails) => keepAlerts(kept, own.accountId, alerts, emails, "run"),
     usage: createUsageHost({
       accountId: own.accountId,
       unwrittenRows: (day) => held?.heldRows(day) ?? NO_ROWS,

@@ -301,6 +301,7 @@ function readMarks(label: string, makeDriver: DriverFactory): void {
       const changes: (() => Promise<unknown>)[] = [
         () => database.changeAccess(site.id, { access: "unlisted" }, BY_ADA),
         () => database.addRequests({ day: TODAY, site: site.id, requests: 1, views: 1 }),
+        () => database.keepStartPiece("login", NOW),
       ];
       const marks: boolean[][] = [];
       for (const operation of [...reads, ...serializing, ...changes]) {

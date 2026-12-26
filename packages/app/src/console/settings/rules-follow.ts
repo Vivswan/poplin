@@ -8,7 +8,8 @@
 //   the key is refused, or lacks a right       waits     noted as a problem of the domain
 //   the domain is not at the provider          waits     noted as a problem of the domain
 //   the provider gave no usable answer         waits     the scheduled run tries again
-//   the same, on an install that keeps no run of its domain: nothing remembers that the change waits, so it is noted as a problem too
+//   the provider's lists ran past one try's    waits     noted as a problem of the domain: a repair reads them whole
+//   the same, on an install that keeps no run of its domain: nothing remembers that the change waits, so it is noted as a problem too, unless the scheduled run's piece carries it, which tries again by itself
 //   values that were stale when the provider took them, there: written once more, and noted as a problem if stale again
 //
 // The change is stored before any of this, with a mark that it waits, and stands whatever the provider answers.
@@ -31,7 +32,7 @@ import { runPastAnswer } from "../later";
 const MOST_TRIES = 2;
 
 /** The refusals no later try mends: a person must repair the domain. */
-const NOTED: readonly FollowRefusal[] = ["key_refused", "lacks_right", "not_made"];
+const NOTED: readonly FollowRefusal[] = ["key_refused", "lacks_right", "not_made", "no_room"];
 
 /** Why a change waits: a refusal of the provider's side, settings that changed again while they were carried, or, as `forgotten`, a try that failed on an install with nothing to remember it by. */
 type Waiting = FollowRefusal | "changed_again" | "forgotten";
@@ -92,9 +93,11 @@ async function waitAnew(install: Pick<Install, "database" | "now">): Promise<boo
  * Leave a change waiting after a try the provider refused, and note the one no later try mends: a refusal a person must repair, and any refusal on an install that keeps no run of its domain to remember the change by.
  *
  * A refused try may have written a part of the rules, so what they hold is unknown: the change is set to wait anew, also where a newer try had settled it meanwhile.
+ *
+ * @param how - the try's kind: the scheduled run's piece remembers a change the install's domain does not, and tries again where the provider gave no answer
  */
-async function refused(install: Pick<Install, "database" | "now">, refusal: FollowRefusal): Promise<Followed> {
-  const remembers = await waitAnew(install);
+async function refused(install: Pick<Install, "database" | "now">, refusal: FollowRefusal, how: FollowTry): Promise<Followed> {
+  const remembers = (await waitAnew(install)) || how === "piece";
   if (!remembers || NOTED.includes(refusal)) await noteProblem(install, "rules_not_carried");
 
   return { carried: false, why: !remembers && refusal === "unreachable" ? "forgotten" : refusal };
@@ -121,7 +124,7 @@ export async function followRules(install: Pick<Install, "database" | "now">, fo
 
     const rules = rulesOf(settings);
     const pushed = await follow.push(rules);
-    if (!pushed.ok) return refused(install, pushed.refusal);
+    if (!pushed.ok) return refused(install, pushed.refusal, how);
 
     // A second try comes just after the first one's write, so its read confirms nothing.
     // An install that kept no run of its domain at the claim may keep one by now, with a later change settled in it: the try settles all the same, and writes nothing where there is still no run.
@@ -132,7 +135,8 @@ export async function followRules(install: Pick<Install, "database" | "now">, fo
     if (!stale) return { carried: true };
   }
 
-  if (waits) return { carried: false, why: "changed_again" };
+  // The scheduled run's piece stays due for values that changed again, and the next run writes the newest.
+  if (waits || how === "piece") return { carried: false, why: "changed_again" };
 
   // Stale values with no run to wait in: nothing carries them later.
   await noteProblem(install, "rules_not_carried");
@@ -145,15 +149,16 @@ export async function followRules(install: Pick<Install, "database" | "now">, fo
  *
  * The change is set to wait first, so the rules are written as after a change, and the next try that confirms them ends the waiting. An install that keeps no run of its domain has nothing to wait in, and is written all the same.
  *
+ * @param how - the try's kind, as `followRules` takes it; left out, the try trusts no read
  * @returns what a try after a change answers: an install with no key is asked nothing, and a refusal is noted as a change's would be
  * @throws {Error} the database failed: nothing was carried
  */
-export async function carryRulesAnew(install: Pick<Install, "database" | "now">, follow: RulesFollow): Promise<Followed> {
+export async function carryRulesAnew(install: Pick<Install, "database" | "now">, follow: RulesFollow, how: FollowTry = "carry"): Promise<Followed> {
   if (!follow.holdsKey()) return { carried: false, why: "no_key" };
 
   await waitAnew(install);
 
-  return followRules(install, follow);
+  return followRules(install, follow, how);
 }
 
 /**

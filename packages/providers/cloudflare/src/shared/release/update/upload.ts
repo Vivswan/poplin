@@ -79,7 +79,8 @@ type KeyRefused = Extract<Keyed<never>, { readonly ok: false }>;
 type Sent = { readonly taken: true } | { readonly taken: false; readonly status: number; readonly load: boolean };
 
 /**
- * How an upload ended: in place, with `unset` naming a schedule not taken; or nothing changed. `unread` is bindings Cloudflare answered in part or not at all, `needs_hand` a release no upload can place,
+ * How an upload ended: in place, with `unset` naming a schedule not taken; or nothing changed. `unread` is bindings Cloudflare answered in part or not at all,
+ * `no_room` a sender with too few requests left for the upload and the schedule's write where the release's differs, `needs_hand` a release no upload can place,
  * `no_own_database` a release of D1 alone for a Worker whose records are in a database of the person's own, `no_own_bucket` one of R2 alone for a Worker whose files are in a bucket of theirs, and `load`
  * code that throws as it loads.
  */
@@ -87,6 +88,7 @@ type Put =
   | { readonly ok: true; readonly unset?: "schedule" }
   | KeyRefused
   | { readonly ok: false; readonly refusal: "unread" }
+  | { readonly ok: false; readonly refusal: "no_room" }
   | { readonly ok: false; readonly refusal: "needs_hand" }
   | { readonly ok: false; readonly refusal: "no_own_database" }
   | { readonly ok: false; readonly refusal: "no_own_bucket" }
@@ -104,13 +106,17 @@ type FirstValues = (lacking: readonly string[]) => readonly SentBinding[] | unde
 /** Who sends an update: the install itself with its key, or a repair with a person's token, which can state a binding the Worker lacks. */
 type Sender = { readonly by: "update" } | { readonly by: "repair"; readonly first: FirstValues };
 
-/** What one update sends: the release's files, the update it is, whether the install's setting keeps its logs or `undefined` for a setting that is not read, the Worker's cron list as it was read, and who sends it. */
+/** Whether the sender has `calls` requests left to send: an install's key is held to a count, and a person's token to none. */
+type Room = (calls: number) => boolean;
+
+/** What one update sends: the release's files, the update it is, whether the install's setting keeps its logs or `undefined` for a setting that is not read, the Worker's cron list as it was read, who sends it, and the room the sender has. */
 interface Sending {
   readonly bundle: CheckedBundle;
   readonly update: LastUpdate | undefined;
   readonly logsKept: boolean | undefined;
   readonly crons: readonly string[];
   readonly sender: Sender;
+  readonly room: Room;
 }
 
 /** One binding as an upload sends it. */
@@ -203,6 +209,18 @@ function sentOf(answer: CloudflareResult<unknown>): CloudflareResult<Sent> {
   return { ok: true, value: { taken: false, status: answer.status, load: answer.errors.some((error) => error.code === LOAD_ERROR) } };
 }
 
+/**
+ * Why a release is not sent to a Worker with these bindings, or `undefined` where it is: a read that lacks the Worker's own name is a read in part, and the Worker's own bindings say its records are in a database
+ * of the person's own, or its files in a bucket of theirs, which a release whose Worker reads or serves none could not run on, whoever sends it.
+ */
+function unsendable(bindings: readonly string[], bundle: CheckedBundle): Extract<Put, { readonly refusal: "unread" | "no_own_database" | "no_own_bucket" }> | undefined {
+  if (!bindings.includes(INSTALL_OBJECTS.workerBinding)) return { ok: false, refusal: "unread" };
+
+  if (bindings.includes(INSTALL_OBJECTS.ownDatabaseBinding) && !bundle.libsql) return { ok: false, refusal: "no_own_database" };
+
+  return bindings.includes(INSTALL_OBJECTS.storageBinding) && !bundle.s3 ? { ok: false, refusal: "no_own_bucket" } : undefined;
+}
+
 /** Read the Worker's bindings, send the one upload, then the schedule when it differs. */
 async function put(key: KeptKey | undefined, worker: OwnWorker, sending: Sending): Promise<Put> {
   const { bundle } = sending;
@@ -211,23 +229,23 @@ async function put(key: KeptKey | undefined, worker: OwnWorker, sending: Sending
   if (!settings.ok) return settings.refusal === "unreachable" ? { ok: false, refusal: "unread" } : settings;
 
   const bindings = (settings.value.bindings ?? []).map((binding) => binding.name);
-  if (!bindings.includes(INSTALL_OBJECTS.workerBinding)) return { ok: false, refusal: "unread" };
-
-  // The Worker's own bindings say its records are in a database of the person's own, or its files in a bucket of theirs: a release whose Worker reads or serves none could not run on them, whoever sends it.
-  if (bindings.includes(INSTALL_OBJECTS.ownDatabaseBinding) && !bundle.libsql) return { ok: false, refusal: "no_own_database" };
-
-  if (bindings.includes(INSTALL_OBJECTS.storageBinding) && !bundle.s3) return { ok: false, refusal: "no_own_bucket" };
+  const refused = unsendable(bindings, bundle);
+  if (refused !== undefined) return refused;
 
   const metadata = updateMetadata(sending, { bindings, observability: settings.value.observability });
   if (metadata === undefined) return { ok: false, refusal: "needs_hand" };
+
+  // The upload goes only with the schedule's write behind it where the release's differs: the new code in place on the old schedule, with the write refused for the count, would run at the wrong times until a person set it.
+  const wanted = new Set(bundle.deploy.crons);
+  const differs = !dequal(wanted, new Set(sending.crons));
+  if (!sending.room(differs ? 2 : 1)) return { ok: false, refusal: "no_room" };
 
   const sent = await keyed(key, RIGHT, async (connection) => sentOf(await sendFiles(connection, worker, bundle, { metadata, inherit: true })));
   if (!sent.ok) return sent;
 
   if (!sent.value.taken) return { ok: false, refusal: "version_refused", status: sent.value.status, load: sent.value.load };
 
-  const wanted = new Set(bundle.deploy.crons);
-  if (dequal(wanted, new Set(sending.crons))) return { ok: true };
+  if (!differs) return { ok: true };
 
   const scheduled = await keyed(key, RIGHT, (connection) => putCrons(connection, worker, [...wanted]));
 
@@ -274,13 +292,14 @@ export async function putFirst(
  *
  * @param key - the kept key, or `undefined` on an install that holds none; a repair hands a person's token in its place
  * @param sender - `by` is which of the two ways sends, as the version it makes says; `first` states a binding the release keeps and the Worker lacks, and left out, such a release is `needs_hand`
+ * @param room - whether the sender has a number of requests left; left out, it has every one, as a person's token does
  * @returns what sends the upload, or the key's refusal: `lacks_right` names the right. Nothing is changed, and no answer holds the key or a text Cloudflare sent
  */
-export async function openUpload(key: KeptKey | undefined, worker: OwnWorker, sender: Sender = { by: "update" }): Promise<Keyed<Upload>> {
+export async function openUpload(key: KeptKey | undefined, worker: OwnWorker, sender: Sender = { by: "update" }, room: Room = () => true): Promise<Keyed<Upload>> {
   const crons = await keyed(key, RIGHT, (connection) => readCrons(connection, worker));
   if (!crons.ok) return crons;
 
-  return { ok: true, value: { put: (bundle, update, logsKept) => put(key, worker, { bundle, update, logsKept, crons: crons.value, sender }) } };
+  return { ok: true, value: { put: (bundle, update, logsKept) => put(key, worker, { bundle, update, logsKept, crons: crons.value, sender, room }) } };
 }
 
 /**

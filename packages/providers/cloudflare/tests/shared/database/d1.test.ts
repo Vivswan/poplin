@@ -631,8 +631,8 @@ describe("D1: the rows a computer's login costs of a day's allowance", () => {
 
 describe("D1: the rows a scheduled sweep costs of a day's allowance", () => {
   // Drift: the sweep runs 96 times a day, and a day allows 100,000 rows written. A run that wrote a row with nothing due would spend the allowance of an install nobody uses.
-  // The one row a day is the answer to the day's question about a newer version, which the first run of the day asks.
-  test("the day's first run writes the one row of the newest version; a later run writes none on an install that holds nothing, and none on one whose site, upload, and login are not due", async () => {
+  // The two rows a day are the answer to the day's question about a newer version, which the first run of the day asks, and the asking kept as done.
+  test("the day's first run writes the row of the newest version and the row of the asking kept; a later run writes none on an install that holds nothing, and none on one whose site, upload, and login are not due", async () => {
     const { install, rows } = await meteredInstall();
     const website = { asked: 0 };
     const latest = {
@@ -666,9 +666,9 @@ describe("D1: the rows a scheduled sweep costs of a day's allowance", () => {
     await runSweep(install, latest, running);
 
     expect([first, idle, rows, website.asked]).toEqual([
-      { read: 28, written: 1 },
-      { read: 26, written: 0 },
-      { read: 26, written: 0 },
+      { read: 29, written: 2 },
+      { read: 27, written: 0 },
+      { read: 27, written: 0 },
       1,
     ]);
   });
@@ -696,7 +696,7 @@ describe("D1: the rows a scheduled sweep costs of a day's allowance", () => {
 
 describe("D1: the rows a database costs to open", () => {
   // Drift: every instance opens the database when it starts, hundreds of times a day. A check that walked the schema to see whether the ledger is there read a row for every table, index, and trigger at each start.
-  test("a database that is up to date is opened for the one row of each of its two steps; only one no step ran on is asked about its schema", async () => {
+  test("a database that is up to date is opened for the one row of each of its three steps; only one no step ran on is asked about its schema", async () => {
     const { driver, rows } = await meteredDatabase();
     const first = await openDatabase(driver, NOW);
     const made = { ...rows };
@@ -705,7 +705,7 @@ describe("D1: the rows a database costs to open", () => {
 
     const again = await openDatabase(driver, NOW);
 
-    expect([first.kind, again.kind, again.kind === "open" ? again.applied : undefined, rows]).toEqual(["open", "open", [], { read: 2, written: 0 }]);
+    expect([first.kind, again.kind, again.kind === "open" ? again.applied : undefined, rows]).toEqual(["open", "open", [], { read: 3, written: 0 }]);
     expect(made.read).toBeGreaterThan(rows.read);
   });
 });

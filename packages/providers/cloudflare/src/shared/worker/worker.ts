@@ -179,7 +179,9 @@ async function answerAdmin(request: Request, instance: Instance, ways: Ways, ope
 /** Run the scheduled sweep of a started instance, and note a run that failed. A Worker with nothing set has no site to sweep; any other start that failed is logged by what stopped it, and thrown, after the install went back where it may. */
 async function sweep(started: Started, latest: Outside["latest"], wentBack: WentBack): Promise<void> {
   if (started.ok) {
-    return runSweep(started.instance.install, latest, started.instance).catch(async (error: unknown) => {
+    const { instance } = started;
+
+    return runSweep(instance.install, latest, { ...instance, follow: instance.runFollow, rules: instance.runRules }).catch(async (error: unknown) => {
       await noteProblem(started.instance.install, "sweep_failed", error);
 
       throw error;

@@ -3,7 +3,7 @@
 
 import { describe, expect, spyOn, test } from "bun:test";
 import { BaseZones } from "cloudflare/resources/zones/zones";
-import { keyed, readKeptKey } from "../../../../src/shared/install/key/kept-key";
+import { boundedKey, keyed, readKeptKey, type Sent } from "../../../../src/shared/install/key/kept-key";
 import { callCloudflare, type Connection } from "../../../../src/shared/install/client";
 import { refusal, reply } from "../support/replies";
 
@@ -107,5 +107,24 @@ describe("keyed", () => {
     const outcome = await asked(() => reply({ id: "zone-1" }), "");
 
     expect([outcome.answer, outcome.bearers]).toEqual([{ ok: false, refusal: "no_key" }, []]);
+  });
+});
+
+describe("boundedKey", () => {
+  // Drift: a list of Cloudflare's that runs to more pages, or a request the SDK sends again, is no count a scheduled run knows ahead; a key that sent on would pass the run's line, and a refusal the SDK tried again would wait out its retries.
+  test("a key bounded at two sends two requests, answers the third call unreachable with Cloudflare unasked, lets the SDK's form question through uncounted, and says it stopped", async () => {
+    const bearers: (string | null)[] = [];
+    const read = readKeptKey(KEY, { baseUrl: "http://localhost/client/v4", fetch: fetchOf(() => reply({ id: "zone-1" }), bearers) });
+    if (read === undefined) throw new Error("the test's key did not read");
+
+    const sent: Sent = { calls: 0, stopped: false };
+    const key = boundedKey(read, 2, sent);
+    const call = (): Promise<unknown> => keyed(key, RIGHT, (connection) => callCloudflare(connection, (api) => new BaseZones(api).get({ zone_id: "zone-1" })));
+
+    const answers = [await call(), await call(), await call()];
+    const asked = bearers.length;
+    const form = await key.connection.fetch?.("data:,", {});
+
+    expect([answers, asked, form?.status, sent]).toEqual([[{ ok: true, value: { id: "zone-1" } }, { ok: true, value: { id: "zone-1" } }, { ok: false, refusal: "unreachable" }], 2, 200, { calls: 2, stopped: true }]);
   });
 });

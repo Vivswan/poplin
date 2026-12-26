@@ -3,20 +3,20 @@
 //   setting          at Cloudflare                                    written under
 //   provider_logs    the Worker's observability, and its logs: on     "Workers Scripts Write"
 //
-//   after a change of the setting    written every time: a read just after a write may still answer the logs as they were
-//   on the run that begins a day     written only where the read differs, by the code a repair runs
+//   after a change of the setting    written every time: a read just after a write may still answer the logs as they were; a person's change is held to no run's count
+//   on the run that begins a day     written only where the read differs, by the code a repair runs, in `LOGS_PUSH_CALLS` requests at most, which the try stops at
 //
 // Nothing else of the Worker is read or changed: no code, no binding, and no version of it. No answer carries the key or a text Cloudflare sent.
 
 import type { LogsFollow } from "@poplin/app/src/console/settings/logs-follow";
-import { type KeptKey, keyed } from "../../key/kept-key";
+import { boundedKey, type KeptKey, keyed } from "../../key/kept-key";
 import { stateLogs, syncLogs } from "./worker-logs";
 
 /** Cloudflare's name of the right the Worker's observability is read and written under. */
 const RIGHT = "Workers Scripts Write";
 
-/** The calls to Cloudflare one writing of the logs makes at most, before any the SDK sends again: the observability read, and written. */
-export const LOGS_PUSH_CALLS = 2;
+/** The requests one stating of the logs on the run that begins a day sends at most, and stops at: the observability read, read again where Cloudflare answered busy once, and written where it differs. */
+export const LOGS_PUSH_CALLS = 3;
 
 /**
  * Make the install's way to carry its setting of the logs to its own Worker.
@@ -31,7 +31,9 @@ export function createLogsFollow(key: KeptKey | undefined, worker: { readonly ac
     holdsKey: () => key !== undefined,
 
     async push(kept) {
-      const written = await keyed(key, RIGHT, async (connection) => {
+      // The run that begins a day is held to its count; a change a person made goes through, whatever the SDK sends again.
+      const bounded = key !== undefined && writes === "where it differs" ? boundedKey(key, LOGS_PUSH_CALLS, { calls: 0, stopped: false }) : key;
+      const written = await keyed(bounded, RIGHT, async (connection) => {
         if (writes === "every time") return stateLogs(connection, worker, kept);
 
         const synced = await syncLogs(connection, worker, kept, "apply");

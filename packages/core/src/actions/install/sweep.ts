@@ -1,10 +1,13 @@
 // The sweep a scheduled job runs: expired sites go to the trash, sites whose time in the trash has passed go for good, uploads past their time go with their files, and the files removed sites left behind go.
 // What ran out goes last: the logins of computers, the problems noted over 30 days ago, and the audit entries and ended tokens of over 90 days ago.
+// Before its steps a run does the pieces a start brings, a UTC day's beginning or an update, as the host declares them: each once for the start that wants it, in their order, as far as the run has room.
+// A piece that came through is kept as done for its start; one the provider did not answer, or that stopped at its count of requests, is kept as nothing, and the next run tries it again.
 
 import * as v from "valibot";
 
 import type { Actor } from "../../auth/scopes";
 import type { Signed } from "../../database/database";
+import type { CallCost } from "../../records/call-budget";
 import { POSITIVE } from "../../records/fields";
 import { SWEEP_PLACE, type SweepPlace } from "../../records/sweep-place";
 import type { Upload } from "../../records/upload";
@@ -45,6 +48,51 @@ interface Swept {
   readonly emptied: number;
   readonly left: readonly string[];
   readonly next?: SweepPlace;
+}
+
+/** What a piece came to: `done` is kept for its start; `waits`, a carry that stopped at its count, and `failed`, a provider that did not answer, leave the piece due, so the next run tries it again. */
+export type PieceOutcome = "done" | "waits" | "failed";
+
+/** One piece a scheduled run does once for each start that wants it, as the host declares it. */
+export interface StartPiece {
+  /** What the piece is kept under once it ran. */
+  readonly name: string;
+
+  /** The most calls the piece makes, which the run takes for it before it runs: a piece makes no call the run did not take. */
+  readonly cost: CallCost;
+
+  /** The moment of the latest start that wants the piece, asked when its turn comes: a UTC day's first moment, an update's, or one a piece before it made; `undefined` for a piece nothing wants, which is never due. */
+  readonly since: () => number | undefined;
+
+  /** Do the piece, and say what it came to. */
+  readonly run: () => Promise<PieceOutcome>;
+}
+
+/**
+ * Do the pieces a start brings, in their order: each that is due, the start it last ran for being older than the one that wants it, and that the run takes the calls of.
+ * One the run has no room for waits for a later run, and the ones after it still run where they fit: so a few runs do them all, and none is skipped. A piece that came through is kept as done for its start;
+ * one that stopped at its count or got no answer is kept as nothing, so the next run tries it again, and the pieces after it still run in this one.
+ *
+ * @param kept - the start each piece last ran for, by name, as the run's start read it
+ * @param take - admit a piece's calls and count them against the run in one step: `true` where the run has room for them, which the piece then runs under, whatever it makes of it
+ * @returns the names of the pieces that ran, in their order, whatever each came to
+ * @throws {Error} a piece or the database failed; the pieces before it are kept as done, and the next run goes on from there
+ */
+export async function runStartPieces(install: Pick<Install, "database">, pieces: readonly StartPiece[], kept: ReadonlyMap<string, number>, take: (cost: CallCost) => boolean): Promise<readonly string[]> {
+  const ran: string[] = [];
+
+  for (const piece of pieces) {
+    const since = piece.since();
+    if (since === undefined || (kept.get(piece.name) ?? -1) >= since) continue;
+
+    if (!take(piece.cost)) continue;
+
+    const outcome = await piece.run();
+    if (outcome === "done") await install.database.keepStartPiece(piece.name, since);
+    ran.push(piece.name);
+  }
+
+  return ran;
 }
 
 /**
