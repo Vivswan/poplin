@@ -241,7 +241,7 @@ npx poplin doctor --repair --domain example.com --add-user new@example.com --yes
 npx poplin doctor --repair --no-domain --dry-run --json
 ```
 
-Do not type an `export` line with the token into a terminal: the shell keeps the line, and the token in it, in its history. [Every answer as an option](../start/install.md#every-answer-as-an-option) has the variables.
+Do not type an `export` line with the token into a terminal: the shell keeps the line, and the token in it, in its history. [Every answer as an option](../start/options.md) has the variables.
 
 | Exit code | Means                                                                         |
 | --------- | ----------------------------------------------------------------------------- |

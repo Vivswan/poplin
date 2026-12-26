@@ -31,7 +31,7 @@ The account token's form the command prints has no row for the dropped permissio
 
 ## The options and the secret
 
-The piece's options belong to `poplin install` alone: a repair and a removal read the piece from the install, and take none of them. The other answers, the domain, the first user, and the account token, are given as [Every answer as an option](../install.md#every-answer-as-an-option) has them.
+The piece's options belong to `poplin install` alone: a repair and a removal read the piece from the install, and take none of them. The other answers, the domain, the first user, and the account token, are given as [Every answer as an option](../options.md) has them.
 
 The secret is never an option: a question, or a variable.
 
