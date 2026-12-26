@@ -1,11 +1,11 @@
 ---
 title: With your own database
-order: 31
+order: 20
 ---
 
 # Install poplin with a database of your own
 
-What differs when the install's records live in a libSQL database you already have, at Turso or on a libSQL server of your own, in place of the D1 database the install makes. The steps are those of [Install](install.md), with `--database libsql` and the server's address. [Your agent can run them with you](with-an-agent.md) too.
+What differs when the install's records live in a libSQL database you already have, at Turso or on a libSQL server of your own, in place of the D1 database the install makes. The steps are those of [Install](../install.md), with `--database libsql` and the server's address. [Your agent can run them with you](../with-an-agent.md) too.
 
 ```text
 you have:   a Cloudflare account, and an empty database at Turso or on a libSQL server of your own, with a token that writes it
@@ -17,9 +17,9 @@ you get:    https://poplin.example.com       your dashboard, as before
             my-database-example.turso.io     where every record of the install sits: its sites, its users, its settings, its activity
 ```
 
-`my-database-example.turso.io` stands for your server's host, and `example.com` for your own domain. On an install [without a domain](without-a-domain.md), `--no-domain` stands in place of `--domain example.com`. With [a bucket of your own](with-your-own-bucket.md) too, its options go on the same line.
+`my-database-example.turso.io` stands for your server's host, and `example.com` for your own domain. On an install [without a domain](../without-a-domain.md), `--no-domain` stands in place of `--domain example.com`. With [a bucket of your own](bucket.md) too, its options go on the same line.
 
-**Everything but the records stays at Cloudflare, with R2.** The Worker, the bucket, the login, and every address are as [Install](install.md) makes them, unless the files go to [a bucket of your own](with-your-own-bucket.md) too. Only the database is yours, and poplin writes nothing into it but its own tables.
+**Everything but the records stays at Cloudflare, with R2.** The Worker, the bucket, the login, and every address are as [Install](../install.md) makes them, unless the files go to [a bucket of your own](bucket.md) too. Only the database is yours, and poplin writes nothing into it but its own tables.
 
 ## What differs from an install with D1
 
@@ -29,17 +29,17 @@ you get:    https://poplin.example.com       your dashboard, as before
 | D1: Edit on the token              | needed, to make the database                                                        | not needed: the form the install prints has no such row                                                                          |
 | a record read or written           | inside Cloudflare, by the Worker's binding                                          | over https, by the Worker's own request to your server: one more hop on every request that reads the records, and a token on it |
 | a token outside Cloudflare         | none                                                                                | the database token you made, kept as a Worker secret and nowhere else                                                            |
-| the rows a day                     | counted by poplin against D1's free amounts: [Usage](../dashboard/usage.md)         | not counted: the lines of database rows on Usage show `about 0`, poplin's count of D1's rows alone, and your provider's page has the count |
+| the rows a day                     | counted by poplin against D1's free amounts: [Usage](../../dashboard/usage.md)         | not counted: the lines of database rows on Usage show `about 0`, poplin's count of D1's rows alone, and your provider's page has the count |
 | calls in one invocation of the Worker | the database's queries count among the 1,000 calls to Cloudflare's own services | every batch to your server is one of the 50 calls to another service the free plan allows a request or a run: [What it costs](#what-it-costs) |
-| Usage                              | Cloudflare's figures for the database: its size, and the account's                  | no Database size line, and Account database size reads `Not read` beside the figures the key brings: [Usage](../dashboard/usage.md) |
-| Domain                             | a row `D1 database` among the Worker's pieces                                       | `Database`, with your server's host, and `Database token`, with `DATABASE_TOKEN`, in its place: [Domain](../dashboard/domain.md#repair-asks-for-an-account-token) |
+| Usage                              | Cloudflare's figures for the database: its size, and the account's                  | no Database size line, and Account database size reads `Not read` beside the figures the key brings: [Usage](../../dashboard/usage.md) |
+| Domain                             | a row `D1 database` among the Worker's pieces                                       | `Database`, with your server's host, and `Database token`, with `DATABASE_TOKEN`, in its place: [Domain](../../dashboard/domain.md#repair-asks-for-an-account-token) |
 | `poplin uninstall`                 | removes the database and every record                                               | leaves the database as it is, the records with it: [What uninstall leaves](#what-uninstall-leaves)                               |
 
 ## What you need
 
 | Thing                                           | Why                                                                                                                                                       |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| what [Install](install.md#what-you-need) lists  | the Worker, the bucket, and the login are still at Cloudflare. Zero Trust and R2 still ask for the payment method                                        |
+| what [Install](../install.md#what-you-need) lists  | the Worker, the bucket, and the login are still at Cloudflare. Zero Trust and R2 still ask for the payment method                                        |
 | a database                                      | you make it at Turso, or on your server, before the run. Poplin makes none, and deletes none                                                              |
 | an empty database                               | one with no table but the server's own. One holding an earlier install's records is taken only on your word, at a question or with `--adopt`; one holding any other table, or a view, is refused: [A database that holds records](#a-database-that-holds-records) |
 | a token that writes                             | the install writes its tables with it, and proves that first: a token that reads alone is refused. [The token](#the-token) has each provider's way to one |
@@ -55,7 +55,7 @@ Each fact is an option and a variable. The token is one question, or one variabl
 | the server               | `--database-url https://my-database-example.turso.io`    | `POPLIN_DATABASE_URL`   | an origin: `https://`, or `libsql://`, which is read as `https://`, and a host, with no path after it, typed in any case and kept in lowercase; one slash at its end, or the scheme's own port, is taken and the origin kept without it. A port of your own stays: `https://sqld.example.com:8443`. An IP address, this machine, or `http://` is refused: the Worker cannot reach the first two, and the third would send the token in clear |
 | the token                | none                                                     | `POPLIN_DATABASE_TOKEN` | the token, for a script alone                                                                                                                         |
 
-The other answers, the domain, the first user, and the account token, are given as [Every answer as an option](install.md#every-answer-as-an-option) has them. The database options belong to `poplin install` alone: a repair and a removal read the database from the install, and an address left in their environment is read as nothing.
+The other answers, the domain, the first user, and the account token, are given as [Every answer as an option](../install.md#every-answer-as-an-option) has them. The database options belong to `poplin install` alone: a repair and a removal read the database from the install, and an address left in their environment is read as nothing.
 
 An address in `POPLIN_DATABASE_URL` beside `d1` said outright is refused, and the line the command prints to run next keeps `d1`: beside `--database d1` on the line it says `POPLIN_DATABASE_URL is set beside --database d1: unset it, or pass --database libsql`; beside `POPLIN_DATABASE=d1` in the environment, `POPLIN_DATABASE_URL is set beside POPLIN_DATABASE, which says d1: unset one of them, or set POPLIN_DATABASE to libsql`.
 
@@ -66,17 +66,17 @@ An address in `POPLIN_DATABASE_URL` beside `d1` said outright is refused, and th
 
 The same line run again on an install that is whole asks for the token as well: the check that finds it whole reads the install's records with it, as a repair does. The variable serves that run too, with the database named on the line or not.
 
-With `--yes`, or in a script with no variable, that run stops before any row with `Missing database token`, then `Fix: set POPLIN_DATABASE_TOKEN`, as [I cannot log in](../fix/cannot-log-in.md#when-it-stops) has it for the repair. Where the variable is set and holds a text no token can be, a space among it, the second line is `Fix: set POPLIN_DATABASE_TOKEN to the token: it holds a space or a character a token cannot`.
+With `--yes`, or in a script with no variable, that run stops before any row with `Missing database token`, then `Fix: set POPLIN_DATABASE_TOKEN`, as [I cannot log in](../../fix/cannot-log-in.md#when-it-stops) has it for the repair. Where the variable is set and holds a text no token can be, a space among it, the second line is `Fix: set POPLIN_DATABASE_TOKEN to the token: it holds a space or a character a token cannot`.
 
 The variable is read where the records are read with it, and at no point by an install on D1, a repair of one, or a removal whose files are in R2: a stray value there stops none of them.
 
 **Do not type an `export` line with the token into a terminal.** The shell may keep every line you type in its history, and the token with it. The variable is for a program that nobody types into.
 
-The token goes onto the Worker as an encrypted secret, `DATABASE_TOKEN`, and the server's address as a plain variable, `DATABASE`, beside it. It is not written to this machine, the database, a backup, or an export. [The database token](../about/security.md#the-database-token) says what it reaches and how to replace it.
+The token goes onto the Worker as an encrypted secret, `DATABASE_TOKEN`, and the server's address as a plain variable, `DATABASE`, beside it. It is not written to this machine, the database, a backup, or an export. [The database token](../../about/security.md#the-database-token) says what it reaches and how to replace it.
 
 ### Before anything is made
 
-The Worker's code must read a database of your own, and keep a database at the schema this poplin brings yours to; with [a bucket of your own](with-your-own-bucket.md#before-anything-is-made) too, it must serve that bucket as well.
+The Worker's code must read a database of your own, and keep a database at the schema this poplin brings yours to; with [a bucket of your own](bucket.md#before-anything-is-made) too, it must serve that bucket as well.
 
 The look checks the database you gave first, a read and a write rolled back, as the table below this one has it. Then, before any lasting change, the command holds the release the Worker will run to all of that.
 
@@ -114,13 +114,13 @@ Your host stands in place of the example's. The dry run's row `Database token` s
 
 A database that holds an earlier install's records is taken only on your word: poplin's own tables, the ledger of its schema steps among them, and no other. One with poplin's tables and no ledger, or with any table or view beside them, is refused as somebody's.
 
-In a terminal the install asks, as it asks for a kept bucket or database in [Keep the data](../upkeep/remove.md#keep-the-data); `--adopt` on the line says yes ahead of it, and a run that asks nothing, a dry run among them, stops without it.
+In a terminal the install asks, as it asks for a kept bucket or database in [Keep the data](../../upkeep/remove.md#keep-the-data); `--adopt` on the line says yes ahead of it, and a run that asks nothing, a dry run among them, stops without it.
 
 | Taken over, the records are      | The run                                                                                                                                                                 |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| at this version's schema         | runs no step, reads the users, and names the first login as unused where the records hold users: they log in, as [the kept database's](../upkeep/remove.md#keep-the-data) do |
+| at this version's schema         | runs no step, reads the users, and names the first login as unused where the records hold users: they log in, as [the kept database's](../../upkeep/remove.md#keep-the-data) do |
 | at an older schema               | applies the steps that bring them to this version, which its row `Database steps` says as `updated`, `would update` in a dry run, with `schema` and the two numbers; then reads the users |
-| at an older schema, with settings this version does not read | applies the steps, then stops on the row `Database`, `blocked`, saying `its stored settings are not the ones this build reads`: an older poplin's install, which [Update](../upkeep/update.md) or a backup brings over |
+| at an older schema, with settings this version does not read | applies the steps, then stops on the row `Database`, `blocked`, saying `its stored settings are not the ones this build reads`: an older poplin's install, which [Update](../../upkeep/update.md) or a backup brings over |
 | at a newer schema                | stops on the row `Database steps`, `blocked`, saying `its schema does not match this CLI, so no step ran`: run the newer poplin, `npx poplin@latest install cloudflare` |
 
 Records that stood where the look saw none, written in between, fail the run as the look refuses them: a `failed` row named `Database`, with the same sentence. Run it again, and answer the question.
@@ -146,14 +146,14 @@ Whoever holds the token holds every record of the install: its users, its settin
 
 | What                           | D1                                                                                                                    | A database of your own                                                                                                              |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| storing the records            | 500 MB a database and 5 GB an account free: [Limits](../upkeep/cost/limits.md)                                        | your provider's plan: Turso's free plan holds 5 GB over its databases, by [its pricing page](https://turso.tech/pricing)           |
-| rows read and written          | 5,000,000 read and 100,000 written a day free; past that, D1 refuses the rest of the day, and [the install pauses](../dashboard/usage.md) | Turso's free plan: 500 million read and 10 million written a month, by the same page, past which the database takes no more until the month turns or the plan changes; overage is a paid plan's option. A server of yours counts nothing |
+| storing the records            | 500 MB a database and 5 GB an account free: [Limits](../../upkeep/cost/limits.md)                                        | your provider's plan: Turso's free plan holds 5 GB over its databases, by [its pricing page](https://turso.tech/pricing)           |
+| rows read and written          | 5,000,000 read and 100,000 written a day free; past that, D1 refuses the rest of the day, and [the install pauses](../../dashboard/usage.md) | Turso's free plan: 500 million read and 10 million written a month, by the same page, past which the database takes no more until the month turns or the plan changes; overage is a paid plan's option. A server of yours counts nothing |
 | what poplin counts             | its own count of the rows, against those amounts, on Usage                                                            | no count: the lines of database rows on Usage show `about 0`, and your provider's page has the figures                              |
 | calls to the server            | none: the database is a binding inside Cloudflare                                                                     | every batch is one of the 50 calls to another service the Workers free plan allows one request or one scheduled run                |
 
 **The 50 calls are one count with a bucket of your own.** With a database and a bucket both of your own, every database batch and every store call is one of the plan's 50 outside calls a request or a run.
 
-Poplin's two lines, 40 queries and 40 store calls, do not yet share that count: a daily run that repairs the login and takes an update beside a sweep can pass it, and that run fails. The next one goes on from where it stopped. [Limits](../upkeep/cost/limits.md#cloudflares-limit-and-poplins-own) has the two lines.
+Poplin's two lines, 40 queries and 40 store calls, do not yet share that count: a daily run that repairs the login and takes an update beside a sweep can pass it, and that run fails. The next one goes on from where it stopped. [Limits](../../upkeep/cost/limits.md#cloudflares-limit-and-poplins-own) has the two lines.
 
 ## What uninstall leaves
 
@@ -162,7 +162,7 @@ lost for good:   every site's files and every kept version, in the R2 bucket the
 stays:           the database, and every record in it: the settings, the users, the activity log, and the list of sites; your token, at your provider
 ```
 
-`npx poplin uninstall cloudflare --domain example.com` removes the Worker, the R2 bucket it made, and the login as [Remove](../upkeep/remove.md) has it, leaves a bucket of your own, and touches the database not at all.
+`npx poplin uninstall cloudflare --domain example.com` removes the Worker, the R2 bucket it made, and the login as [Remove](../../upkeep/remove.md) has it, leaves a bucket of your own, and touches the database not at all.
 
 | The run                                     | Its row `Database` says, after `unchanged` and your host                                                                                                   |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -171,19 +171,19 @@ stays:           the database, and every record in it: the settings, the users, 
 | leaves the Worker standing, as a blocked one does | `your own database is left as it is, the install's records with it`; its dry run says `will be left`                                                  |
 | keeps the data, with `--keep-data`          | `your own database is left as it is, the install's records with it`, in the run and in its dry run alike                                                   |
 
-The records alone make no site: the files are in the bucket, and the records say which file is which site's. So save a copy first, as [step 1 of Remove](../upkeep/remove.md#1-save-a-copy) has it, and only then drop the tables, with your provider's tool, or delete the database.
+The records alone make no site: the files are in the bucket, and the records say which file is which site's. So save a copy first, as [step 1 of Remove](../../upkeep/remove.md#1-save-a-copy) has it, and only then drop the tables, with your provider's tool, or delete the database.
 
-With a bucket of your own too, the removal reads the install's folders from your database before anything goes, with the token: it asks `Database token (hidden):` where `POPLIN_DATABASE_TOKEN` is not set, and a token it is given there is written nowhere. [Remove](../upkeep/remove.md#what-stays-and-what-to-do) has the rows.
+With a bucket of your own too, the removal reads the install's folders from your database before anything goes, with the token: it asks `Database token (hidden):` where `POPLIN_DATABASE_TOKEN` is not set, and a token it is given there is written nowhere. [Remove](../../upkeep/remove.md#what-stays-and-what-to-do) has the rows.
 
 ## Moving an install
 
-Poplin has no command that moves an install's records between D1 and a database of your own: the store is chosen at install, as the kind is. The way to the other store is [Move an install](../upkeep/back-up.md#move-an-install): back up, install anew with the other store, and import.
+Poplin has no command that moves an install's records between D1 and a database of your own: the store is chosen at install, as the kind is. The way to the other store is [Move an install](../../upkeep/back-up.md#move-an-install): back up, install anew with the other store, and import.
 
 ## Afterwards
 
 | To                                 | Run                                                                                                                                                                                                                                       | Page                                                    |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| give the install a new token       | `npx poplin doctor --repair`, with `POPLIN_DATABASE_TOKEN` set for that run: it proves the new token on the server first, one read and one write rolled back, and only then replaces `DATABASE_TOKEN`. Without the variable a repair asks for the token, reads the records with it, and writes it nowhere; `poplin install` never changes it | [The database token](../about/security.md#the-database-token) |
-| update the install                 | `npx poplin update`, or Update on the dashboard, as [Update](../upkeep/update.md) has it. A release whose Worker keeps its records in the database poplin makes alone is refused, `release_refused`, and the install runs what it ran; `npx poplin doctor --repair --update` refuses it on the Worker's row the same way | [Update](../upkeep/update.md#with-the-kept-key)        |
-| get back in when nobody can log in | `npx poplin doctor --repair`: it reads the database from the install, and takes no database option                                                                                                                                      | [I cannot log in](../fix/cannot-log-in.md)              |
-| take the install down              | `npx poplin uninstall cloudflare --domain example.com`: the records stay                                                                                                                                                                  | [Remove](../upkeep/remove.md)                           |
+| give the install a new token       | `npx poplin doctor --repair`, with `POPLIN_DATABASE_TOKEN` set for that run: it proves the new token on the server first, one read and one write rolled back, and only then replaces `DATABASE_TOKEN`. Without the variable a repair asks for the token, reads the records with it, and writes it nowhere; `poplin install` never changes it | [The database token](../../about/security.md#the-database-token) |
+| update the install                 | `npx poplin update`, or Update on the dashboard, as [Update](../../upkeep/update.md) has it. A release whose Worker keeps its records in the database poplin makes alone is refused, `release_refused`, and the install runs what it ran; `npx poplin doctor --repair --update` refuses it on the Worker's row the same way | [Update](../../upkeep/update.md#with-the-kept-key)        |
+| get back in when nobody can log in | `npx poplin doctor --repair`: it reads the database from the install, and takes no database option                                                                                                                                      | [I cannot log in](../../fix/cannot-log-in.md)              |
+| take the install down              | `npx poplin uninstall cloudflare --domain example.com`: the records stay                                                                                                                                                                  | [Remove](../../upkeep/remove.md)                           |

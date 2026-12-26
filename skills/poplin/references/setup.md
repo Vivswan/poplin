@@ -116,7 +116,7 @@ Then ask where the sites' files live: R2, or a bucket the user already owns. Sho
 
 When the user asks which to take: R2, unless they already keep data in a bucket, or a rule names where their files must live. The store is chosen once, like the kind.
 
-[With your own bucket](https://github.com/Vivswan/poplin/blob/main/docs/start/with-your-own-bucket.md) has each provider's endpoint, region, and addressing, the words for the key's rights, and what each bills. Send the user there for the bucket and the key. Ask them for the bucket's name, endpoint, and region, and its addressing where it is not `path`; never for the key.
+[With your own bucket](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/bucket.md) has each provider's endpoint, region, and addressing, the words for the key's rights, and what each bills. Send the user there for the bucket and the key. Ask them for the bucket's name, endpoint, and region, and its addressing where it is not `path`; never for the key.
 
 Then ask where the install's records live: D1, or a libSQL database the user already has. Show the table, and say the last two rows in a sentence of your own.
 
@@ -131,7 +131,7 @@ Then ask where the install's records live: D1, or a libSQL database the user alr
 
 When the user asks which to take: D1, unless they already keep data at Turso or on a libSQL server, or a rule names where their records must live. The store is chosen once, like the kind.
 
-[With your own database](https://github.com/Vivswan/poplin/blob/main/docs/start/with-your-own-database.md) has each provider's address and token, what the look refuses, and what each bills. Send the user there for the database and the token. Ask them for the address; never for the token.
+[With your own database](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md) has each provider's address and token, what the look refuses, and what each bills. Send the user there for the database and the token. Ask them for the address; never for the token.
 
 ### b. The browser: what no command switches on
 

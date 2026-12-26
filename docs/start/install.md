@@ -38,9 +38,9 @@ The choice is made once: poplin has no command and no screen that changes it on 
 | Your sites' files live in                                                    | Add to the command                                            | Then                                                                                                                                     |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | an R2 bucket the install makes                                               | nothing: `--storage r2` is the default                        | Cloudflare bills nothing for the bytes of a page, and counts reads against the account's monthly allowance. Step 1 switches R2 on |
-| a bucket you own, at AWS S3, Backblaze B2, Wasabi, or an S3 server of yours  | `--storage s3`, with `--bucket`, `--endpoint`, and `--region` | R2 is not used. [With your own bucket](with-your-own-bucket.md) has what you need, each provider's values, and what it costs             |
+| a bucket you own, at AWS S3, Backblaze B2, Wasabi, or an S3 server of yours  | `--storage s3`, with `--bucket`, `--endpoint`, and `--region` | R2 is not used. [With your own bucket](your-own/bucket.md) has what you need, each provider's values, and what it costs             |
 
-**Which to choose:** R2, unless you already keep data in a bucket, or a rule names where your files must live. A bucket of your own holds a key to itself on the Worker, and at some providers, AWS S3 among them, may bill the bytes of every page a visitor opens: [What it costs](with-your-own-bucket.md#what-it-costs) says which.
+**Which to choose:** R2, unless you already keep data in a bucket, or a rule names where your files must live. A bucket of your own holds a key to itself on the Worker, and at some providers, AWS S3 among them, may bill the bytes of every page a visitor opens: [What it costs](your-own/bucket.md#what-it-costs) says which.
 
 This choice is made once too: to have the other store, [move the install](../upkeep/back-up.md#move-an-install) the same way.
 
@@ -49,7 +49,7 @@ This choice is made once too: to have the other store, [move the install](../upk
 | Your install's records live in                                   | Add to the command                                           | Then                                                                                                                                        |
 | ---------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | a D1 database the install makes                                  | nothing: `--database d1` is the default                      | the records are read inside Cloudflare, and poplin counts their rows against D1's free amounts                                              |
-| a libSQL database you have, at Turso or on a server of yours     | `--database libsql`, with `--database-url` and its address   | D1 is not used. [With your own database](with-your-own-database.md) has what you need, each provider's values, and what it costs           |
+| a libSQL database you have, at Turso or on a server of yours     | `--database libsql`, with `--database-url` and its address   | D1 is not used. [With your own database](your-own/database.md) has what you need, each provider's values, and what it costs           |
 
 **Which to choose:** D1, unless you already keep data at Turso or on a libSQL server, or a rule names where your records must live. A database of your own holds a token to itself on the Worker, and every read of the records is one more request over the internet.
 
@@ -169,7 +169,7 @@ An option answers a question before it is asked: with `--domain example.com` on 
 
 ## 3. Make the account token
 
-Open Cloudflare's token form: in the browser the command started, or by the address it printed. With [a bucket of your own](with-your-own-bucket.md), the form the command printed is the one: nine rows, without Workers R2 Storage: Edit; with [a database of your own](with-your-own-database.md), nine rows without D1: Edit, and eight with both. With R2 and D1, under a domain, it is this one; [Without a domain](without-a-domain.md#the-account-token) has the other.
+Open Cloudflare's token form: in the browser the command started, or by the address it printed. With [a bucket of your own](your-own/bucket.md), the form the command printed is the one: nine rows, without Workers R2 Storage: Edit; with [a database of your own](your-own/database.md), nine rows without D1: Edit, and eight with both. With R2 and D1, under a domain, it is this one; [Without a domain](without-a-domain.md#the-account-token) has the other.
 
 [Open the token form with the permissions chosen](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_api_tokens%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=poplin%20install)
 
@@ -254,11 +254,11 @@ Log this machine in now?
 | Access application | Cloudflare's login in front of the dashboard and private sites  |
 | Key                | a key the install keeps, so that it can update and repair itself |
 
-**With a bucket of your own**, no row `R2 bucket` and no row `Upload key` come. Three rows stand in their place: `Bucket`, with `my-bucket at s3.us-east-1.amazonaws.com, under poplin/`; `Storage key`, with `STORAGE_KEY`; and `Direct uploads`, with `on: an upload's files go to the bucket straight`, or `off: an upload's files pass through the Worker` and the reason: [With your own bucket](with-your-own-bucket.md#straight-to-the-bucket-or-through-the-install) has both ways.
+**With a bucket of your own**, no row `R2 bucket` and no row `Upload key` come. Three rows stand in their place: `Bucket`, with `my-bucket at s3.us-east-1.amazonaws.com, under poplin/`; `Storage key`, with `STORAGE_KEY`; and `Direct uploads`, with `on: an upload's files go to the bucket straight`, or `off: an upload's files pass through the Worker` and the reason: [With your own bucket](your-own/bucket.md#straight-to-the-bucket-or-through-the-install) has both ways.
 
 **With a database of your own**, no row `D1 database` comes. After the subdomain's row and before the bucket's stand `Database`, with `my-database-example.turso.io`, your server's host, and `Database steps`, with the host and `schema 0 to` the count of this version's steps, on a database the run brings to them.
 
-`Worker variable`, with `DATABASE`, sits among the variables, and `Database token`, with `DATABASE_TOKEN`, after `Upload key` with R2, or `Storage key` with a bucket of your own: [With your own database](with-your-own-database.md#before-anything-is-made) has each row the database can answer with.
+`Worker variable`, with `DATABASE`, sits among the variables, and `Database token`, with `DATABASE_TOKEN`, after `Upload key` with R2, or `Storage key` with a bucket of your own: [With your own database](your-own/database.md#before-anything-is-made) has each row the database can answer with.
 
 Under a domain, the command adds records, routes, and rules of its own. A website or a mailbox on the domain stays as it is.
 
@@ -485,9 +485,9 @@ The question about the browser has neither: a run that is given the token does n
 | the account token, for a script alone | `--token-stdin` reads it from standard input | `POPLIN_INSTALL_TOKEN` |
 | the account, when the token shows more than one | `--account` and the account's id | `POPLIN_ACCOUNT`    |
 | the name of the account's subdomain, on an account that has none | `--subdomain your-name` | `POPLIN_SUBDOMAIN` |
-| the sites' files in a bucket of your own | `--storage s3`, with `--bucket`, `--endpoint`, and `--region`; `--addressing` and `--prefix` where the defaults do not fit | `POPLIN_STORAGE`, `POPLIN_BUCKET`, `POPLIN_ENDPOINT`, `POPLIN_REGION`, `POPLIN_ADDRESSING`, `POPLIN_PREFIX`: [With your own bucket](with-your-own-bucket.md#the-command) |
+| the sites' files in a bucket of your own | `--storage s3`, with `--bucket`, `--endpoint`, and `--region`; `--addressing` and `--prefix` where the defaults do not fit | `POPLIN_STORAGE`, `POPLIN_BUCKET`, `POPLIN_ENDPOINT`, `POPLIN_REGION`, `POPLIN_ADDRESSING`, `POPLIN_PREFIX`: [With your own bucket](your-own/bucket.md#the-command) |
 | the key to that bucket, for a script alone | none                               | `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` |
-| the records in a database of your own | `--database libsql`, with `--database-url` and the server's address | `POPLIN_DATABASE` and `POPLIN_DATABASE_URL`: [With your own database](with-your-own-database.md#the-command) |
+| the records in a database of your own | `--database libsql`, with `--database-url` and the server's address | `POPLIN_DATABASE` and `POPLIN_DATABASE_URL`: [With your own database](your-own/database.md#the-command) |
 | the token to that database, for a script alone | none                        | `POPLIN_DATABASE_TOKEN`                                  |
 
 No option carries the token itself, and none the storage key or the database token: a person gives the key at two questions, `Storage key id:` and `Storage key secret (hidden):`, and the database token at one, `Database token (hidden):`.
@@ -517,7 +517,7 @@ An account that has a subdomain keeps it: leave the option out there.
 | ------------- | ---------------------------------------------------------------------------------------- |
 | `--yes`       | asks nothing. A missing answer stops the run before any change, and is named             |
 | `--json`      | prints one JSON value, and nothing else on standard output                               |
-| `--adopt`     | uses a bucket or a database named like poplin's that no install holds, with what it holds. Where the database holds users, they log in, and [`--user` is not used](../upkeep/remove.md#keep-the-data). With a bucket of your own, also a folder that already holds objects, once a walk of it finds every name readable. The install then writes beside those objects and removes only what it wrote: [A folder that holds files](with-your-own-bucket.md#a-folder-that-holds-files). With a database of your own, also one that holds an earlier install's records, which the run brings to this version's schema: [A database that holds records](with-your-own-database.md#a-database-that-holds-records) |
+| `--adopt`     | uses a bucket or a database named like poplin's that no install holds, with what it holds. Where the database holds users, they log in, and [`--user` is not used](../upkeep/remove.md#keep-the-data). With a bucket of your own, also a folder that already holds objects, once a walk of it finds every name readable. The install then writes beside those objects and removes only what it wrote: [A folder that holds files](your-own/bucket.md#a-folder-that-holds-files). With a database of your own, also one that holds an earlier install's records, which the run brings to this version's schema: [A database that holds records](your-own/database.md#a-database-that-holds-records) |
 | `--log-in`    | logs this machine in when the install is made; `--no-log-in` does not, and does not ask |
 | `--no-wait`   | does not wait for the new install to answer                                              |
 
@@ -567,7 +567,7 @@ A repair that found an install started for another place names the install with 
 | 0         | installed; or a dry run that is ready                                              |
 | 1         | nothing was made, or not all of it; or a dry run that is not ready                 |
 | 2         | the line is written wrong, or an answer is missing in a run that asks nothing      |
-| 5         | Cloudflare or poplin's website gave no answer; or, with a bucket of your own, its folder could not be read, or holds a name poplin cannot read: [A folder that holds files](with-your-own-bucket.md#a-folder-that-holds-files); or, with a database of your own, it could not be read, holds a table or a view that is not poplin's, or took no write with the token: [Before anything is made](with-your-own-database.md#before-anything-is-made) |
+| 5         | Cloudflare or poplin's website gave no answer; or, with a bucket of your own, its folder could not be read, or holds a name poplin cannot read: [A folder that holds files](your-own/bucket.md#a-folder-that-holds-files); or, with a database of your own, it could not be read, holds a table or a view that is not poplin's, or took no write with the token: [Before anything is made](your-own/database.md#before-anything-is-made) |
 
 `npx poplin install --help` lists the options, and `npx poplin install cloudflare --help` the permissions. The run shows the way to the token form before its question for the token.
 

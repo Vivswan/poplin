@@ -1,8 +1,8 @@
 // Scope: the pages a person reads name only commands, flags, tools, tool inputs, refusal codes, and settings that exist, and install the skill from this repository;
-// every link into the guide leads to a page and a heading of it; the guide's folders are ranked. Not the prose.
+// every link into the guide leads to a page and a heading of it; the guide's folders are ranked, each folder's index lists its pages, and no folder outgrows one. Not the prose.
 
 import { describe, expect, test } from "bun:test";
-import { dirname, join, normalize } from "node:path";
+import { dirname, join, normalize, posix } from "node:path";
 
 import { COMMANDS, type CommandSpec } from "../packages/cli/src/commands/command-table";
 import { SKILL_COMMAND } from "../packages/cli/src/commands/install/publish-ways";
@@ -14,7 +14,7 @@ import { PROBLEM_KINDS } from "../packages/core/src/records/problem";
 import { words } from "../packages/cli/tests/commands/support/command-line";
 import { INSTALL_FLAGS, INSTALL_WORDS, PROVIDER_COMMAND_NAMES, providerRefusal } from "./support/install-words";
 import { readPage } from "./support/markdown-page";
-import { repositoryFiles } from "./support/repository-files";
+import { plantedRepository, repositoryFiles } from "./support/repository-files";
 
 /** The repository this file sits in. */
 const ROOT = join(import.meta.dir, "..");
@@ -22,8 +22,11 @@ const ROOT = join(import.meta.dir, "..");
 /** The folder of the guide, from the root. */
 const GUIDE_PLACE = "docs/";
 
-/** The pages of the guide, as paths from the root: a new page is read without being added here. */
-const GUIDE_PAGES: readonly string[] = [...new Bun.Glob(`${GUIDE_PLACE}**/*.md`).scanSync({ cwd: ROOT })].sort();
+/** A page of the guide, by its path from the root. */
+const GUIDE_PAGE = new RegExp(`^${GUIDE_PLACE}.*\\.md$`);
+
+/** The pages of the guide, as paths from the root: a new page is read without being added here, and one git is told to leave out is not. */
+const GUIDE_PAGES: readonly string[] = repositoryFiles(ROOT).filter((path) => GUIDE_PAGE.test(path));
 
 /** The pages a person reads, as paths from the root. */
 const PAGES: readonly string[] = ["README.md", ...GUIDE_PAGES, "packages/cli/README.md"];
@@ -61,6 +64,15 @@ const FOLDER_RANKS: readonly (readonly [folder: string, order: number])[] = [
 
 /** The front matter of a page: the YAML between the two rules the file opens with. */
 const FRONT_MATTER = /^---\n([\s\S]*?)\n---\n/;
+
+/** The page that indexes a folder of the guide. */
+const INDEX = "README.md";
+
+/** The most rows an index holds: past it a reader no longer takes the list in at a glance, and the folder is split. */
+const INDEX_WIDTH = 8;
+
+/** What a row of an index names, as a path from the folder: a page beside the index, or the index of a folder inside it, whole. A heading of a page, a page deeper in, and a page outside the folder, the parent's index up a `../` among them, are none. */
+const ENTRY = /^(?!\.\.\/)(?:[^/#]+|[^/#]+\/README)\.md$/;
 
 /** The page that lists every tool. */
 const TOOLS_PAGE = "docs/sites/agent-tools.md";
@@ -250,14 +262,51 @@ function unknownInputs(tool: string, example: string): string[] {
   return Object.keys(JSON.parse(example)).filter((input) => !taken.includes(input));
 }
 
-/** The rank a folder's own page carries in its front matter; nothing for a folder with no page, or a page with no rank. */
-async function folderRank(root: string, folder: string): Promise<unknown> {
-  const file = Bun.file(join(root, GUIDE_PLACE, folder, "README.md"));
+/** The rank a page carries in its front matter; nothing for a page that is missing, or one with no rank. */
+async function rankOf(root: string, page: string): Promise<unknown> {
+  const file = Bun.file(join(root, page));
   if (!(await file.exists())) return undefined;
 
   const front: unknown = Bun.YAML.parse(FRONT_MATTER.exec(await file.text())?.[1] ?? "");
 
   return typeof front === "object" && front !== null && "order" in front ? front.order : undefined;
+}
+
+/** The pages that carry no rank in their front matter, or one that is no number: the sidebar then places them by letter. */
+async function unranked(root: string, pages: readonly string[]): Promise<string[]> {
+  const ranks = await Promise.all(pages.map(async (page) => [page, await rankOf(root, page)] as const));
+
+  return ranks.flatMap(([page, rank]) => (typeof rank === "number" ? [] : [page]));
+}
+
+/** The folders of the guide, from the pages it holds, the guide itself first: each a path from the root, ending in a slash. */
+function foldersOf(pages: readonly string[]): string[] {
+  return unique(pages.map((page) => page.slice(0, page.lastIndexOf("/") + 1)));
+}
+
+/** The rows an index of a folder lists, as paths from the folder: the index itself is no row of its own. */
+function entriesOf(pages: readonly string[], folder: string): string[] {
+  const inside = pages.filter((page) => page.startsWith(folder)).map((page) => page.slice(folder.length));
+
+  return inside.filter((page) => page !== INDEX && ENTRY.test(page));
+}
+
+/** The folders whose index holds more rows than a reader takes in at a glance, each with its count. */
+function wideFolders(pages: readonly string[]): (readonly [folder: string, width: number])[] {
+  const widths = foldersOf(pages).map((folder) => [folder, entriesOf(pages, folder).length] as const);
+
+  return widths.filter(([, width]) => width > INDEX_WIDTH);
+}
+
+/** What a folder's index should list and what it links: its entries by rank, and the entries its page links, in the order of the page. */
+async function indexOf(root: string, pages: readonly string[], folder: string): Promise<{ held: string[]; linked: string[] }> {
+  const ranked = await Promise.all(entriesOf(pages, folder).map(async (entry) => [entry, Number(await rankOf(root, folder + entry))] as const));
+  const { links } = readPage(await read(root, folder + INDEX));
+
+  return {
+    held: ranked.sort(([, a], [, b]) => a - b).map(([entry]) => entry),
+    linked: links.map((link) => posix.normalize(link)).filter((link) => link !== INDEX && ENTRY.test(link)),
+  };
 }
 
 describe("the pages a person reads", () => {
@@ -387,9 +436,44 @@ describe("the pages a person reads", () => {
 
   test("every folder of the guide carries its rank, Start, Sites, Dashboard, Upkeep, Fix, About: without this a new folder lands in the sidebar by its letter, ahead of the page a reader starts on", async () => {
     const folders = unique(GUIDE_PAGES.flatMap((path) => path.slice(GUIDE_PLACE.length).split("/").slice(0, -1).slice(0, 1)));
-    const ranks = await Promise.all(folders.map(async (folder) => [folder, await folderRank(ROOT, folder)] as const));
+    const ranks = await Promise.all(folders.map(async (folder) => [folder, await rankOf(ROOT, join(GUIDE_PLACE, folder, INDEX))] as const));
 
     expect(ranks.sort(([, a], [, b]) => Number(a) - Number(b))).toEqual([...FOLDER_RANKS]);
-    expect(await folderRank(ROOT, "no-such-folder")).toBeUndefined();
+    expect(await rankOf(ROOT, join(GUIDE_PLACE, "no-such-folder", INDEX))).toBeUndefined();
+  });
+
+  // Drift: without this a page lands in a folder and no index leads to it, a row stays for a page that moved, or the rows sit in another order than the sidebar.
+  test("every folder's index lists each page beside it and the index of each folder inside it, once, by rank, and no other page of the folder", async () => {
+    const indexes = await Promise.all(foldersOf(GUIDE_PAGES).map(async (folder) => [folder, await indexOf(ROOT, GUIDE_PAGES, folder)] as const));
+    using tree = plantedRepository({
+      "docs/README.md": "---\norder: 1\n---\n\n# Guide\n\n[Start](start/README.md)\n",
+      "docs/start/README.md": [
+        "---\norder: 1\n---\n\n# Start\n",
+        "[Install](./install.md), [the prompt](with-an-agent.md#the-prompt), [your own](your-own/README.md), [a bucket](your-own/bucket.md), [your own](your-own/README.md) again, [the guide](../README.md), and [this index](./README.md).\n",
+      ].join("\n"),
+      "docs/start/with-an-agent.md": "---\norder: 10\n---\n\n# With an agent\n\n## The prompt\n",
+      "docs/start/install.md": "---\norder: 20\n---\n\n# Install\n",
+      "docs/start/your-own/README.md": "---\norder: 30\n---\n\n# Your own\n\n[Bucket](bucket.md)\n",
+      "docs/start/your-own/bucket.md": "---\ntitle: Bucket\n---\n\n# Bucket\n",
+    });
+    const planted = repositoryFiles(tree.path).filter((path) => GUIDE_PAGE.test(path));
+
+    expect(await unranked(ROOT, GUIDE_PAGES)).toEqual([]);
+    expect(indexes.length).toBeGreaterThan(1);
+    expect(indexes.map(([folder, { linked }]) => [folder, linked])).toEqual(indexes.map(([folder, { held }]) => [folder, held]));
+    // Drift: a link to a heading, a link to a page of a folder inside, and a link up to the parent folder, and a link to the index itself are no rows;
+    // a second link to one entry is a row too many; the rows go by rank, not by letter; and a page with no rank is named.
+    expect(await indexOf(tree.path, planted, "docs/start/")).toEqual({ held: ["with-an-agent.md", "install.md", "your-own/README.md"], linked: ["install.md", "your-own/README.md", "your-own/README.md"] });
+    expect(await unranked(tree.path, planted)).toEqual(["docs/start/your-own/bucket.md"]);
+  });
+
+  test("no folder of the guide holds more rows than its index reads at a glance: without this a folder grows row by row and is never split into one with folders inside it", () => {
+    const full = ["docs/a/README.md", ...Array.from({ length: INDEX_WIDTH }, (_, at) => `docs/a/page-${at}.md`)];
+
+    expect(foldersOf(GUIDE_PAGES).length).toBeGreaterThan(1);
+    expect(wideFolders(GUIDE_PAGES)).toEqual([]);
+    // Drift: a control that ran the count alone and never the cap passed a cap that accepted nine. A full folder passes; one row more, a folder inside it, is reported, and that folder's own page is no row of the outer one.
+    expect(wideFolders(full)).toEqual([]);
+    expect(wideFolders([...full, "docs/a/b/README.md", "docs/a/b/deep.md"])).toEqual([["docs/a/", INDEX_WIDTH + 1]]);
   });
 });

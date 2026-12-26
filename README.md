@@ -72,7 +72,7 @@ One command makes your install. A domain is your choice: take it if you have one
 | ----------------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
 | under your domain | `npx poplin install cloudflare --domain example.com` | a hostname of its own: `report--k3f9x2ab71qz-p-poplin.example.com`   |
 | without a domain  | `npx poplin install cloudflare --no-domain`          | a path: `poplin-private.your-name.workers.dev/report--k3f9x2ab71qz/` |
-| with a bucket of your own | either line, and `--storage s3 --bucket my-bucket --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1` | the same; the files sit in your bucket at AWS S3, Backblaze B2, Wasabi, or an S3 server of yours: [With your own bucket](docs/start/with-your-own-bucket.md) |
+| with a bucket of your own | either line, and `--storage s3 --bucket my-bucket --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1` | the same; the files sit in your bucket at AWS S3, Backblaze B2, Wasabi, or an S3 server of yours: [With your own bucket](docs/start/your-own/bucket.md) |
 
 ```text
 $ npx poplin install cloudflare
@@ -124,7 +124,7 @@ In your own Cloudflare account, on the Free plan. Cloudflare asks for a payment 
 | The install is  | It                                              |
 | --------------- | ----------------------------------------------- |
 | one Worker      | serves every site, the dashboard, and the login |
-| one bucket      | holds the files: R2, or [a bucket of your own](docs/start/with-your-own-bucket.md) |
+| one bucket      | holds the files: R2, or [a bucket of your own](docs/start/your-own/bucket.md) |
 | one database    | holds the list of sites and the settings        |
 
 ## Read more
