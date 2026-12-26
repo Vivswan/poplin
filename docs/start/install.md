@@ -163,7 +163,9 @@ workers.dev subdomain (this account has none; Cloudflare requires one, and no ad
 
 Type a name of your own: letters, digits, and hyphens, with no hyphen first or last, and 36 characters at most. Where the name is taken, the command says so, makes nothing, and asks again.
 
-The command makes the subdomain before anything else: Cloudflare runs no Worker on a timer in an account without one. Under a domain no address of yours holds the name. [Without a domain](without-a-domain.md) it is the `your-name` of every address.
+The command makes the subdomain first of what it makes: Cloudflare runs no Worker on a timer in an account without one. Under a domain no address of yours holds the name. [Without a domain](without-a-domain.md) it is the `your-name` of every address.
+
+Before it the run proves [a database of your own](your-own/database.md#before-anything-is-made) takes a write and probes [a bucket of your own](your-own/bucket.md#before-anything-is-made), each once the release's code is checked against it; a bucket whose key may list and not write stops the run with no subdomain made. The schema steps of your own database come after the subdomain.
 
 An option answers a question before it is asked: with `--domain example.com` on the line, the first is not asked. To see what a run would make before it makes anything, read [the dry run](#check-first-the-dry-run) first.
 
@@ -536,7 +538,7 @@ With `--json`, the value of a run, and of a run that stopped, names what to run 
 | no token, no login, no proof, no `--adopt` | always: these are yours to add                          |
 | `--account`, and `--subdomain` on an install | where your line gave them: the command repeats each selector the line gave, never one the environment chose |
 
-So a repair it names runs as written where nothing can be asked, with the token in `POPLIN_INSTALL_TOKEN`.
+So a repair it names runs as written where nothing can be asked, with the token in `POPLIN_INSTALL_TOKEN`. On an install with a database of your own it needs that database's token in `POPLIN_DATABASE_TOKEN` too: every run proves it, and a run without `--dry-run` writes it to the Worker; without the variable the run stops before any row: [I cannot log in](../fix/cannot-log-in.md#when-it-stops) has the line.
 
 On Windows, an email with a character that cmd.exe or PowerShell gives a meaning, such as `&` or `'`, is left out of the `command`. `next.add` is then `--add-user <email>`, and an install that prints the line says under it to add the email yourself.
 
