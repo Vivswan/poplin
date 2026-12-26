@@ -78,6 +78,7 @@ Updated the install from 0.3.0 to 0.3.1
 | a manifest of another version or schema than the website names | `release_refused` | nothing |
 | a release the install cannot put in place: its manifest is one the running version cannot read, or it needs a binding the Worker does not have | `release_refused` | nothing: [the repair takes it](#a-release-the-install-cannot-take) |
 | a release whose Worker keeps its records in the database poplin makes alone, on an install whose records are in [a database of your own](../start/with-your-own-database.md) | `release_refused`, about the install's own database | nothing: the dashboard says `That release keeps its records in the database poplin makes alone, and this install keeps them in a database of your own. Nothing was changed.` Wait for a release that reads one: the repair takes this one no more than the install does |
+| a release whose Worker keeps its files in the bucket poplin makes alone, on an install whose files are in [a bucket of your own](../start/with-your-own-bucket.md) | `release_refused`, about the install's own bucket | nothing: the dashboard says `That release keeps its files in the bucket poplin makes alone, and this install keeps them in a bucket of your own. Nothing was changed.` Wait for a release that serves one: the repair takes this one no more than the install does |
 | Cloudflare refuses the new code, such as code that stops as it starts | `version_refused` | nothing: the install runs the version it ran |
 | Cloudflare does not answer the upload, or the first read with the key | `update_unreachable`  | the update may be in: reload in a minute |
 
@@ -160,6 +161,8 @@ An install that runs a newer release than the newest the command reads is never 
 With `--update` it stops the same way where the newest release is one the command you ran cannot put in place, and names `npx poplin@latest doctor --repair --update`.
 
 On an install whose records are in [a database of your own](../start/with-your-own-database.md), `--update` to a release whose Worker keeps its records in the database poplin makes alone sends nothing, dry run or run. The Worker's row says `blocked`, `poplin, runs 0.1.5: the newest release 0.1.6 keeps its records in the database poplin makes alone: a database of your own needs a newer release`, and the rest is mended.
+
+On an install whose files are in [a bucket of your own](../start/with-your-own-bucket.md), the same holds for a release whose Worker keeps its files in the bucket poplin makes alone: `poplin, runs 0.1.5: the newest release 0.1.6 keeps its files in the bucket poplin makes alone: a bucket of your own needs a newer release`. With both pieces of your own, the database's words come first.
 
 A repair without `--update` reads the install's records to mend the login. Where the install is behind and its records are of an older poplin than the command you ran, it stops before it changes anything, and names two ways on:
 

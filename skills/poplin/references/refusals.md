@@ -24,6 +24,7 @@ Open this when a poplin tool or command answers with a refusal. From a tool, or 
 | `not_set_up`                                      | the install has stored no settings               | try again; if it stays, the user runs `npx poplin doctor --repair`   |
 | `release_refused`, with a hint that names the repair | the install cannot take this release by itself | the user runs `npx poplin doctor --repair --update`, with their account token |
 | `release_refused`, about the install's own database | the release's Worker keeps its records in the database poplin makes alone, and the install keeps them in a database of the user's own | nothing takes it, the repair neither: the user waits for a release that reads one |
+| `release_refused`, about the install's own bucket | the release's Worker keeps its files in the bucket poplin makes alone, and the install keeps them in a bucket of the user's own | nothing takes it, the repair neither: the user waits for a release that serves one |
 | `no_working_user`                                 | the new users would let nobody log in            | the user keeps one email that is a user now in the list              |
 | `needs_update_check`                              | updating by itself would be on with the check for new versions off | the user switches the check on first, or updating by itself off      |
 
