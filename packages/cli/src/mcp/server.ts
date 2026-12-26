@@ -6,6 +6,7 @@ import { toJsonSchema } from "@valibot/to-json-schema";
 import * as v from "valibot";
 
 import { TOOL_INPUTS } from "../../../core/src/actions/tool-inputs";
+import { commandLine } from "../commands/command-table";
 import { problem, problemLines } from "../commands/problems";
 import type { Outcome } from "../commands/records";
 import { textOf } from "../commands/text";
@@ -146,7 +147,7 @@ export function serveMcp(host: Host, transport: Transport): Pick<StdioServerHand
   const served = serveStdio(() => createServer(host, running), {
     transport,
     onerror: (error) => {
-      void host.withoutTokens(`poplin mcp: ${error.message}`).then(host.log);
+      void host.withoutTokens(`${commandLine("mcp")}: ${error.message}`).then(host.log);
     },
   });
 

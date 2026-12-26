@@ -10,6 +10,7 @@ import { showBytes } from "../../../core/src/records/settings";
 import { type Backup, type BackupSite, openBackup } from "./read";
 import type { Called, Failure } from "../client/client";
 import { sha256Of } from "../files/hash";
+import { commandLine } from "../commands/command-table";
 import { aboutOf, type Problem, problem, problemOf } from "../commands/problems";
 import { refusedByLayout } from "../commands/sites/publish";
 import type { Outcome, RequestOf, Session } from "../commands/records";
@@ -50,7 +51,8 @@ const NAME_TAKEN = "name_taken";
 
 /** The way through for a site whose public name another site of the install holds, a site in the trash included: no flag imports it under another name. */
 const NAME_TAKEN_STEP =
-  "Another site of this install has that public name, also while trashed. Fix: free the name with poplin set <that site> --unlisted, after poplin restore <that site> if trashed, then poplin import <zip> --site <label>";
+  "Another site of this install has that public name, also while trashed. " +
+  `Fix: free the name with ${commandLine("set", "<that site>", "--unlisted")}, after ${commandLine("restore", "<that site>")} if trashed, then ${commandLine("import", "<zip>", "--site", "<label>")}`;
 
 /** What a dry run cannot see: it reads the zip alone, and what the install already holds shows only once a site is sent. */
 const NOT_CHECKED = "A dry run does not check ids and public names the install already has";
@@ -58,8 +60,8 @@ const NOT_CHECKED = "A dry run does not check ids and public names the install a
 /** What became of an upload that was not finished, in words. */
 const AFTERMATH = {
   abandoned: "upload aborted, site not created",
-  unknown: "the abort is unconfirmed, and an upload left open expires within 24 h. See: poplin list",
-  live: "the site was created but the response was lost. See: poplin list",
+  unknown: `the abort is unconfirmed, and an upload left open expires within 24 h. See: ${commandLine("list")}`,
+  live: `the site was created but the response was lost. See: ${commandLine("list")}`,
 } as const;
 
 /** The `import` command as the parser read it. */

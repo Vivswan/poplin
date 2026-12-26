@@ -19,8 +19,6 @@ import { parseUninstall } from "../../../../../../cli/src/install/remove/parse";
 import { render, STEP, stepOf } from "../../../../../../cli/src/install/line/command";
 import { heldStop } from "../../../../../../cli/src/install/report";
 import { lineAt } from "../support/line";
-import { SyntaxKind } from "typescript/unstable/ast";
-import { createScanner } from "typescript/unstable/ast/scanner";
 import { stopOf } from "../../../../../../cli/src/install/repair/report";
 import { stopOf as installStop } from "../../../../../../cli/src/install/first/install";
 import { stopOf as uninstallStop } from "../../../../../../cli/src/install/remove/uninstall";
@@ -28,7 +26,8 @@ import { parseCommand } from "../../../../../../cli/src/commands/line/parse-comm
 import { TOKEN_VARIABLE } from "../../../../../../cli/src/install/ask";
 import { pasted } from "../../../../../../cli/src/local/invoked";
 import type { Line, Next, Stop } from "../../../../../../cli/src/install/records";
-import { commandLineAt, FILLED, spellingOf, words } from "../../../../../../cli/tests/commands/support/command-line";
+import { commandLineAt, FILLED, SOURCE_SPELLING, words } from "../../../../../../cli/tests/commands/support/command-line";
+import { lineIn, lineOf, scanSource, textOf } from "../../../../../../../tests/support/source-literals";
 import { COMMANDS, PROVIDER_COMMANDS } from "../../../../../../cli/src/commands/command-table";
 import { installer } from "../../../../src/shared/install/first/installer";
 
@@ -966,109 +965,8 @@ describe("where a command line of poplin's is written in source", () => {
     "packages/providers/cloudflare/src/shared/install/upkeep/repair/repair.ts": 1,
   };
 
-  /**
-   * The program's name as a source writes it, the guards' spelling with the versions a source spells: `@latest`, `@` and an expression's placeholder, or a placeholder right after the name; what follows is read as
-   * the CLI reads a line, whitespace made one space, so a command that goes on over a line break is one.
-   */
-  const SPELLING = spellingOf(`@(?:${FILLED}|[\\w.-]+)+|${FILLED}`);
-
   /** The one line that reads like a command and is none, by its whole text, trimmed: the name the install gives its token at the provider. */
   const NAMED_LIKE_ONE = 'const TOKEN_NAME = "poplin install";';
-
-  /** A piece of a literal as its string reads: a whole string, or a template's text between two of its expressions, with the line it begins on. */
-  interface Piece {
-    readonly line: number;
-    readonly text: string;
-  }
-
-  /** A string or a whole template of the source as its string reads: one piece, or a template's pieces, an expression between each two. */
-  type Literal = readonly Piece[];
-
-  /** The line an offset of a text is on, counted from one. */
-  function lineOf(text: string, offset: number): number {
-    return text.slice(0, offset).split("\n").length;
-  }
-
-  /** The text of a literal, its pieces joined by the placeholder, one for each expression. */
-  function textOf(literal: Literal): string {
-    return literal.map((piece) => piece.text).join(FILLED);
-  }
-
-  /** The line an offset of a literal's text is reported on: the line the piece it falls in begins on; a line break inside the piece, the file's own or an escape's, moves nothing. */
-  function lineIn(literal: Literal, offset: number): number {
-    let from = 0;
-    for (const piece of literal) {
-      if (offset <= from + piece.text.length) return piece.line;
-
-      from += piece.text.length + FILLED.length;
-    }
-
-    return literal.at(-1)?.line ?? 1;
-  }
-
-  /** The text with the characters from `start` to `end` made spaces, its line breaks kept, so every offset stays. */
-  function blanked(text: string, start: number, end: number): string {
-    return `${text.slice(0, start)}${text.slice(start, end).replace(/[^\n]/g, " ")}${text.slice(end)}`;
-  }
-
-  /** The tokens that are no text outside: the comments, and the strings and templates, which are read as literals. */
-  const BLANKED: ReadonlySet<SyntaxKind> = new Set([
-    SyntaxKind.SingleLineCommentTrivia,
-    SyntaxKind.MultiLineCommentTrivia,
-    SyntaxKind.StringLiteral,
-    SyntaxKind.NoSubstitutionTemplateLiteral,
-    SyntaxKind.TemplateHead,
-    SyntaxKind.TemplateMiddle,
-    SyntaxKind.TemplateTail,
-  ]);
-
-  /**
-   * The source read by the scanner: the text outside its strings and templates, with every comment and every literal blanked, each character a space, so what remains keeps its offsets; and each literal as its string
-   * reads it, decoded by the scanner, a template's expressions each a placeholder, a string inside such an expression its own. The scanner is read on through a template's expressions, so a closing brace that ends one
-   * goes on with the template; it decides nothing else, so a `/` means nothing here, and a regular expression is text outside.
-   */
-  function scanSource(source: string): { readonly outside: string; readonly literals: readonly Literal[] } {
-    const scanner = createScanner(false, undefined, source);
-    const braces: ("template" | "block")[] = [];
-    const open: Piece[][] = [];
-    const literals: Literal[] = [];
-    let outside = source;
-    for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
-      kind = throughTemplates(scanner, kind, braces);
-      const [start, end] = [scanner.getTokenStart(), scanner.getTokenEnd()];
-      if (end === start) throw new Error(`no token at offset ${start}: ${JSON.stringify(source.slice(start, start + 40))}`);
-
-      if (!BLANKED.has(kind)) continue;
-
-      outside = blanked(outside, start, end);
-      literals.push(...literalOf(kind, { line: lineOf(source, start), text: scanner.getTokenValue() }, open));
-    }
-
-    return { outside, literals };
-  }
-
-  /**
-   * The literal a token completes: a string or a template without expressions, whole in one token; a template with them, opened at its head, grown at each middle, and completed at its tail, the innermost of
-   * the templates open where one sits in another's expression; a comment completes none.
-   */
-  function literalOf(kind: SyntaxKind, piece: Piece, open: Piece[][]): Literal[] {
-    if (kind === SyntaxKind.StringLiteral || kind === SyntaxKind.NoSubstitutionTemplateLiteral) return [[piece]];
-
-    if (kind === SyntaxKind.TemplateHead) open.push([piece]);
-
-    if (kind === SyntaxKind.TemplateMiddle) open.at(-1)?.push(piece);
-
-    return kind === SyntaxKind.TemplateTail ? [[...(open.pop() ?? []), piece]] : [];
-  }
-
-  /** The kind a token is once read through the templates: a closing brace that ends a template's expression goes on with the template; the braces a token opens are kept, a template's and a block's apart. */
-  function throughTemplates(scanner: ReturnType<typeof createScanner>, scanned: SyntaxKind, braces: ("template" | "block")[]): SyntaxKind {
-    const kind = scanned === SyntaxKind.CloseBraceToken && braces.pop() === "template" ? scanner.reScanTemplateToken(false) : scanned;
-    if (kind === SyntaxKind.TemplateHead || kind === SyntaxKind.TemplateMiddle) braces.push("template");
-    if (kind === SyntaxKind.OpenBraceToken) braces.push("block");
-
-    return kind;
-  }
 
   /** The files that write one: the one module that renders every command the install family prints, the help pages, whose usage lines are patterns and not steps, and the Worker's own answers, which know no line. */
   const WRITES_COMMANDS = new Set([
@@ -1088,16 +986,16 @@ describe("where a command line of poplin's is written in source", () => {
    * @param lineAt - the file's line an offset of the text is reported on
    */
   function commandLinesIn(text: string, lineAt: (offset: number) => number, bound: number): number[] {
-    return [...text.matchAll(SPELLING)].flatMap((match) => (commandLineAt(text, match, bound) ? [lineAt(match.index)] : []));
+    return [...text.matchAll(SOURCE_SPELLING)].flatMap((match) => (commandLineAt(text, match, bound) ? [lineAt(match.index)] : []));
   }
 
   /** The lines of a source that write a command line, each with its place in the file, comments aside, but for the one line allowed by its text: the text outside the literals read so far, each literal read whole. */
   function commandLinesOf(source: string, file: string): string[] {
-    const { outside, literals } = scanSource(source);
+    const { outside, literals } = scanSource(source, file);
     const lines = source.split("\n");
     const found = new Set([
       ...commandLinesIn(outside, (offset) => lineOf(outside, offset), CANDIDATE),
-      ...literals.flatMap((literal) => commandLinesIn(textOf(literal), (offset) => lineIn(literal, offset), Number.POSITIVE_INFINITY)),
+      ...literals.flatMap((literal) => commandLinesIn(textOf(literal, FILLED), (offset) => lineIn(literal, offset, FILLED), Number.POSITIVE_INFINITY)),
     ]);
 
     return [...found]

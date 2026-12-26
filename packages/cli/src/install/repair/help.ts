@@ -1,12 +1,13 @@
 // The help of `poplin doctor --repair`: its usage, the providers, its options and the provider's, the permissions, and the related commands.
 
+import { commandLine, REPAIR_FLAG } from "../../commands/command-table";
 import { type HelpPage, helpPage } from "../../commands/line/help-page";
 import { type Look, PLAIN_LOOK } from "../../local/screen";
 import { permissionsPart } from "../ask";
 import type { Provider } from "../records";
 import { optionRows } from "../report";
 import { optionsOf } from "../line/words";
-import { REPAIR_COMMAND, REPAIR_OPTIONS } from "./parse";
+import { REPAIR_OPTIONS } from "./parse";
 
 /**
  * Print the help of `poplin doctor --repair`.
@@ -19,14 +20,15 @@ import { REPAIR_COMMAND, REPAIR_OPTIONS } from "./parse";
 export function repairHelp(providers: readonly Provider[], provider?: Provider, look: Look = PLAIN_LOOK): string {
   const [first, ...others] = providers;
   const shown = provider ?? (others.length === 0 ? first : undefined);
+  const named = shown !== undefined && others.length > 0 ? shown.id : undefined;
   const page: HelpPage = {
-    usage: [`poplin ${REPAIR_COMMAND} ${shown === undefined ? "<provider>" : `${others.length === 0 ? "" : `${shown.id} `}${shown.usage}`} [options]`],
+    usage: [commandLine("doctor", REPAIR_FLAG, named, shown === undefined ? "<provider>" : shown.usage, "[options]")],
     about: "Repair the install at its provider. It needs no login.",
     parts: [
       { title: "Providers:", rows: shown === undefined ? providers.map((one) => [one.id, one.about]) : [] },
       { title: "Options:", rows: optionRows([...(shown === undefined ? [] : optionsOf(shown, "repair")), ...REPAIR_OPTIONS]) },
       permissionsPart("repair", shown),
-      { title: "Related:", commands: ["poplin doctor", "poplin update"] },
+      { title: "Related:", commands: [commandLine("doctor"), commandLine("update")] },
     ],
   };
 

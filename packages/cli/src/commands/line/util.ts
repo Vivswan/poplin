@@ -109,7 +109,7 @@ export function looksLikePath(word: string): boolean {
  *
  * @returns the first of `known` within one edit of `typed`, or nothing when none is that close
  */
-export function nearest(typed: string, known: readonly string[]): string | undefined {
+export function nearest<Word extends string>(typed: string, known: readonly Word[]): Word | undefined {
   // The length check keeps a very long typed word from costing a table per known word.
   return known.find((word) => Math.abs(word.length - typed.length) <= MAX_EDITS && editDistance(typed, word).steps <= MAX_EDITS);
 }

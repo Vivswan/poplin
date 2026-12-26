@@ -4,7 +4,7 @@ import { type Checked, parsePublicName, parseSiteName, type SiteName } from "../
 import { settingFromText } from "../../../../core/src/records/settings";
 import { isPlainVersion } from "../../../../core/src/records/update";
 import { readSiteReference, type SettledSite, type TypedSite } from "../../../../core/src/sites/references";
-import type { CommandName } from "../command-table";
+import { type CommandName, commandLine, HELP_FLAG, PROGRAM } from "../command-table";
 import { isSettingKey, SETTING_SAMPLES, type SettingKey } from "../install/install-settings";
 import { readSiteSettings, type SiteSettings } from "../sites/site-settings";
 import { type Flags, flagValue, isUsageError, looksLikePath, nearest, type UsageError, usageError } from "./util";
@@ -129,7 +129,7 @@ function readSite(raw: string, what: string): TypedSite | UsageError {
   if (reference.ok) return reference.value;
 
   // An address holds a slash and a dot as a path does, so a path is one only once it read as no site, and never when a scheme was typed.
-  if (reference.refusal !== "no-site-url" && looksLikePath(raw)) return usageError(`${JSON.stringify(raw)} is a path, not a site. See: poplin list`);
+  if (reference.refusal !== "no-site-url" && looksLikePath(raw)) return usageError(`${JSON.stringify(raw)} is a path, not a site. See: ${commandLine("list")}`);
 
   return usageError(`Invalid ${what} ${JSON.stringify(raw)}: ${REFUSALS[reference.refusal]}`, SITE_FORMS);
 }
@@ -174,7 +174,7 @@ function withNames(flags: Flags, given: SiteSettings): SiteSettings | UsageError
   if (isUsageError(name)) return name;
 
   if (publicText !== undefined && given.access !== "public") {
-    return usageError("--public-name requires --public", "Usage: poplin set <site> --public --public-name <public name>");
+    return usageError("--public-name requires --public", `Usage: ${commandLine("set", "<site>", "--public", "--public-name", "<public name>")}`);
   }
 
   const publicName = publicText === undefined ? undefined : readName("--public-name", publicText, parsePublicName(publicText, NOTHING_RESERVED));
@@ -204,7 +204,7 @@ function planPublish(flags: Flags, given: SiteSettings): { readonly target: Publ
 
 function publish(words: Words, now: number): TypedRequest | UsageError {
   const [path = ""] = words.positionals;
-  if (path === "") return usageError("The path is empty", "To publish the current folder: poplin .");
+  if (path === "") return usageError("The path is empty", `To publish the current folder: ${PROGRAM} .`);
 
   const given = readSiteSettings(words.flags, now);
   if (isUsageError(given)) return given;
@@ -222,7 +222,7 @@ function set(words: Words, now: number): TypedRequest | UsageError {
   const settings = withNames(words.flags, given);
   if (isUsageError(settings)) return settings;
 
-  if (Object.keys(settings).length === 0) return usageError("poplin set requires at least one setting", "See: poplin set --help");
+  if (Object.keys(settings).length === 0) return usageError(`${commandLine("set")} requires at least one setting`, `See: ${commandLine("set", HELP_FLAG)}`);
 
   return withSite(words, (site, install) => ({ kind: "set", site, settings, dryRun: words.flags.has(DRY_RUN), ...install }));
 }
@@ -234,7 +234,7 @@ function rollback(words: Words): TypedRequest | UsageError {
 
   const version = Number(to);
   if (!VERSION_PATTERN.test(to) || !Number.isSafeInteger(version))
-    return usageError(`--to requires a version number such as 4, got ${JSON.stringify(to)}`, "See: poplin show <site>");
+    return usageError(`--to requires a version number such as 4, got ${JSON.stringify(to)}`, `See: ${commandLine("show", "<site>")}`);
 
   return withSite(words, (site, install) => ({ kind: "rollback", site, to: version, dryRun, ...install }));
 }
@@ -271,20 +271,20 @@ function doctor(words: Words): TypedRequest | UsageError {
 function readConfigAction(words: Words): ConfigAction | UsageError {
   const [key, value] = words.positionals;
   const dryRun = words.flags.has(DRY_RUN);
-  if (dryRun && value === undefined) return usageError("--dry-run requires a <value>", "Usage: poplin config <key> <value> --dry-run");
+  if (dryRun && value === undefined) return usageError("--dry-run requires a <value>", `Usage: ${commandLine("config", "<key>", "<value>", DRY_RUN)}`);
 
   if (key === undefined) return { kind: "show-all" };
 
   if (!isSettingKey(key)) {
     const meant = nearest(key, Object.keys(SETTING_SAMPLES));
 
-    return usageError(`Unknown setting ${JSON.stringify(key)}`, meant === undefined ? "See: poplin config" : `Did you mean ${meant}?`);
+    return usageError(`Unknown setting ${JSON.stringify(key)}`, meant === undefined ? `See: ${commandLine("config")}` : `Did you mean ${meant}?`);
   }
 
   if (value === undefined) return { kind: "show", key };
 
   if (settingFromText(key, value) === undefined)
-    return usageError(`Invalid value ${JSON.stringify(value)} for ${key}`, `Usage: poplin config ${key} ${SETTING_SAMPLES[key]}`);
+    return usageError(`Invalid value ${JSON.stringify(value)} for ${key}`, `Usage: ${commandLine("config", key, SETTING_SAMPLES[key])}`);
 
   return { kind: "change", key, value, dryRun };
 }
@@ -298,10 +298,10 @@ function config(words: Words): TypedRequest | UsageError {
 
 function update(words: Words): TypedRequest | UsageError {
   const to = flagValue(words.flags, "--to");
-  if (to !== undefined && !isPlainVersion(to)) return usageError("--to requires a version such as 0.2.0", "Usage: poplin update --to <version>");
+  if (to !== undefined && !isPlainVersion(to)) return usageError("--to requires a version such as 0.2.0", `Usage: ${commandLine("update", "--to", "<version>")}`);
 
   if (words.flags.has(DRY_RUN)) {
-    if (to !== undefined) return usageError("--dry-run and --to are mutually exclusive", "Usage: poplin update --dry-run");
+    if (to !== undefined) return usageError("--dry-run and --to are mutually exclusive", `Usage: ${commandLine("update", DRY_RUN)}`);
 
     return withInstall(words, (install) => ({ kind: "update", action: { kind: "check" }, ...install }));
   }
@@ -311,7 +311,7 @@ function update(words: Words): TypedRequest | UsageError {
 
 function exportSites(words: Words): TypedRequest | UsageError {
   const out = flagValue(words.flags, "--out");
-  if (out === "") return usageError("--out requires a file path", "Usage: poplin export --out <file>");
+  if (out === "") return usageError("--out requires a file path", `Usage: ${commandLine("export", "--out", "<file>")}`);
 
   const asked = { allVersions: words.flags.has("--all-versions"), overwrite: words.flags.has("--overwrite"), ...(out === undefined ? {} : { out }) };
   const [siteText] = words.positionals;
@@ -322,11 +322,11 @@ function exportSites(words: Words): TypedRequest | UsageError {
 
 function importBackup(words: Words): TypedRequest | UsageError {
   const [zip = ""] = words.positionals;
-  if (zip === "") return usageError("The zip path is empty", "Usage: poplin import <zip>");
+  if (zip === "") return usageError("The zip path is empty", `Usage: ${commandLine("import", "<zip>")}`);
 
   const settings = words.flags.has("--settings");
   const users = words.flags.has("--users");
-  if (users && !settings) return usageError("--users requires --settings", "Usage: poplin import <zip> --settings --users");
+  if (users && !settings) return usageError("--users requires --settings", `Usage: ${commandLine("import", "<zip>", "--settings", "--users")}`);
 
   const asked = { zip, settings, users, dryRun: words.flags.has(DRY_RUN) };
   const siteText = flagValue(words.flags, "--site");

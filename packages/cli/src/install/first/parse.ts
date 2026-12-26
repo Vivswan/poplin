@@ -3,7 +3,7 @@
 
 import { type Login, parseLogin } from "../../../../core/src/auth/logins";
 import type { OptionRow, Token } from "../../../../core/src/install/installer";
-import { FLAG_WORDS } from "../../commands/command-table";
+import { afterProgram, FLAG_WORDS } from "../../commands/command-table";
 import { EVERY_RIGHT, rightsOf, TOKEN_VARIABLE } from "../ask";
 import type { InstallMode, Line, Missing, ParsedInstall, Plan, Provider, Stop } from "../records";
 import { commandWords, FIXED, render, STEP } from "../line/command";
@@ -44,7 +44,7 @@ const STRAYS: NonNullable<CommandWords["strays"]> = {
 const RUN_ALONE = ["--log-in", "--no-log-in", "--no-wait"] as const;
 
 /** The command, as its words are read. */
-const COMMAND: CommandWords = { name: "install", work: "install", options: SHARED_OPTIONS, elsewhere: ELSEWHERE, strays: STRAYS };
+const COMMAND: CommandWords = { name: afterProgram("install"), work: "install", options: SHARED_OPTIONS, elsewhere: ELSEWHERE, strays: STRAYS };
 
 /** The first user a run that asks nothing lacks, as a missing answer. */
 const MISSING_USER: Missing = { key: "user", name: "first user", give: `pass --user <email> or set ${USER_VARIABLE}` };

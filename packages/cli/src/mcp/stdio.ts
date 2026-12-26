@@ -5,6 +5,7 @@ import type { Readable, Writable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
+import { commandLine } from "../commands/command-table";
 import { exitCode } from "../commands/exit-codes";
 import { problemLines } from "../commands/problems";
 import type { Host } from "./records";
@@ -25,9 +26,9 @@ export interface Pipes {
 /** Say on stderr that no login can be used, for the person who reads the agent app's log. The server runs all the same, and every tool call answers the same problem. */
 async function warnOfNoLogin(host: Host): Promise<void> {
   const session = await host.session();
-  if (session === "logged-out") return host.log("poplin mcp: not logged in. Tool calls return no_login until this machine is logged in: poplin login --server <url>");
+  if (session === "logged-out") return host.log(`${commandLine("mcp")}: not logged in. Tool calls return no_login until this machine is logged in: ${commandLine("login", "--server", "<url>")}`);
 
-  if ("code" in session) host.log(await host.withoutTokens(`poplin mcp: ${problemLines(session).join(". ")}`));
+  if ("code" in session) host.log(await host.withoutTokens(`${commandLine("mcp")}: ${problemLines(session).join(". ")}`));
 }
 
 /**
@@ -52,7 +53,7 @@ export async function serveOnPipes(host: Host, pipes: Pipes): Promise<number> {
 
   if (ended === "closed") return CLOSED;
 
-  host.log("poplin mcp: server stopped");
+  host.log(`${commandLine("mcp")}: server stopped`);
 
   return exitCode({ kind: "failed" });
 }

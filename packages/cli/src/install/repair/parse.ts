@@ -3,7 +3,7 @@
 
 import type { Login } from "../../../../core/src/auth/logins";
 import type { OptionRow, Run, Token } from "../../../../core/src/install/installer";
-import { FLAG_WORDS } from "../../commands/command-table";
+import { afterProgram, FLAG_WORDS, REPAIR_FLAG } from "../../commands/command-table";
 import { EVERY_RIGHT, rightsOf, TOKEN_VARIABLE } from "../ask";
 import { commandWords, render, STEP } from "../line/command";
 import { type CommandWords, lacking, lackingCommon, type Named, openOf, parseWords, placedStop, readCommon, strayStop, tokenFrom, usage, type Variables } from "../line/words";
@@ -11,7 +11,7 @@ import type { GivenToken, Known, Line, Parsed, Provider, Rights, Stop } from "..
 import type { Unsettled } from "../report";
 
 /** The command as it is typed after `poplin`, which its refusals and its hints name. */
-export const REPAIR_COMMAND = "doctor --repair";
+export const REPAIR_COMMAND = afterProgram("doctor", REPAIR_FLAG);
 
 /** The options of a repair, which every provider takes. The parser reads these rows and the help prints them. */
 export const REPAIR_OPTIONS: readonly OptionRow[] = [

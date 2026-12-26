@@ -2,6 +2,7 @@
 
 import { STARTED_UPDATE } from "../../../../core/src/actions/start-update";
 import { UPDATE_STATE } from "../../../../core/src/actions/update/update";
+import { commandLine } from "../command-table";
 import { problemOf } from "../problems";
 import type { Outcome, RequestOf, Session } from "../records";
 
@@ -30,7 +31,7 @@ async function check({ client }: Session): Promise<Outcome> {
   const lines = [
     update === null ? `The install runs ${version} and no newer version is known` : `The install runs ${version} and ${update.newest} is available`,
     ...(key ? KEY_LINES.held : KEY_LINES.none),
-    ...(back === null ? [] : [`To go back to ${back.to}: poplin update --to ${back.to}`]),
+    ...(back === null ? [] : [`To go back to ${back.to}: ${commandLine("update", "--to", back.to)}`]),
     "Dry run: no update was started",
   ];
 

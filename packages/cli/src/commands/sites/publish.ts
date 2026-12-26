@@ -11,6 +11,7 @@ import { sha256Of } from "../../files/hash";
 import { type PublishFile, readFiles } from "../../files/read";
 import { firstRootLink } from "../../files/root-links";
 import { readTitle } from "../../files/title";
+import { commandLine } from "../command-table";
 import { type Problem, problem, problemOf } from "../problems";
 import type { Io, Outcome, RequestOf, Session } from "../records";
 import { columns, countText, doneRows, dryRunText, oldAddressRows, searchNotes, siteLines } from "../text";
@@ -35,8 +36,8 @@ const STOPPED_UNSENT = "nothing uploaded, no site changed";
 /** What became of an upload that was not finished, in words. */
 const AFTERMATH = {
   abandoned: "Nothing changed",
-  unknown: "the abort is unconfirmed, and an upload left open expires within 24 h. See: poplin list",
-  live: "the publish went live but the response was lost. See: poplin list",
+  unknown: `the abort is unconfirmed, and an upload left open expires within 24 h. See: ${commandLine("list")}`,
+  live: `the publish went live but the response was lost. See: ${commandLine("list")}`,
   unbegun: "no site changed. An upload the install started anyway expires within 24 h",
 } as const;
 

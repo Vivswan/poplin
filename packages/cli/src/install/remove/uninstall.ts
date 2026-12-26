@@ -6,6 +6,7 @@
 // The provider compares the proof before it removes anything.
 
 import type { Found, Removable, Removal, RemovalRow, Removed, Run } from "../../../../core/src/install/installer";
+import { afterProgram } from "../../commands/command-table";
 import { exitCode } from "../../commands/exit-codes";
 import type { Io } from "../../commands/records";
 import { askToken, askWhere, type Browser, givenToken, lookFor } from "../ask";
@@ -19,7 +20,7 @@ import type { UninstallPlan, UninstallRequest } from "./records";
 import { afterRemoval, listedLines, removalLine, removalRowValue, removalValue, removedLines, unlookedFix, unlookedWords, warningLines } from "./report";
 
 /** The command as it is typed after `poplin`, and what runs it again: this line. */
-const COMMAND = { name: "uninstall", again: (line: Line) => render(STEP.uninstall, line) } as const;
+const COMMAND = { name: afterProgram("uninstall"), again: (line: Line) => render(STEP.uninstall, line) } as const;
 
 /** What the look for an install is called while it runs. */
 const LOOKING = "Checking the account for an install";

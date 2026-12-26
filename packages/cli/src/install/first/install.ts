@@ -6,6 +6,7 @@
 // A provider that needs one more answer once it has read the account says so before it makes anything: the answer is asked for, and the run starts again.
 
 import type { Found, Installed, Run, Startable, Unanswered, Way, Whole } from "../../../../core/src/install/installer";
+import { afterProgram, PROGRAM } from "../../commands/command-table";
 import { exitCode } from "../../commands/exit-codes";
 import { logIn } from "../../commands/install/login";
 import { publishWays } from "../../commands/install/publish-ways";
@@ -14,7 +15,7 @@ import type { Io } from "../../commands/records";
 import { showLine } from "../../commands/text";
 import { askWhere, lookFor, STOPPED, settle } from "../ask";
 import { type Retry, runCommand, type Show, stopped } from "../ends";
-import { after, commandWords, NONE, poplinOf, PROGRAM, render, STEP, updateLine } from "../line/command";
+import { after, commandWords, NONE, poplinOf, render, STEP, updateLine } from "../line/command";
 import { lacking, missingOf } from "../line/words";
 import type { Commanded, InstallEnds, InstallRequest, Line, Next, Plan, Stop } from "../records";
 import { changesIn, dryRunLines, followed, type FollowUp, heldStop, optionalLines, REFUSED_AS, refusedWords, repairAfter, rowValue, rowWording, runLines, runValue, UNCHANGED, type Unsettled, unusedLine, withThen } from "../report";
@@ -32,7 +33,7 @@ const FOUND_WORDS: Readonly<Partial<Record<Found<unknown, unknown>["state"], str
 };
 
 /** The command as it is typed after `poplin`, and what runs it again: this line. `--adopt` is on no line named next: it is a consent, given anew as a removal's proof is. */
-const COMMAND = { name: "install", again: (line: Line) => render(STEP.install, line) } as const;
+const COMMAND = { name: afterProgram("install"), again: (line: Line) => render(STEP.install, line) } as const;
 
 /** What a look came to that a run goes on from, with the place the provider was last asked about. */
 interface Ground {

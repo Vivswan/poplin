@@ -10,6 +10,7 @@ import { SITE_ANSWER, type SiteObject } from "../../../../core/src/actions/sites
 import { showBytes } from "../../../../core/src/records/settings";
 import { showViews } from "../../../../core/src/records/views";
 import type { Called, Failure } from "../../client/client";
+import { commandLine } from "../command-table";
 import { problem, problemOf } from "../problems";
 import type { Outcome, RequestOf, Session } from "../records";
 import type { Line } from "../../local/screen";
@@ -60,8 +61,8 @@ const UNDRAWN = "to a new id and URL";
 /** What became of a copy that was not finished, in words. */
 const AFTERMATH = {
   abandoned: "Nothing changed",
-  unknown: "the abort is unconfirmed, and a copy left open expires within 24 h. See: poplin list",
-  live: "the copy was created but the response was lost. See: poplin list",
+  unknown: `the abort is unconfirmed, and a copy left open expires within 24 h. See: ${commandLine("list")}`,
+  live: `the copy was created but the response was lost. See: ${commandLine("list")}`,
 } as const;
 
 /** The commands this module runs, as the parser read them. */
@@ -441,7 +442,7 @@ async function deleteSite(request: Asked<"delete">, session: Session): Promise<O
   const gone = site.gone_on === undefined ? [] : [`permanent deletion on ${dayText(site.gone_on)}`];
   const lines = doneRows([{ tone: "done", done: WORDS.trashed[run], object: site.label, what: gone.join(GAP) }]);
 
-  return rehearsed({ ok: true, value: trashed.value, lines, steps: [`Undo: poplin restore ${site.label}`] }, run);
+  return rehearsed({ ok: true, value: trashed.value, lines, steps: [`Undo: ${commandLine("restore", site.label)}`] }, run);
 }
 
 async function restore(request: Asked<"restore">, { client }: Session): Promise<Outcome> {
