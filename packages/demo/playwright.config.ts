@@ -24,7 +24,7 @@ const CHROMIUM_ONLY = "**/stopped-worker.walk.ts";
 
 export default defineConfig({
   testDir: "walk",
-  testMatch: "*.walk.ts",
+  testMatch: "**/*.walk.ts",
   outputDir: ".cache/walk",
   fullyParallel: true,
   timeout: TEST_MS,
