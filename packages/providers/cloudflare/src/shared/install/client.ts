@@ -271,10 +271,11 @@ export async function callCloudflare<Value>(connection: Connection, call: (api: 
 /**
  * List the zones of one account the key can see.
  *
+ * @param name - a domain, where the caller wants that zone alone: one read, whatever the account holds beside it
  * @returns only zones Cloudflare says belong to `accountId`, whatever else the key reaches
  */
-export async function listZones(connection: Connection, accountId: string): Promise<CloudflareResult<Zone[]>> {
-  const zones = await callCloudflare(connection, (api) => Array.fromAsync(new BaseZones(api).list({ account: { id: accountId } })));
+export async function listZones(connection: Connection, accountId: string, name?: string): Promise<CloudflareResult<Zone[]>> {
+  const zones = await callCloudflare(connection, async (api) => everyItem(await new BaseZones(api).list({ account: { id: accountId }, ...(name === undefined ? {} : { name }) })));
   if (!zones.ok) return zones;
 
   const owned = zones.value.filter((zone) => zone.account.id === accountId);

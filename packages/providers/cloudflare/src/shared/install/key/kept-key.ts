@@ -28,6 +28,12 @@ export interface KeptKey {
   readonly connection: Connection;
 }
 
+/** What a bounded key sent: every request counted, and whether one was refused. */
+export interface Sent {
+  calls: number;
+  stopped: boolean;
+}
+
 function refusalOf(failure: CloudflareFailure): KeyRefusal {
   if (failure.failure !== "refused") return "unreachable";
 
@@ -72,4 +78,39 @@ export async function keyed<Value>(key: KeptKey | undefined, right: string, call
     // An answer that ends before its body does is thrown by the SDK as it came, and its text is not this file's to pass on.
     return { ok: false, refusal: "unreachable" };
   }
+}
+
+/** What a bounded key answers the request past its count: Cloudflare refusing the call it belongs to, with a status the SDK sends no second time, which `keyed` reads as `unreachable`. */
+function noRoom(): Response {
+  return Response.json({ success: false, errors: [{ code: 0, message: "the key sent its count of requests" }], messages: [], result: null }, { status: 400 });
+}
+
+/**
+ * The key with no more than `most` requests sent through it. The request past them is refused as `noRoom`, so `keyed` answers the call `unreachable`, and whatever waits on the call stays pending.
+ * A list of Cloudflare's that runs to more pages, and a request the SDK sends again, are the account's size and Cloudflare's weather, which no count knows ahead: this holds them to what a run has.
+ * The SDK's own question of what a form is sent as, answered from memory, is no request: it passes uncounted.
+ *
+ * @param sent - gets every request counted, and `stopped` once one was refused
+ */
+export function boundedKey(key: KeptKey, most: number, sent: Sent): KeptKey {
+  const send = key.connection.fetch ?? ((input, init) => fetch(input, init));
+
+  return {
+    connection: {
+      ...key.connection,
+      fetch: (input, init) => {
+        if (typeof input === "string" && input.startsWith("data:")) return send(input, init);
+
+        if (sent.calls >= most) {
+          sent.stopped = true;
+
+          return Promise.resolve(noRoom());
+        }
+
+        sent.calls += 1;
+
+        return send(input, init);
+      },
+    },
+  };
 }

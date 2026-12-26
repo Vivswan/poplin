@@ -13,17 +13,18 @@ const KNOWN: readonly Known[] = [
   // The bucket's local simulation leaves a promise of its own unhandled when an upload is cut: twice for each of the three tests of tests/shared/storage/r2.test.ts that cut one.
   { line: "uncaught exception; source = Uncaught (in promise); stack = Error: Network connection lost.", most: 6 },
 
-  // Cloudflare's SDK reads an empty form as text before a client's first form request.
-  // That is once in the test of hosts.test.ts that repairs from the Domain screen, in each of its two that repair where Cloudflare refuses, and in the row of request-budget.test.ts that repairs.
-  // And once in each of the eight tests of sweep.test.ts that put the login back, and in the one test of start.test.ts that writes the key there.
-  // And once wherever a release is uploaded: in the two tests of sweep.test.ts and the one of worker.test.ts, and in the three rows of request-budget.test.ts that take an update.
-  // And once in each of the two cases of the test of sweep.test.ts that writes the guard rules anew after an update, where the run's carry makes the API rule.
-  // And once more in each of the four rows of request-budget.test.ts measured again on a bucket and a database of the person's own that take an update or repair the login: the scheduled run, the two starts of an update, and the Domain screen's repair.
+  // Cloudflare's SDK reads an empty form as text before a client's first form request: 32 times in a run of every test, measured with the files run one at a time.
+  // hosts.test.ts, 3: the test that repairs from the Domain screen, and each of its two that repair where Cloudflare refuses.
+  // request-budget.test.ts, 12: on each of its two placements, the day's first scheduled run, which uploads a release and repairs the login (2), the run after, which repairs it (1), the two starts of an update (2), and the Domain screen's repair (1).
+  // sweep.test.ts, 15: the eight tests that put the login back, the three that upload a release (two over a binding, and the day's first run on a database reached by fetch),
+  // the two cases of the test that writes the guard rules anew after an update, where the run's carry makes the API rule, the test whose repair Cloudflare does not answer at first, whose next run repairs,
+  // and the test whose keeping of the alerts stops at its count, whose repair before it writes the login.
+  // start.test.ts, 1: the test that writes the key there. worker.test.ts, 1: the test that uploads a release.
   {
     line:
       'console warning; message = Called .text() on an HTTP body which does not appear to be text. The body\'s Content-Type is "multipart/form-data; boundary=". ' +
       "The result will probably be corrupted. Consider checking the Content-Type header before interpreting entities as text.",
-    most: 25,
+    most: 32,
   },
 
   // A job that is stopped is terminated in the middle of a step, which the Workflow's local simulation logs as its engine aborting: up to twice for each of the two instances the one test of tests/shared/jobs/workflow.test.ts that cancels a copy ends,

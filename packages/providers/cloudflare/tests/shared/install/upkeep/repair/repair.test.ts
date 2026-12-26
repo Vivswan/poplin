@@ -45,7 +45,7 @@ const NEWER_WORDS = `The install runs 0.4.0, newer than the latest release this 
 
 
 /** The calls a repair that changes nothing sends, pinned for each kind: all of them read. */
-const CALLS: Readonly<Record<keyof typeof KINDS, number>> = { domain: 33, "no-domain": 29 };
+const CALLS: Readonly<Record<keyof typeof KINDS, number>> = { domain: 28, "no-domain": 25 };
 
 /** A version below the release the website names, which an install that is behind runs. */
 const OLDER = "0.2.0";

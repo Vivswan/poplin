@@ -29,6 +29,15 @@ export const HOST_STORE_BUDGET: StoreBudget = { pool: "host", request: 250, remo
 /** The budget of a bucket reached by fetch: the outside's whole 40 a request beside a database of the host's, and a removal walks three pages, so a sweep step's five removals cost 30 and leave ten. */
 export const OUTSIDE_STORE_BUDGET: StoreBudget = { pool: "outside", request: POOL_CALLS.outside, removalPages: 3 };
 
+/** The most calls one piece of a scheduled run makes beyond the store, as the run declares it: to the database, and to the web, the host's API and the website, which draw on the outside. */
+export interface CallCost {
+  /** The calls to the database, a batch being one. */
+  readonly database: number;
+
+  /** The requests to the web. */
+  readonly web: number;
+}
+
 /** The most queries a database may be asked in one piece of work, as its driver declares it. */
 export interface QueryBudget {
   /** The pool the queries draw on. */

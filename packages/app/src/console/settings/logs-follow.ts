@@ -4,6 +4,7 @@
 //   the install holds no key                   waits     the next update states the setting, and so does a repair
 //   the key is refused, or lacks a right       waits     the check of the install's own objects says that the logs differ, and a repair writes them
 //   the provider gave no usable answer         waits     the run that begins a day carries the setting again
+//   the scheduled run's try sent its count       waits     noted as `logs_not_stated`; the next day's first run carries the setting again, a repair sooner
 //
 // The change is stored before any of this, and stands whatever the provider answers. No mark says that a change waits: the stored setting is carried whole each time.
 // A setting that changed while it was carried is carried once more, so the provider ends with the stored one.
@@ -21,15 +22,15 @@ const LOGS_SETTING = "provider_logs";
 const MOST_TRIES = 2;
 
 /** Whether the provider holds the stored setting now, and why not where it does not. */
-type Followed = { readonly carried: true } | { readonly carried: false; readonly why: KeyRefusal | "changed_again" };
+type Followed = { readonly carried: true } | { readonly carried: false; readonly why: KeyRefusal | "no_room" | "changed_again" };
 
 /** The provider's side of the install's logs. */
 export interface LogsFollow {
   /** Whether the install holds a key, so a change is carried with no person. No call to the provider. */
   holdsKey(): boolean;
 
-  /** Make the provider keep the install's logs, or keep none, and change nothing else. It throws for nothing the provider answers, and no answer holds the key. */
-  push(kept: boolean): Promise<{ readonly ok: true } | { readonly ok: false; readonly refusal: KeyRefusal }>;
+  /** Make the provider keep the install's logs, or keep none, and change nothing else: `no_room` where the scheduled run's try sent its count. It throws for nothing the provider answers, and no answer holds the key. */
+  push(kept: boolean): Promise<{ readonly ok: true } | { readonly ok: false; readonly refusal: KeyRefusal | "no_room" }>;
 }
 
 /**

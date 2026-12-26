@@ -166,8 +166,8 @@ const ROWS: Readonly<Record<keyof typeof KINDS, readonly string[]>> = { domain: 
 
 /** The calls each kind sends, pinned: to find an install, for a dry run, and for a run, with how many of the run's change something. */
 const CALLS: Readonly<Record<keyof typeof KINDS, { readonly find: number; readonly dry: number; readonly run: number; readonly writes: number }>> = {
-  domain: { find: 6, dry: 23, run: 55, writes: 26 },
-  "no-domain": { find: 5, dry: 15, run: 41, writes: 20 },
+  domain: { find: 6, dry: 22, run: 53, writes: 26 },
+  "no-domain": { find: 5, dry: 14, run: 39, writes: 20 },
 };
 
 function loginOf(text: string): Login {
