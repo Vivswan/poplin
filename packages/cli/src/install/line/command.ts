@@ -3,10 +3,8 @@
 
 import type { Login } from "../../../../core/src/auth/logins";
 import { optionWords, type Then } from "../../../../core/src/install/installer";
+import { PROGRAM } from "../../commands/command-table";
 import type { Commanded, Line, Next, Step } from "../records";
-
-/** The program's name, as a sentence names it: no command. */
-export const PROGRAM = "poplin";
 
 /** The word that stands for a provider in a command of a line that named none: in a package that carries several, or in a build that carries none. */
 const PROVIDER_WORD = "<provider>";
@@ -97,7 +95,7 @@ export function updateLine(address: string | undefined): string {
 
 /** A command as a person types it after `poplin`, which a refusal points to: its name, then the words given, a provider's among them where one is named. */
 export function pointer(command: string, ...words: readonly (string | undefined)[]): string {
-  return ["poplin", command, ...words.filter((word) => word !== undefined)].join(" ");
+  return [PROGRAM, command, ...words.filter((word) => word !== undefined)].join(" ");
 }
 
 /** The repair's program, by which poplin runs it: this one, the newest, or the one of a version. */

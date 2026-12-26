@@ -9,6 +9,7 @@ import yauzl, { type Entry, type ZipFile } from "yauzl";
 
 import { siteReference } from "../../../core/src/sites/labels";
 import { parseObjectKey } from "../../../core/src/storage/storage";
+import { commandLine } from "../commands/command-table";
 import { BACKUP_FORMAT, type EntryName, FILE_INDEX, LAYOUT, MANIFEST, type Manifest, readEntryName, SETTINGS, SITE_RECORD, type SiteRecord } from "./layout";
 
 /** How the zip is opened: one entry at a time, names with a backslash, a drive, a leading slash, or a `..` refused, and a stream that is not as long as its entry says failed. */
@@ -329,7 +330,7 @@ export async function openBackup(path: string): Promise<{ readonly ok: true; rea
 
   try {
     const found = await handle.stat();
-    if (found.isDirectory()) refuse(`"${path}" is a folder, and a backup is a zip written by poplin export`);
+    if (found.isDirectory()) refuse(`"${path}" is a folder, and a backup is a zip written by ${commandLine("export")}`);
 
     const file = new BoundedFile(handle, found.size);
     const head = await readHead(file);

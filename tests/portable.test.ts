@@ -26,12 +26,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, posix, relative, resolve, sep } from "node:path";
 
-import { SyntaxKind } from "typescript/unstable/ast";
-import { createScanner } from "typescript/unstable/ast/scanner";
-
 import commandBuild from "../packages/cli/tsdown.config";
 import { plantedLint } from "./support/planted-lint";
 import { plantedRepository, repositoryFiles } from "./support/repository-files";
+import { lineOf, withoutComments } from "./support/source-literals";
 
 /** The repository this file sits in. */
 const ROOT = join(import.meta.dir, "..");
@@ -67,22 +65,6 @@ const WORDS: readonly (readonly [word: string, pattern: RegExp])[] = [
   ["wrangler", /wrangler/gi],
   ["zone", /(?<!time\s?)zone/gi],
 ];
-
-/** The tokens a value ends with: a `/` after one divides, and any other `/` opens a regular expression. */
-const VALUE_END: ReadonlySet<SyntaxKind> = new Set([
-  SyntaxKind.Identifier,
-  SyntaxKind.NumericLiteral,
-  SyntaxKind.BigIntLiteral,
-  SyntaxKind.StringLiteral,
-  SyntaxKind.NoSubstitutionTemplateLiteral,
-  SyntaxKind.TemplateTail,
-  SyntaxKind.CloseParenToken,
-  SyntaxKind.CloseBracketToken,
-  SyntaxKind.CloseBraceToken,
-  SyntaxKind.ThisKeyword,
-  SyntaxKind.PlusPlusToken,
-  SyntaxKind.MinusMinusToken,
-]);
 
 /** The findings that stay: the file, what is found in it, and why it may be there. A row that finds nothing fails. */
 const ALLOWED: readonly (readonly [file: string, what: string, reason: string])[] = [
@@ -147,10 +129,6 @@ function isUnder(path: string, place: string): boolean {
   return path === place || path.startsWith(`${place}/`);
 }
 
-function lineOf(text: string, index: number): number {
-  return text.slice(0, index).split("\n").length;
-}
-
 /** Every file of one kind the repository holds under the places, as a path from the root with forward slashes. */
 function filesUnder(root: string, places: readonly string[], kind: RegExp = SOURCE_FILE): string[] {
   const files = repositoryFiles(root).filter((path) => places.some((place) => isUnder(path, place)));
@@ -174,40 +152,12 @@ function readTree(root: string): Tree {
   return { root, packages, providers, strays };
 }
 
-/** The text of every token of a source file that is not a comment, as `[start, text]`. A template and a regular expression are each read whole, so a `//` inside one opens no comment. */
-function codeTokens(text: string): [number, string][] {
-  const scanner = createScanner(true, undefined, text);
-  const tokens: [number, string][] = [];
-  const braces: ("template" | "block")[] = [];
-  let before = SyntaxKind.Unknown;
-
-  for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
-    if ((kind === SyntaxKind.SlashToken || kind === SyntaxKind.SlashEqualsToken) && !VALUE_END.has(before)) kind = scanner.reScanSlashToken();
-    if (kind === SyntaxKind.CloseBraceToken && braces.pop() === "template") kind = scanner.reScanTemplateToken(false);
-
-    if (kind === SyntaxKind.TemplateHead || kind === SyntaxKind.TemplateMiddle) braces.push("template");
-    if (kind === SyntaxKind.OpenBraceToken) braces.push("block");
-
-    // The scanner stays on text it cannot read, such as a template taken for code: an error names the place, where a loop would never end.
-    const start = scanner.getTokenStart();
-    if (scanner.getTokenEnd() === start) throw new Error(`no token at offset ${start}: ${JSON.stringify(text.slice(start, start + 40))}`);
-
-    tokens.push([start, scanner.getTokenText()]);
-    before = kind;
-  }
-
-  return tokens;
-}
-
-/** The code of a source file with every comment blanked, each character left in its place. A JSX file is compiled first: the scanner cannot tell its text from its code. */
+/** The code of a source file with every comment blanked, each character left in its place. A JSX file is compiled first, so a word of its text is read as a word of code, and a find in it is placed by the text. */
 function codeOf(path: string, text: string): string {
   const [, loader] = JSX_FILE.exec(path) ?? [];
   const source = loader === "tsx" || loader === "jsx" ? new Bun.Transpiler({ loader }).transformSync(text) : text;
-  let code = "";
 
-  for (const [start, token] of codeTokens(source)) code += source.slice(code.length, start).replace(/[^\n]/g, " ") + token;
-
-  return code;
+  return withoutComments(source, loader === undefined ? path : `${path}.js`);
 }
 
 /** What the provider's names and words, and a path into one of the providers' folders, find in the code of one portable source file, as `[rule, path, line, what]`. */

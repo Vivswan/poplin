@@ -1,6 +1,9 @@
-// The command table: every command, its arguments, and its flags. The parser accepts what it lists and the help prints what it lists, so the two cannot disagree.
+// The command table: every command, its arguments, and its flags. The parser accepts what it lists, the help prints what it lists, and a hint is written with its names, so the three cannot disagree.
 
 import { TOKEN_VARIABLES } from "../local/current-login";
+
+/** The word of the program, which every command line starts with. */
+export const PROGRAM = "poplin";
 
 /** The flag that asks for a command's help. */
 export const HELP_FLAG = "--help";
@@ -27,13 +30,16 @@ export const FLAG_WORDS = {
 } as const;
 
 /** The two flags every command takes, whose names say what they do. */
-const EVERYWHERE: readonly FlagSpec[] = [
+const EVERYWHERE = [
   { name: HELP_FLAG, about: "" },
   { name: VERSION_FLAG, about: "" },
-];
+] as const satisfies readonly FlagSpec[];
+
+/** The flag that asks for the one JSON value in place of the lines. */
+const JSON_FLAG = { name: "--json", about: "" } as const satisfies FlagSpec;
 
 /** The flags of a command that talks to an install. */
-const INSTALL_FLAGS: readonly FlagSpec[] = installFlags(FLAG_WORDS.server);
+const INSTALL_FLAGS = installFlags(FLAG_WORDS.server);
 
 /** The variables a command reads beside its flags, for the help of `poplin` itself. */
 export const ENVIRONMENT: readonly (readonly [name: string, about: string])[] = [
@@ -43,13 +49,13 @@ export const ENVIRONMENT: readonly (readonly [name: string, about: string])[] = 
 ];
 
 /** The flag that asks what a command would do, with nothing changed. */
-const DRY_RUN: FlagSpec = { name: "--dry-run", about: FLAG_WORDS.dryRun };
+const DRY_RUN = { name: "--dry-run", about: FLAG_WORDS.dryRun } as const satisfies FlagSpec;
 
 /** The argument that names one site. */
 const SITE = { name: "site", about: "Site label, id, public name, or URL" };
 
 /** The settings of a site, the same when it is published and when it is changed. */
-const SITE_SETTINGS: readonly FlagSpec[] = [
+const SITE_SETTINGS = [
   { name: "--private", about: "Only users of this install can open it" },
   { name: "--unlisted", about: "Anyone with the URL can open it" },
   { name: "--public", about: "Everyone can open it, at its public name" },
@@ -58,7 +64,7 @@ const SITE_SETTINGS: readonly FlagSpec[] = [
   { name: "--search-engines", value: "on|off", about: "Allow search indexing, if the install permits" },
   { name: "--embeddable", value: "on|off", about: "Allow other pages to frame it and load its files" },
   { name: "--expires", value: "<when>", about: "Move to the trash after 7d, on 2026-12-01, or never" },
-];
+] as const satisfies readonly FlagSpec[];
 
 /** The command the bare form `poplin <path>` runs. */
 export const BARE_COMMAND = "publish";
@@ -325,14 +331,114 @@ export interface CommandSpec {
   readonly examples: readonly string[];
 }
 
+/** One command as the table lists it, with the names of its own: the parser narrows a line to one of these, and a hint is written with its names. */
+export type ListedCommand = (typeof COMMANDS)[number];
+
 /** The word of a command in the table. */
-export type CommandName = (typeof COMMANDS)[number]["name"];
+export type CommandName = ListedCommand["name"];
+
+/** A word that runs a command: one of the table's, or one of the two that work at a provider. */
+export type CommandWord = CommandName | (typeof PROVIDER_COMMANDS)[number]["name"];
+
+/** The flags one command declares, by its word. A command that works at a provider declares none here, since its provider's parser reads its words, so any flag passes for it. */
+type FlagsOf<Name extends CommandWord> = Name extends CommandName ? Extract<ListedCommand, { readonly name: Name }>["flags"][number] : FlagSpec;
+
+/** The members of a union as one intersection: what every one of them is. */
+type Intersected<Union> = (Union extends unknown ? (member: Union) => void : never) extends (member: infer Member) => void ? Member : never;
+
+/** The flag names of each command of a union, boxed one command at a time, so that the intersection of the boxes holds the flags every command declares. */
+type BoxedFlagNames<Name extends CommandWord> = Name extends unknown ? { readonly flags: FlagsOf<Name>["name"] } : never;
+
+/** A flag a hint may write for a command, or for one of several it may end up naming: one every one of them declares, so the line rendered cannot name a flag its command lacks. */
+type FlagName<Name extends CommandWord> = Intersected<BoxedFlagNames<Name>> extends { readonly flags: infer Flags } ? Flags : never;
+
+/** A flag that takes a value, of any command a hint may name: the word after it is its value. */
+type ValuedFlagName<Name extends CommandWord> = Name extends unknown ? Extract<FlagsOf<Name>, { readonly value: string }>["name"] : never;
+
+/** Whether the word at an index of a hint's words is the last. */
+type IsLast<Words extends readonly unknown[], Index> = Words extends readonly [...infer Init, unknown] ? (`${Init["length"]}` extends Index ? true : false) : false;
+
+/** The word before the one at an index of a hint's words; none before the first. */
+type WordBefore<Words extends readonly unknown[], Index> = Words extends readonly [...infer Init, unknown]
+  ? `${Init["length"]}` extends Index
+    ? Init extends readonly [...unknown[], infer Before]
+      ? Before
+      : undefined
+    : WordBefore<Init, Index>
+  : undefined;
+
+/** A blank between two words of a line, as a shell splits them, the no-break space among them. */
+type Blank = " " | "\t" | "\n" | "\r" | "\u00a0";
+
+/** A word in a value's place, after a flag that takes one: neither a flag, empty, absent, nor blank at its start. */
+type ValueWord<Word> = Word extends `-${string}` | "" | undefined | `${Blank}${string}` ? never : Word;
+
+/** A word in a flag's or an argument's place: a flag the command declares, and every command the hint may name, one that takes a value never last; or any word that is no flag, such as a label. */
+type FlagOrArgument<Name extends CommandWord, Words extends readonly (string | undefined)[], Index extends keyof Words, Word> = Word extends ValuedFlagName<Name>
+  ? IsLast<Words, Index> extends true
+    ? never
+    : Extract<Word, FlagName<Name>>
+  : Word extends `-${string}`
+    ? Extract<Word, FlagName<Name>>
+    : Word;
+
+/** What no word of a hint holds, since the shell would read it as two words or as two commands: a flag after a blank, or a semicolon. */
+type Split = `${string}${Blank}-${string}` | `${string};${string}`;
+
+/**
+ * One word of a hint after the command's, in its place: a placeholder, `<site>` or `<public name>`, as it is, one whole with no second mark and nothing the shell splits inside; the value of the flag before
+ * it, where any flag that word may be takes one; or a flag or an argument. No word holds a flag after a blank or a semicolon, since the shell would split it in two.
+ */
+type WordAt<Name extends CommandWord, Words extends readonly (string | undefined)[], Index extends keyof Words, Word extends string | undefined> = Word extends `<${infer Inside}>`
+  ? Inside extends `${string}<${string}` | `${string}>${string}` | "" | Split
+    ? never
+    : Word
+  : Word extends Split
+    ? never
+    : [Extract<WordBefore<Words, Index>, ValuedFlagName<Name>>] extends [never]
+      ? FlagOrArgument<Name, Words, Index, Word>
+      : ValueWord<Word>;
+
+/** The word at an index of a hint's words, each member of a union checked on its own, since `WordAt` takes the word as a type parameter of its own, so a flag that is one of two words is checked as the flag it may be. */
+type HintWord<Name extends CommandWord, Words extends readonly (string | undefined)[], Index extends keyof Words> = Words[Index] extends string | undefined ? WordAt<Name, Words, Index, Words[Index]> : never;
+
+/** The flags of a command that talks to an install, as a tuple of their own names: `--server` means something different on each such command. */
+type InstallFlags = readonly [typeof JSON_FLAG, { readonly name: "--server"; readonly value: "<url>"; readonly about: string }, ...typeof EVERYWHERE];
+
+/** The words of a hint, each checked in its place: a list of a known length, since a spread of an array of any length would leave no place to check. */
+type HintWords<Name extends CommandWord, Words extends readonly (string | undefined)[]> = number extends Words["length"] ? readonly never[] : { readonly [Index in keyof Words]: HintWord<Name, Words, Index> };
 
 /**
  * The flags of a command that talks to an install.
  *
  * @param server - what `--server` means on that command
  */
-function installFlags(server: string): readonly FlagSpec[] {
-  return [{ name: "--json", about: "" }, { name: "--server", value: "<url>", about: server }, ...EVERYWHERE];
+function installFlags(server: string): InstallFlags {
+  return [JSON_FLAG, { name: "--server", value: "<url>", about: server }, ...EVERYWHERE];
+}
+
+/** The words of a command line, joined: an empty word or none is left out, so a usage with no argument ends at the command's word. */
+function joined(words: readonly (string | undefined)[]): string {
+  return words.filter((word) => word !== undefined && word !== "").join(" ");
+}
+
+/**
+ * Write a command as it is typed after the program, for a hint, a usage, or a help's related line: its word, then the words given in their order.
+ *
+ * A flag among the words must be one the table declares for the command, and one that takes a value is followed by its value as the next word, so a hint cannot name a flag the command lacks.
+ * A word of any other shape, such as `<site>` or a label, is written as it is.
+ *
+ * @param words - the words after the command's word; an empty word or none is left out
+ */
+export function afterProgram<Name extends CommandWord, const Words extends readonly (string | undefined)[]>(name: Name, ...words: HintWords<Name, Words>): string {
+  return joined([name, ...words]);
+}
+
+/**
+ * Write a command line as a person types it: the program, then the command and its words as `afterProgram` writes them.
+ *
+ * @param words - the words after the command's word, as `afterProgram` takes them
+ */
+export function commandLine<Name extends CommandWord, const Words extends readonly (string | undefined)[]>(name: Name, ...words: HintWords<Name, Words>): string {
+  return joined([PROGRAM, name, ...words]);
 }

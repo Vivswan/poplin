@@ -4,6 +4,7 @@ import type { NotFoundAbout } from "../../../core/src/actions/records";
 import { TAKEN_BY_REPAIR } from "../../../core/src/actions/start-update";
 import manifest from "../../package.json" with { type: "json" };
 import type { Failure } from "../client/client";
+import { commandLine, REPAIR_FLAG } from "./command-table";
 import type { Ending } from "./exit-codes";
 
 /** How a command that went wrong exits. */
@@ -26,17 +27,17 @@ interface Words {
 const ISSUES: string = manifest.bugs.url;
 
 /** What goes with a request the install does not take as this CLI sends it: one of the two is of another version. */
-const OTHER_VERSION = "See: poplin doctor (the install may be of another version than this CLI)";
+const OTHER_VERSION = `See: ${commandLine("doctor")} (the install may be of another version than this CLI)`;
 
 /** What goes with a failure of the install's own: a retry, then its doctor. */
-const RETRY_THEN_DOCTOR = "Fix: retry. If it persists: poplin doctor";
+const RETRY_THEN_DOCTOR = `Fix: retry. If it persists: ${commandLine("doctor")}`;
 
 /** The codes the API refuses with, in the API's own spelling. */
 const API_ROWS = {
-  not_logged_in: { sentence: "The token is missing or expired", hint: "Fix: poplin login", exit: "failed" },
-  not_allowed: { sentence: "The token's role does not allow this", hint: "See: poplin whoami (a publisher token manages only the sites it published)", exit: "failed" },
-  not_found: { sentence: "Site not found", hint: "See: poplin list", exit: "failed" },
-  no_such_version: { sentence: "Version not found", hint: "See: poplin show <site>", exit: "failed" },
+  not_logged_in: { sentence: "The token is missing or expired", hint: `Fix: ${commandLine("login")}`, exit: "failed" },
+  not_allowed: { sentence: "The token's role does not allow this", hint: `See: ${commandLine("whoami")} (a publisher token manages only the sites it published)`, exit: "failed" },
+  not_found: { sentence: "Site not found", hint: `See: ${commandLine("list")}`, exit: "failed" },
+  no_such_version: { sentence: "Version not found", hint: `See: ${commandLine("show", "<site>")}`, exit: "failed" },
   method_not_allowed: { sentence: "The install rejected the request", hint: OTHER_VERSION, exit: "failed" },
   unsupported_media_type: { sentence: "The install rejected the request", hint: OTHER_VERSION, exit: "failed" },
   bad_argument: { sentence: "Invalid argument", exit: "failed" },
@@ -46,33 +47,33 @@ const API_ROWS = {
   no_index: { sentence: "No index.html at the site root", exit: "failed" },
   size_mismatch: { sentence: "A file changed during the upload", hint: "Fix: publish again once the files stop changing", exit: "failed" },
   hash_mismatch: { sentence: "A file changed after it was read, or was corrupted in transit", hint: "Fix: publish again once the files stop changing", exit: "failed" },
-  name_taken: { sentence: "The public name is taken", hint: "Fix: poplin set <site> --public --public-name <public name>", exit: "failed" },
-  in_trash: { sentence: "The site is in the trash", hint: "Fix: poplin restore <site>", exit: "failed" },
-  id_taken: { sentence: "The site id already exists", hint: "See: poplin show <site>", exit: "failed" },
-  backup_too_new: { sentence: "The backup format is newer than the install supports", hint: "Fix: poplin update, then import again", exit: "failed" },
+  name_taken: { sentence: "The public name is taken", hint: `Fix: ${commandLine("set", "<site>", "--public", "--public-name", "<public name>")}`, exit: "failed" },
+  in_trash: { sentence: "The site is in the trash", hint: `Fix: ${commandLine("restore", "<site>")}`, exit: "failed" },
+  id_taken: { sentence: "The site id already exists", hint: `See: ${commandLine("show", "<site>")}`, exit: "failed" },
+  backup_too_new: { sentence: "The backup format is newer than the install supports", hint: `Fix: ${commandLine("update")}, then import again`, exit: "failed" },
   not_in_trash: { sentence: "The site is not in the trash", exit: "failed" },
   stale_version: { sentence: "A newer version went live first", hint: "Fix: publish again", exit: "failed" },
   missing_files: { sentence: "The upload is missing a file", hint: "Fix: publish again", exit: "failed" },
   upload_finished: { sentence: "The upload is already published", exit: "failed" },
-  too_many_sites: { sentence: "The site limit is reached", hint: "See: poplin config max_sites and poplin list --trash (trashed sites count)", exit: "failed" },
-  not_set_up: { sentence: "The install has no stored settings", hint: "Fix: retry. If it persists: poplin doctor --repair", exit: "failed" },
+  too_many_sites: { sentence: "The site limit is reached", hint: `See: ${commandLine("config", "max_sites")} and ${commandLine("list", "--trash")} (trashed sites count)`, exit: "failed" },
+  not_set_up: { sentence: "The install has no stored settings", hint: `Fix: retry. If it persists: ${commandLine("doctor", REPAIR_FLAG)}`, exit: "failed" },
   no_working_user: { sentence: "The change would leave no user who can log in", hint: "Fix: keep one current user in the list", exit: "failed" },
   needs_update_check: {
     sentence: "auto_update requires update_check",
     hint: "Fix: set update_check on first, or auto_update off first",
     exit: "failed",
   },
-  already_a_user: { sentence: "The email is already a user", hint: "See: poplin config users", exit: "failed" },
-  not_a_user: { sentence: "The email is not a user", hint: "See: poplin config users", exit: "failed" },
-  no_update: { sentence: "No version to update to", hint: "See: poplin update --dry-run", exit: "failed" },
-  update_unreachable: { sentence: "The provider did not respond to the update", hint: "See: poplin update --dry-run in a minute (the update may still have applied)", exit: "failed" },
+  already_a_user: { sentence: "The email is already a user", hint: `See: ${commandLine("config", "users")}`, exit: "failed" },
+  not_a_user: { sentence: "The email is not a user", hint: `See: ${commandLine("config", "users")}`, exit: "failed" },
+  no_update: { sentence: "No version to update to", hint: `See: ${commandLine("update", "--dry-run")}`, exit: "failed" },
+  update_unreachable: { sentence: "The provider did not respond to the update", hint: `See: ${commandLine("update", "--dry-run")} in a minute (the update may still have applied)`, exit: "failed" },
   no_key: { sentence: "The install has no key, so it cannot update itself", hint: "Fix: open Domain on the dashboard and press Repair", exit: "failed" },
   key_refused: { sentence: "The provider rejected the install's key", hint: "Fix: open Domain on the dashboard and press Repair", exit: "failed" },
   lacks_right: { sentence: "The install's key lacks a permission", hint: "Fix: open Domain on the dashboard and press Repair to create a key that has it", exit: "failed" },
-  release_refused: { sentence: "The release was rejected and nothing changed", hint: "See: poplin update --dry-run", exit: "failed" },
+  release_refused: { sentence: "The release was rejected and nothing changed", hint: `See: ${commandLine("update", "--dry-run")}`, exit: "failed" },
   version_refused: { sentence: "The provider rejected the new version and the install runs the previous one", hint: `Fix: retry. If it recurs, report it at ${ISSUES}`, exit: "failed" },
   logins_not_ended: { sentence: "The provider did not end the dashboard sessions, or did not respond", hint: "Fix: open Domain on the dashboard and press Repair", exit: "failed" },
-  too_large: { sentence: "The size limit is exceeded", hint: "See: poplin config", exit: "failed" },
+  too_large: { sentence: "The size limit is exceeded", hint: `See: ${commandLine("config")}`, exit: "failed" },
   too_many_requests: { sentence: "Rate limited by the install", hint: "Fix: retry in a minute", exit: "failed" },
   internal: { sentence: "Internal error on the install", hint: RETRY_THEN_DOCTOR, exit: "failed" },
   allowance_spent: { sentence: "The install's daily quota is exhausted", hint: "Fix: retry after 00:00 UTC", exit: "failed" },
@@ -80,14 +81,14 @@ const API_ROWS = {
 
 /** The codes of what goes wrong on this machine, or between it and the install. */
 const LOCAL_ROWS = {
-  no_login: { sentence: "Not logged in", hint: "Fix: poplin login --server <url>", exit: "no-install" },
-  no_server: { sentence: "--server is required when not logged in", hint: "Fix: poplin login --server <url>", exit: "no-install" },
+  no_login: { sentence: "Not logged in", hint: `Fix: ${commandLine("login", "--server", "<url>")}`, exit: "no-install" },
+  no_server: { sentence: "--server is required when not logged in", hint: `Fix: ${commandLine("login", "--server", "<url>")}`, exit: "no-install" },
   login_denied: { sentence: "The login was denied on the dashboard", hint: "Nothing was stored.", exit: "failed" },
   login_expired: { sentence: "The login expired before approval", hint: "Nothing was stored. Fix: rerun this command", exit: "failed" },
   interrupted: { sentence: "Cancelled", hint: "Nothing changed.", exit: "failed" },
   bad_login: { sentence: "The login is unusable", exit: "no-install" },
   bad_server: { sentence: "--server requires an https:// origin without a path", hint: "Usage: --server https://poplin.example.com (http:// only for 127.0.0.1, localhost, and [::1])", exit: "usage-error" },
-  wrong_server: { sentence: "No token for this install", hint: "Fix: poplin login --server <url>", exit: "no-install" },
+  wrong_server: { sentence: "No token for this install", hint: `Fix: ${commandLine("login", "--server", "<url>")}`, exit: "no-install" },
   unreadable: { sentence: "Cannot publish", exit: "failed" },
   no_name: { sentence: "Cannot derive a site name from the path", exit: "failed" },
   root_links: {
@@ -95,7 +96,7 @@ const LOCAL_ROWS = {
     hint: "Nothing was uploaded. Fix: link relative to the page, such as css/site.css or ../css/site.css",
     exit: "failed",
   },
-  copy_gone: { sentence: "The install stopped the copy", hint: "Fix: if poplin list lacks the site, run poplin duplicate <site> again", exit: "failed" },
+  copy_gone: { sentence: "The install stopped the copy", hint: `Fix: if ${commandLine("list")} lacks the site, run ${commandLine("duplicate", "<site>")} again`, exit: "failed" },
   not_confirmed: { sentence: "The confirmation does not match the site's label. Nothing changed.", exit: "failed" },
   no_terminal: { sentence: "delete --no-trash requires a terminal to prompt for the site's label", hint: "Fix: run it in a terminal, or omit --no-trash", exit: "failed" },
   file_exists: { sentence: "File already exists", hint: "Fix: pass --overwrite, or another --out <file>", exit: "failed" },
@@ -104,8 +105,8 @@ const LOCAL_ROWS = {
   site_changed: { sentence: "A version's files do not match its record", hint: "Fix: export again", exit: "failed" },
   bad_backup: { sentence: "Not a backup", hint: "Nothing was uploaded.", exit: "failed" },
   no_settings: { sentence: "The backup has no settings: it holds one site", hint: "Fix: import without --settings", exit: "failed" },
-  not_in_backup: { sentence: "Site not found in the backup", hint: "See: poplin import <zip> --dry-run", exit: "failed" },
-  unreachable: { sentence: "Cannot reach the install", hint: "Fix: poplin login --server <url> if the URL changed", exit: "unreachable" },
+  not_in_backup: { sentence: "Site not found in the backup", hint: `See: ${commandLine("import", "<zip>", "--dry-run")}`, exit: "failed" },
+  unreachable: { sentence: "Cannot reach the install", hint: `Fix: ${commandLine("login", "--server", "<url>")} if the URL changed`, exit: "unreachable" },
   timeout: { sentence: "The install did not respond in time", hint: "Fix: retry", exit: "unreachable" },
   not_json: { sentence: "The response is not from a poplin install", exit: "unreachable" },
   unexpected_answer: { sentence: "Unexpected response from the install", hint: "A login page in front of the install or a version mismatch can cause this.", exit: "unreachable" },
@@ -126,7 +127,7 @@ const NOT_FOUND_WORDS: Readonly<Record<NotFoundAbout, Required<Words>>> = {
 /** The words of a refusal whose meaning hangs on what it is about, in place of its row's. */
 const WORDS_ABOUT: Readonly<Record<string, Readonly<Record<string, Words>>>> = {
   release_refused: {
-    no_digest: { hint: "No build is published for that version. Fix: poplin update installs the latest release" },
+    no_digest: { hint: `No build is published for that version. Fix: ${commandLine("update")} installs the latest release` },
     unreachable: { hint: "The release download failed. Fix: retry in a few minutes" },
     digest_differs: { hint: `Release checksum mismatch. Fix: retry. If it recurs, report it at ${ISSUES}` },
     other_version: { hint: `The release files name another version or schema than the release index. Retrying fails the same way. Fix: report it at ${ISSUES}` },
@@ -146,10 +147,10 @@ const FIELD_SAID: Readonly<Record<string, string>> = { name_taken: "public_name"
 const NOTHING_DONE = /^Nothing (?:was \w+|changed)\.?$/;
 
 /** What goes with a change whose answer never came: the install may have made it. */
-const MAY_HAVE_CHANGED = "See: poplin list (the request may have been applied)";
+const MAY_HAVE_CHANGED = `See: ${commandLine("list")} (the request may have been applied)`;
 
 /** What goes with a change that never left this machine: the install had nothing of it. */
-const NOTHING_SENT = "No request was sent, so nothing changed. Fix: poplin login --server <url> if the URL changed";
+const NOTHING_SENT = `No request was sent, so nothing changed. Fix: ${commandLine("login", "--server", "<url>")} if the URL changed`;
 
 /** A code of the table. */
 type Code = keyof typeof API_ROWS | keyof typeof LOCAL_ROWS;

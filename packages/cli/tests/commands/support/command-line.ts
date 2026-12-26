@@ -1,7 +1,7 @@
 // A command line written as one string in a fixture, split the way a shell would split it.
 
 import { COMMANDS, PROVIDER_COMMANDS } from "../../../src/commands/command-table";
-import { TAKES_VALUE } from "../../../src/commands/line/parse-command";
+import { splitWords } from "../../../src/commands/line/parse-command";
 import { looksLikePath } from "../../../src/commands/line/util";
 import { FOLDER_PLACEHOLDER } from "../../../src/commands/install/publish-ways";
 import { parse, quote } from "shell-quote";
@@ -38,7 +38,7 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set([...COMMANDS, ...PROVIDER_COM
 const AFTER_WORD = /["'`)\]}>,;:.?!]+$/;
 
 /** The word after the program's name as a command line writes it, with what closes a string or a sentence after it taken off; a word of such marks alone, `.` or `..`, is kept whole, as it is a path. */
-function commandWordOf(word: string): string {
+export function commandWordOf(word: string): string {
   const stripped = word.replace(AFTER_WORD, "");
 
   return stripped === "" ? word : stripped;
@@ -49,19 +49,9 @@ function quoteOf(before: string | undefined): string | undefined {
   return before === '"' || before === "'" ? before : undefined;
 }
 
-/**
- * The command's word of the words after the program's name: the first past the leading options, each option one word and its value one more where the command table says it takes one;
- * `undefined` where only options follow.
- */
+/** The command's word of the words after the program's name: the first past the leading options and their values, as the parser itself splits them; `undefined` where only options follow. */
 function commandWordIn(tokens: readonly string[]): string | undefined {
-  for (let at = 0; at < tokens.length; at += 1) {
-    const word = tokens[at] ?? "";
-    if (!word.startsWith("--") || word.replaceAll(FILLED, "") === "") return word;
-
-    if (TAKES_VALUE.get(word) === true) at += 1;
-  }
-
-  return undefined;
+  return splitWords(tokens).positionals[0];
 }
 
 /** A quote of a text that no backslash escapes, either kind. */
@@ -136,6 +126,9 @@ export const BEFORE_NAME = "(?<![\\w.-])";
 export function spellingOf(version: string): RegExp {
   return new RegExp(`${BEFORE_NAME}(npx\\s+)?poplin(?:${version})?(?=\\s|$)`, "g");
 }
+
+/** The program's name as a source writes it, the guards' spelling with the versions a source spells: `@latest`, `@` and an expression's placeholder, or a placeholder right after the name. */
+export const SOURCE_SPELLING: RegExp = spellingOf(`@(?:${FILLED}|[\\w.-]+)+|${FILLED}`);
 
 /**
  * Whether a spelling of the program in a text is a command line, the one rule of both guards: with `npx` before it, by itself, so it may end the text; bare, by the words after it, read so far, so none at the

@@ -4,16 +4,25 @@ import { parseArgs } from "node:util";
 
 import { type Command, CommanderError } from "commander";
 
-import { BARE_COMMAND, COMMANDS, type CommandName, type CommandSpec, FULL_HELP, HELP_FLAG, PROVIDER_COMMANDS, REPAIR_FLAG, VERSION_FLAG } from "../command-table";
+import { BARE_COMMAND, COMMANDS, type CommandName, type CommandSpec, type CommandWord, commandLine, FULL_HELP, HELP_FLAG, type ListedCommand, PROGRAM, PROVIDER_COMMANDS, REPAIR_FLAG, VERSION_FLAG } from "../command-table";
 import { argumentsOf, buildProgram } from "./program";
 import { buildRequest, type TypedRequest } from "./requests";
 import { type Flags, isUsageError, looksLikePath, nearest, type UsageError, usageError } from "./util";
 
 /** Every command of the table, by the word that runs it. */
-const SPECS: ReadonlyMap<string, (typeof COMMANDS)[number]> = new Map(COMMANDS.map((spec) => [spec.name, spec]));
+const SPECS: ReadonlyMap<string, ListedCommand> = new Map(COMMANDS.map((spec) => [spec.name, spec]));
+
+/** Every word that runs a command, the two at a provider included, for the one nearest to a word that runs none. */
+const COMMAND_WORDS: readonly CommandWord[] = [...COMMANDS, ...PROVIDER_COMMANDS].map((spec) => spec.name);
+
+/** The help of poplin itself, which a line with no command is pointed to. */
+const OVERVIEW_HELP = `${PROGRAM} ${HELP_FLAG}`;
+
+/** The help of a command still to be named, which a stray flag before any command is pointed to. */
+const ANY_HELP = `${PROGRAM} <command> ${HELP_FLAG}`;
 
 /** Every flag of any command, with whether it takes a value. A flag means the same in each command that has it, so the words can be split before the command is known. */
-export const TAKES_VALUE: ReadonlyMap<string, boolean> = new Map(
+const TAKES_VALUE: ReadonlyMap<string, boolean> = new Map(
   COMMANDS.flatMap((spec: CommandSpec) => spec.flags.map((flag) => [flag.name, flag.value !== undefined])),
 );
 
@@ -33,6 +42,9 @@ const PLAIN_WORD = /^[\w.-]+$/;
 
 /** The one word commander quotes in the message of a refusal: the argument it misses. */
 const QUOTED = /'(.*)'/s;
+
+/** What a refusal starts with where a word runs no command, and where a flag is no command's: a guard that reads the command lines written in the source tells these two refusals from the rest by it. */
+export const UNKNOWN = { command: "Unknown command", option: "Unknown option" } as const;
 
 /** The refusals of commander that are answered in the product's words, by commander's code for each. */
 const REFUSALS = { missing: "commander.missingArgument", tooMany: "commander.excessArguments" } as const;
@@ -76,7 +88,12 @@ class Answered extends Error {
   }
 }
 
-function splitWords(argv: readonly string[]): TypedWords {
+/**
+ * Split the words of a command line as the parser reads them, before the command is known: every flag with the value it takes, by the table's own list of flags, and the words that are none, `--` ending the flags.
+ *
+ * @param argv - the words after `poplin`, as the shell split them
+ */
+export function splitWords(argv: readonly string[]): TypedWords {
   const { tokens } = parseArgs({ args: [...argv], options: PARSE_OPTIONS, strict: false, tokens: true, allowPositionals: true });
   const flags: TypedFlag[] = [];
   const positionals: string[] = [];
@@ -93,7 +110,7 @@ function splitWords(argv: readonly string[]): TypedWords {
 function unknownFlag(typed: string, known: readonly string[], listedBy: string): UsageError {
   const meant = nearest(typed, known);
 
-  return usageError(`Unknown option ${typed}`, meant === undefined ? `See: ${listedBy}` : `Did you mean ${meant}?`);
+  return usageError(`${UNKNOWN.option} ${typed}`, meant === undefined ? `See: ${listedBy}` : `Did you mean ${meant}?`);
 }
 
 /** The command that works at a provider a word names, if it names one. */
@@ -102,13 +119,13 @@ function providerCommand(word: string): (typeof PROVIDER_COMMANDS)[number]["name
 }
 
 function unknownCommand(word: string, publishHint: boolean): UsageError {
-  const meant = nearest(word, [...SPECS.keys(), ...PROVIDER_COMMANDS.map((command) => command.name)]);
-  const unknown = `Unknown command ${JSON.stringify(word)}`;
-  if (meant !== undefined) return usageError(unknown, `Did you mean poplin ${meant}?`);
+  const meant = nearest(word, COMMAND_WORDS);
+  const unknown = `${UNKNOWN.command} ${JSON.stringify(word)}`;
+  if (meant !== undefined) return usageError(unknown, `Did you mean ${commandLine(meant)}?`);
 
-  if (publishHint && PLAIN_WORD.test(word)) return usageError(unknown, `To publish a ${word.endsWith(".html") ? "file" : "folder"} of that name: poplin ./${word}`);
+  if (publishHint && PLAIN_WORD.test(word)) return usageError(unknown, `To publish a ${word.endsWith(".html") ? "file" : "folder"} of that name: ${PROGRAM} ./${word}`);
 
-  return usageError(unknown, "See: poplin --help");
+  return usageError(unknown, `See: ${OVERVIEW_HELP}`);
 }
 
 /** Whether a flag stands as a word of its own before `--`, even where the flag before it would take it as a value. */
@@ -129,27 +146,28 @@ function withoutWord(argv: readonly string[], flags: readonly TypedFlag[]): Pars
   const [first] = flags;
   if (first === undefined) return { kind: "help", asked: false };
 
-  if (!TAKES_VALUE.has(first.name)) return unknownFlag(first.name, [...TAKES_VALUE.keys()], "poplin <command> --help");
+  if (!TAKES_VALUE.has(first.name)) return unknownFlag(first.name, [...TAKES_VALUE.keys()], ANY_HELP);
 
-  return usageError(`${first.name} requires a command or a path`, "See: poplin --help");
+  return usageError(`${first.name} requires a command or a path`, `See: ${OVERVIEW_HELP}`);
 }
 
 /** Answer for a line whose first word is neither a command nor a path. */
 function withoutCommand(word: string, flags: readonly TypedFlag[]): UsageError {
   const stray = flags.find((flag) => !TAKES_VALUE.has(flag.name));
-  if (stray !== undefined) return unknownFlag(stray.name, [...TAKES_VALUE.keys()], "poplin <command> --help");
+  if (stray !== undefined) return unknownFlag(stray.name, [...TAKES_VALUE.keys()], ANY_HELP);
 
   return unknownCommand(word, true);
 }
 
-function readFlag(flag: TypedFlag, spec: CommandSpec, seen: Flags): string | true | UsageError {
-  const known = spec.flags.find((candidate) => candidate.name === flag.name);
+function readFlag(flag: TypedFlag, spec: ListedCommand, seen: Flags): string | true | UsageError {
+  const flags: CommandSpec["flags"] = spec.flags;
+  const known = flags.find((candidate) => candidate.name === flag.name);
 
   if (known === undefined)
     return unknownFlag(
       flag.name,
-      spec.flags.map((candidate) => candidate.name),
-      `poplin ${spec.name} --help`,
+      flags.map((candidate) => candidate.name),
+      commandLine(spec.name, HELP_FLAG),
     );
 
   if (seen.has(flag.name)) return usageError(`${flag.name} was passed more than once`);
@@ -170,7 +188,7 @@ function readFlag(flag: TypedFlag, spec: CommandSpec, seen: Flags): string | tru
   return flag.value;
 }
 
-function readFlags(typed: readonly TypedFlag[], spec: CommandSpec): Flags | UsageError {
+function readFlags(typed: readonly TypedFlag[], spec: ListedCommand): Flags | UsageError {
   const flags = new Map<string, string | true>();
 
   for (const flag of typed) {
@@ -220,8 +238,8 @@ function helpOf(topic: string | undefined): Parsed {
 }
 
 /** A refusal of commander in the product's words: a command was given too few arguments, or too many. */
-function refusalOf(refused: CommanderError, spec: CommandSpec, given: readonly string[]): UsageError | undefined {
-  const usage = `Usage: poplin ${spec.name} ${argumentsOf(spec)}`.trimEnd();
+function refusalOf(refused: CommanderError, spec: ListedCommand, given: readonly string[]): UsageError | undefined {
+  const usage = `Usage: ${commandLine(spec.name, argumentsOf(spec))}`;
   if (refused.code === REFUSALS.missing) return usageError(`Missing argument <${QUOTED.exec(refused.message)?.[1] ?? ""}>`, usage);
 
   if (refused.code !== REFUSALS.tooMany) return undefined;
@@ -244,7 +262,7 @@ export function parseCommand(argv: readonly string[], now: number = Date.now()):
   const typed = splitWords(argv);
   const given = SPECS.has(typed.positionals[0] ?? "") ? typed.positionals.slice(1) : typed.positionals;
   const program = buildProgram();
-  let reached: { readonly spec: (typeof COMMANDS)[number]; readonly flags: Flags } | undefined;
+  let reached: { readonly spec: ListedCommand; readonly flags: Flags } | undefined;
 
   /** Go into a command: its help and the version are answered whatever else is on the line, and then every flag must be one of its own. */
   const enter = (command: Command): void => {

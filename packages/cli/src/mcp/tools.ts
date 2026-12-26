@@ -6,6 +6,7 @@ import type * as v from "valibot";
 import type { TOOL_INPUTS } from "../../../core/src/actions/tool-inputs";
 import { parsePublicName, parseSiteName } from "../../../core/src/names/names";
 import { readSiteReference, type TypedSite } from "../../../core/src/sites/references";
+import { commandLine } from "../commands/command-table";
 import { type Problem, problem } from "../commands/problems";
 import { planPublish, sendPublish } from "../commands/sites/publish";
 import type { Outcome, RequestOf, Session } from "../commands/records";
@@ -25,7 +26,7 @@ const NOTHING_RESERVED: ReadonlySet<string> = new Set();
 const SWITCH = { on: "on", off: "off" } as const;
 
 /** What to do about a missing login. The server reads the login anew on every call, so the next call finds it. */
-const HOW_TO_LOG_IN = "run `poplin login --server <url>` on this machine";
+const HOW_TO_LOG_IN = `run \`${commandLine("login", "--server", "<url>")}\` on this machine`;
 
 /** What every tool says of its `site`. */
 const SITE = "Its label, e.g. report--k3f9x2ab71qz. Also taken: its bare id, its URL, or a public site's public name.";

@@ -2,10 +2,7 @@
 
 import { Command } from "commander";
 
-import { COMMANDS, type CommandSpec, PROVIDER_COMMANDS } from "../command-table";
-
-/** The word of the program. */
-const PROGRAM = "poplin";
+import { COMMANDS, type CommandSpec, PROGRAM, PROVIDER_COMMANDS } from "../command-table";
 
 /**
  * Write the arguments of a command as its usage shows them.

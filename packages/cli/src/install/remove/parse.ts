@@ -2,7 +2,7 @@
 // A line that contradicts itself is refused here with one line, and so is a run that asks nothing and lacks an answer. `--yes` is no proof of which install is meant.
 
 import type { OptionRow, Token } from "../../../../core/src/install/installer";
-import { FLAG_WORDS } from "../../commands/command-table";
+import { afterProgram, FLAG_WORDS } from "../../commands/command-table";
 import { EVERY_RIGHT, rightsOf, TOKEN_VARIABLE } from "../ask";
 import type { Line, Parsed, Provider, Stop } from "../records";
 import { type Common, type CommandWords, lacking, lackingCommon, type Named, openOf, parseWords, placedStop, readCommon, strayStop, tokenFrom, type Typed, usage, type Variables } from "../line/words";
@@ -31,7 +31,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = {
 const RUN_ALONE = "--confirm";
 
 /** The command, as its words are read. */
-const COMMAND: CommandWords = { name: "uninstall", work: "remove", options: UNINSTALL_OPTIONS, elsewhere: ELSEWHERE };
+const COMMAND: CommandWords = { name: afterProgram("uninstall"), work: "remove", options: UNINSTALL_OPTIONS, elsewhere: ELSEWHERE };
 
 /** What the switches say of how the run goes: a dry run, or a run with the proof `--confirm` gave, if it gave one; and for both whether the data stays. */
 type Switches =
