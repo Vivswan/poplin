@@ -332,13 +332,13 @@ export const ENTRY_ROWS: readonly BudgetRow[] = [
     name: "scheduled run: the costliest, new instance",
     start: "new",
     // Worst: Cloudflare starts an instance for the run, the day's first, on which an update is due and the login's repair notes a problem, and the walk's first step meets five sites past the trash that each take a whole removal of 15 list pages.
-    // By its own count a run stops at 40 queries, and the start of its instance adds to them: a costlier run than this one fails here before it is cut off.
+    // By its own count a run stops at 40 queries and sizes each step by what the outside's 40 have left, and the start of its instance adds to them: a costlier run than this one fails here before it is cut off.
     arrange: async (stage) => {
       await costliestRun(stage);
 
       return run(true);
     },
     status: undefined,
-    budget: { queries: 17, reads: 0, writes: 75, deletes: 75 },
+    budget: { queries: 17, reads: 0, writes: 75, deletes: 75, web: 14 },
   },
 ];

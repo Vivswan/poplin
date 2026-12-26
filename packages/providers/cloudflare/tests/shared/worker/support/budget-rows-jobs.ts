@@ -198,7 +198,7 @@ export const JOBS_ROWS: readonly BudgetRow[] = [
     arrange: async (stage) => {
       await begunCopy(stage);
       stage.w.clock.now += 24 * HOUR_MS;
-      // The day's first run, which also asks for the newest version, is not the measured one.
+      // The run before the measured one asks the website, which answers no file, so nothing of the asking is kept and the measured run asks again: its one request to the outside.
       await sweep(unmeasured(stage).worker, stage.w);
       stage.w.clock.now += 2 * HOUR_MS;
 
@@ -211,6 +211,6 @@ export const JOBS_ROWS: readonly BudgetRow[] = [
       };
     },
     status: undefined,
-    budget: { queries: 11, reads: 0, writes: 1, deletes: 1 },
+    budget: { queries: 11, reads: 0, writes: 1, deletes: 1, web: 1 },
   },
 ];

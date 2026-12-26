@@ -1,12 +1,12 @@
-// The budget table measured again on a bucket and a database of the person's own: every row that calls the bucket or runs the sweep, on an instance whose files and records are reached by `fetch`.
+// The budget table measured again on a bucket and a database of the person's own: every row, on an instance whose files and records are reached by `fetch`.
 //
 //   the records   the libSQL server in the runtime over the tests' D1 database, so a row's seeds, made through D1, are the records the measured instance reads
 //   the files     the S3 bucket in memory, with every object the seeds put in R2 written into it under the install's folder before the row's step
-//   the counts    one query for each request to the server, and each request to the bucket under what it asks, read from the request as it is sent, so six copies in flight at once count as six
+//   the counts    one query for each request to the server, each request to the bucket under what it asks, read from the request as it is sent, so six copies in flight at once count as six, and the stage's count of the outside
 //
-// What such a row spends draws on one pool: the 50 requests the free plan answers one invocation to anything but Cloudflare's own services. The report holds each to poplin's 40 of them.
+// What such a row spends draws on one pool: the 50 requests the free plan answers one invocation to anything but Cloudflare's own services. The report holds each to poplin's 40 of them, its requests to the outside among them.
 // A copy's request or round copies 9 files of a site of up to a thousand and 10 of one listed in two pages, the share a bucket reached by fetch gets beside such a database, so its reads and writes are those files' and the listings': two pages where
-// the source is listed, one where the copy is listed for what it lacks. The two copies whole in one request are of 9 files. A run of the sweep steps by what the outside's 40 have left.
+// the source is listed, one where the copy is listed for what it lacks. The two copies whole in one request are of 9 files. The costliest run steps by what the outside's 40 have left.
 
 import { uint8ArrayToBase64 } from "uint8array-extras";
 import { S3Store } from "@poplin/core/src/storage/s3/store";
@@ -14,7 +14,7 @@ import { withPrefix } from "@poplin/core/src/storage/prefixed";
 import { parseObjectKey } from "@poplin/core/src/storage/storage";
 import { fakeS3 } from "@poplin/core/tests/storage/support/fake-s3";
 import type { Bindings } from "../../../../src/shared/worker/bindings";
-import type { Budget, Measured, Stage } from "./budget-stage";
+import type { Budget, Measured, Stage, Through } from "./budget-stage";
 import type { Tally } from "./call-tally";
 import { fakeLibsqlOverD1 } from "./fake-libsql-d1";
 import { BINDINGS, instance } from "./install";
@@ -37,52 +37,32 @@ const BYTES = "application/octet-stream";
 /** The query of a listing, and the query of a batch removal: what tells the bucket's two GETs and its POST apart. */
 const ASKS = { list: "list-type", removal: "delete" } as const;
 
-/** The rows measured again on a bucket and a database of the person's own, by name, each with the most it may cost there: every row that calls the bucket, and every scheduled run. */
+/** The rows whose cost on a bucket and a database of the person's own differs from their cost on the bucket and the database poplin made, by name, each with the most it may cost there; every other row costs the same on both. */
 export const OWN_BUDGETS: Readonly<Record<string, Budget>> = {
-  "public site: the page, warm instance": { queries: 2, reads: 1, writes: 0 },
-  "public site: a script, warm instance, not counted": { queries: 1, reads: 1, writes: 0 },
-  "public site: the page, the instance's first request for the site": { queries: 3, reads: 1, writes: 0 },
-  "public site: a script": { queries: 3, reads: 1, writes: 0 },
-  "public site: a page under a folder": { queries: 3, reads: 2, writes: 0 },
-  "public site: no such file, the site's own 404 page": { queries: 3, reads: 3, writes: 0 },
-  "public site: no such file, no 404 page": { queries: 3, reads: 2, writes: 0 },
-  "public site: part of a page under a folder": { queries: 3, reads: 2, writes: 0 },
-  "public site: HEAD of no such file": { queries: 3, reads: 3, writes: 0 },
-  "public site: the default icon": { queries: 3, reads: 1, writes: 0 },
-  "public site: the page, new instance": { queries: 5, reads: 1, writes: 0 },
-  "public site: a script again, unchanged": { queries: 3, reads: 1, writes: 0 },
-  "unlisted site: the page": { queries: 2, reads: 1, writes: 0 },
-  "private site: the page, logged in, warm instance": { queries: 2, reads: 1, writes: 0 },
-  "private site: the page, logged in, the instance's first request for the site": { queries: 3, reads: 1, writes: 0 },
-  "private site: the page, logged in, new instance": { queries: 5, reads: 1, writes: 0 },
-  "scheduled run: nothing due": { queries: 6, reads: 0, writes: 0 },
-  "scheduled run: the costliest, new instance": { queries: 10, reads: 0, writes: 0 },
-  "Sites screen: one folder of a site's files, 200 of 1,001": { queries: 3, reads: 0, writes: 1 },
-  "Sites screen: delete a site in the trash for good, 1,001 files": { queries: 7, reads: 0, writes: 2, deletes: 2 },
+  "scheduled run: the costliest, new instance": { queries: 10, reads: 0, writes: 0, web: 14 },
+  "Domain screen: a check the screen runs on opening, with the kept key": { queries: 4, reads: 0, writes: 0, web: 18 },
+  "Domain screen: repair": { queries: 4, reads: 0, writes: 0, web: 43 },
   "Sites screen: duplicate a site whole in one request, of as many files as one copies": { queries: 8, reads: 9, writes: 11 },
   "Sites screen: duplicate a site of 1,001 files: first request": { queries: 5, reads: 10, writes: 12 },
   "Sites screen: duplicate a site of 1,001 files: a later request, on an install with no Workflow": { queries: 4, reads: 10, writes: 11 },
-  "Sites screen: cancel a copy of 1,001 files after its first request": { queries: 4, reads: 0, writes: 1, deletes: 1 },
-  "publish 5,000 files: one file": { queries: 2, reads: 1, writes: 1 },
-  "look at an upload, 1,001 files stored": { queries: 4, reads: 0, writes: 2 },
-  "publish a one-page site: its file": { queries: 2, reads: 1, writes: 1 },
-  "publish a one-page site: finish": { queries: 5, reads: 0, writes: 1 },
-  "publish 1,001 files: finish, the oldest version dropped": { queries: 7, reads: 0, writes: 3, deletes: 1 },
-  "give up an upload, 1,001 files stored": { queries: 5, reads: 0, writes: 2, deletes: 2 },
   "duplicate a site whole in one call, of as many files as one copies": { queries: 8, reads: 9, writes: 11 },
   "duplicate a site of 1,001 files: first round": { queries: 5, reads: 10, writes: 12 },
   "duplicate a site of 1,001 files: a later round, on an install with no Workflow": { queries: 4, reads: 10, writes: 11 },
-  "restore a backup's site: finish": { queries: 5, reads: 0, writes: 1 },
-  "delete a site for good, 1,001 files": { queries: 6, reads: 0, writes: 2, deletes: 2 },
-  "backup: a page of a version's files": { queries: 3, reads: 0, writes: 1 },
-  "backup: one file": { queries: 2, reads: 1, writes: 0 },
   "duplicate a site of 1,001 files: first round, which starts the job": { queries: 5, reads: 10, writes: 12 },
   "a job's step: a round of a copy of 1,001 files": { queries: 2, reads: 10, writes: 11 },
   "a job's step: a round of a copy of 1,001 files, new instance": { queries: 4, reads: 10, writes: 11 },
-  "a job's step: the last round of a copy of 1,001 files, which makes the site": { queries: 6, reads: 0, writes: 4 },
   "a job's step: a round whose source lost a file, which gives the copy up": { queries: 5, reads: 10, writes: 11, deletes: 1 },
-  "a job's step: giving up a copy whose round failed at all six attempts": { queries: 4, reads: 0, writes: 1, deletes: 1 },
-  "scheduled run: a copy whose job ended without giving it up is removed and noted": { queries: 11, reads: 0, writes: 1, deletes: 1 },
+};
+
+/** Why a row over a ceiling on a bucket and a database of the person's own is let through for now, by name. */
+export const OWN_KNOWN: Readonly<Record<string, string>> = {
+  "Domain screen: repair": "a repair puts the whole login back in one request, 43 requests to Cloudflare and 4 queries, past the outside's 40: the calls the day's first run makes too, tracked with it as task 48",
+};
+
+/** The rows not measured on a bucket and a database of the person's own, by name, each with why: a row that would measure another scenario there under its own name. */
+export const OWN_LEFT_OUT: Readonly<Record<string, string>> = {
+  "publish 5,000 files: the tickets of a hundred files, signed for the bucket": "the upload key signs tickets for the bucket poplin made; a bucket of your own takes files straight by its own setting, which the row does not set",
+  "publish 5,000 files: the tickets of a hundred files, after the bucket refused them": "the refusal is of the upload key's tickets for the bucket poplin made, which a bucket of your own never issues",
 };
 
 /** Write every object R2 holds into the bucket in memory under the install's folder, with its type and the SHA-256 R2 kept for it, through the store that signs for it. */
@@ -125,9 +105,10 @@ function askedOf(request: Request): keyof Pick<Tally, "gets" | "heads" | "puts" 
  * The instance a row is measured on when its files and records are the person's own, with the seeds R2 holds mirrored into the bucket in memory first.
  *
  * @param extra - the secrets and the Workflow the row set on its stage, as the bindings carry them
- * @returns the instance, reached through the row's stand-ins for Cloudflare and the website, with every request to the database counted as one query and every one to the bucket under what it asks
+ * @param through - the row's stand-ins for Cloudflare and the website, with every request to the outside counted
+ * @returns the instance, with every request to the database counted as one query and every one to the bucket under what it asks
  */
-export async function ownMeasured(stage: Stage, tally: Tally, extra: Partial<Bindings>): Promise<Measured> {
+export async function ownMeasured(stage: Stage, tally: Tally, extra: Partial<Bindings>, through: Through): Promise<Measured> {
   const bucket = fakeS3({ accessKeyId: BUCKET_KEY.id, secret: BUCKET_KEY.secret, region: OWN_BUCKET.region }, OWN_BUCKET.bucket, () => stage.w.clock.now);
   await mirrored(bucket, () => stage.w.clock.now);
   const server = fakeLibsqlOverD1(BINDINGS.DB, DATABASE_TOKEN);
@@ -143,5 +124,5 @@ export async function ownMeasured(stage: Stage, tally: Tally, extra: Partial<Bin
   };
   const bindings: Bindings = { ...BINDINGS, DB: undefined, SITES: undefined, STORAGE: OWN_BUCKET, STORAGE_KEY: JSON.stringify(BUCKET_KEY), DATABASE: OWN_DATABASE, DATABASE_TOKEN, ...extra };
 
-  return { worker: instance(stage.w, stage.outside.cloudflare, stage.outside.latest, asked, queried), bindings, w: stage.w };
+  return { worker: instance(stage.w, through.cloudflare, through.latest, asked, queried), bindings, w: stage.w };
 }

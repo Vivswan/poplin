@@ -1,18 +1,24 @@
-// The report of the free-plan budget job, written from two runs' costs made up by hand.
+// The report of the free-plan budget job, written from two runs' costs made up by hand, and the comment a pull request gets from it.
 // Drift: the first line and the summary are where a person sees that a change made a request costlier before it lands.
 // A count that went up and read as unchanged, a row near a ceiling that went unmarked, or a broken budget under a quiet line would let it land unseen.
 
 import { describe, expect, test } from "bun:test";
-import { EOL } from "node:os";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { EOL, tmpdir } from "node:os";
+import { join } from "node:path";
+import { summary as buffer } from "@actions/core";
 
 import { START_CALLS } from "@poplin/core/src/records/call-budget";
-import { budgetReport } from "../../scripts/free-plan-budget";
+import { budgetReport, mainCosts } from "../../scripts/free-plan-budget";
 import { type Ceiling, CEILINGS, heldTo } from "../../src/shared/limits/budget-ceilings";
 
 /** What every summary ends with. */
 const LEAD =
   "<p>Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the queries and beside the bucket calls is the same one: an invocation's calls to all of its own services, the database and the bucket together." +
   " Beside the outside calls it is the other: an invocation's requests to anything else, a database and a bucket of your own among them.</p>\n";
+
+/** What a pull request's comment says where the summary folds every row away. */
+const EVERY_ROW = "<p>The job's summary lists every measurement from both placements. The two upload-key ticket scenarios apply only to the bucket poplin made.</p>\n";
 
 /** The head of the table of the ceilings. */
 const HEAD = "<tr><th>Ceiling</th><th>Worst action</th><th>Before (main)</th><th>After</th><th>Change</th><th>Cloudflare's limit</th><th>poplin's own limit</th><th>Used</th></tr>";
@@ -35,7 +41,7 @@ const ROWS_A_DAY = {
 /** The head of the table of one group's rows. */
 const GROUP =
   "<tr><th>Action</th><th>Most of a ceiling</th><th>Database queries</th><th>Most allowed</th><th>Rows read</th><th>Rows written</th>" +
-  "<th>Storage reads</th><th>Storage writes</th><th>Storage lists</th><th>Storage deletes</th><th>About ms</th><th>Note</th></tr>";
+  "<th>Storage reads</th><th>Storage writes</th><th>Storage lists</th><th>Storage deletes</th><th>Web requests</th><th>About ms</th><th>Note</th></tr>";
 
 /** What a page view that reads the storage once spends of the reads it may make. */
 const ONE_READ = { ceiling: "Bucket reads, one page view", spent: 1, most: 3, exact: true };
@@ -52,6 +58,7 @@ const PAGE = {
   puts: 0,
   lists: 0,
   deletes: 0,
+  web: 0,
   ms: 3,
   budget: { queries: 5, reads: 1, writes: 0 },
   uses: [
@@ -72,6 +79,7 @@ const COPY = {
   puts: 104,
   lists: 1,
   deletes: 0,
+  web: 0,
   ms: 40,
   budget: { queries: 8, reads: 100, writes: 105 },
   uses: [
@@ -135,6 +143,13 @@ const LINES: readonly (readonly [what: string, main: Compared["main"], now: Comp
     'This change raises "a page" by 1 storage delete. Everything else is unchanged. Not within budget: "a page" is over its budget: 1 storage deletes, budget 0.',
   ],
   [
+    "a request to the outside over the row's budget of none",
+    [PAGE],
+    run({ ...PAGE, web: 1 }),
+    "error",
+    'This change raises "a page" by 1 web request. Everything else is unchanged. Not within budget: "a page" is over its budget: 1 web requests, budget 0.',
+  ],
+  [
     "five things moved: the three largest are named, a new row before a count that doubled before a smaller share",
     [PAGE],
     run({ ...COSTLIER, read: 3, written: 4, gets: 2, budget: { queries: 6, reads: 2, writes: 0 } }, COPY),
@@ -195,8 +210,8 @@ describe("the report of the free-plan budget", () => {
   // The whole first screen of a pull request that moved one count: the line, the standing, the one mover, then the ceilings with the fullest first and marked.
   test("the summary of a change that raised one count leads with it, lists what moved, and sorts the ceilings by the share spent", () => {
     const folded =
-      `<details><summary>One page view of a site</summary><table>${GROUP}<tr><td>a page</td><td>15%</td><td>6</td><td>6</td><td>7</td><td>2</td><td>1</td><td>0</td><td>0</td><td>0</td><td>3</td><td>-</td></tr></table>\n</details>\n` +
-      `<details><summary>Publishing</summary><table>${GROUP}<tr><td>a copy</td><td><b>82%</b> &#9888;</td><td>8</td><td>8</td><td>1,200</td><td>24</td><td>100</td><td>104</td><td>1</td><td>0</td><td>40</td><td>-</td></tr></table>\n</details>\n`;
+      `<details><summary>One page view of a site</summary><table>${GROUP}<tr><td>a page</td><td>15%</td><td>6</td><td>6</td><td>7</td><td>2</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>3</td><td>-</td></tr></table>\n</details>\n` +
+      `<details><summary>Publishing</summary><table>${GROUP}<tr><td>a copy</td><td><b>82%</b> &#9888;</td><td>8</td><td>8</td><td>1,200</td><td>24</td><td>100</td><td>104</td><td>1</td><td>0</td><td>0</td><td>40</td><td>-</td></tr></table>\n</details>\n`;
 
     expect(summaryOf({ now: run(COSTLIER, COPY), main: [PAGE, COPY] })).toBe(
       "<h2>Free-plan budget</h2>\n" +
@@ -216,7 +231,7 @@ describe("the report of the free-plan budget", () => {
   test("the summary of a change that moved a ceiling's worst row says how far, lists a row known to be over a ceiling apart, and folds the actions away", () => {
     const known = { ...OVER, known: "it reads its sites one by one" };
     const actions = [{ Action: "Open a page", Requests: 1, "Database queries": 44 }];
-    const row = "<tr><td>a page</td><td><b>110%</b> &#9888;</td><td>44</td><td>44</td><td>7</td><td>2</td><td>1</td><td>0</td><td>0</td><td>0</td><td>3</td><td>it reads its sites one by one</td></tr>";
+    const row = "<tr><td>a page</td><td><b>110%</b> &#9888;</td><td>44</td><td>44</td><td>7</td><td>2</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>3</td><td>it reads its sites one by one</td></tr>";
 
     expect(summaryOf({ now: { ...run(known, { ...COPY, queries: 4, budget: { ...COPY.budget, queries: 4 }, uses: [{ ceiling: "Database queries, one request", spent: 4, most: 40 }] }), actions }, main: [known, COPY] })).toBe(
       "<h2>Free-plan budget</h2>\n" +
@@ -224,11 +239,11 @@ describe("the report of the free-plan budget", () => {
         '<p>All within budget. Closest: "a copy" at 10% of Database queries, one request.</p>\n' +
         "<h3>What changed</h3>\n" +
         "<table><tr><th>Action</th><th>Count</th><th>Before</th><th>After</th><th>Change</th></tr><tr><td>a copy</td><td>Database queries</td><td>8</td><td>4</td><td>-4 (-50%)</td></tr></table>\n" +
-        "<p>Known to be over a ceiling:</p>\n<ul><li>a page: 44 database queries. it reads its sites one by one</li></ul>\n" +
+        "<p>Known to be over a ceiling:</p>\n<ul><li>a page: 44 of 40 Database queries, one request. it reads its sites one by one</li></ul>\n" +
         `<table>${HEAD}<tr><td>Database queries, one request</td><td>a copy</td><td>8</td><td>4</td><td>-4 (-50%)</td>${QUERIES}<td>40</td><td>10% of poplin's own</td></tr></table>\n` +
         "<details><summary>What a person does</summary><table><tr><th>Action</th><th>Requests</th><th>Database queries</th></tr><tr><td>Open a page</td><td>1</td><td>44</td></tr></table>\n</details>\n" +
         `<details><summary>One page view of a site</summary><table>${GROUP}${row}</table>\n</details>\n` +
-        `<details><summary>Publishing</summary><table>${GROUP}<tr><td>a copy</td><td>10%</td><td>4</td><td>4</td><td>1,200</td><td>24</td><td>100</td><td>104</td><td>1</td><td>0</td><td>40</td><td>-</td></tr></table>\n</details>\n` +
+        `<details><summary>Publishing</summary><table>${GROUP}<tr><td>a copy</td><td>10%</td><td>4</td><td>4</td><td>1,200</td><td>24</td><td>100</td><td>104</td><td>1</td><td>0</td><td>0</td><td>40</td><td>-</td></tr></table>\n</details>\n` +
         LEAD,
     );
   });
@@ -243,9 +258,36 @@ describe("the report of the free-plan budget", () => {
         `<tr><td>Database queries, one request</td><td>a page</td><td>-</td><td>5</td><td>-</td>${QUERIES}<td>40</td><td>13% of poplin's own</td></tr>` +
         `<tr><td>Bucket reads, one page view</td><td>a page</td><td>-</td><td>3</td><td>-</td>${SERVICE_CALLS}<td>3</td><td>3 of poplin's own 3 (allowed in full)</td></tr>` +
         "</table>\n" +
-        `<details><summary>One page view of a site</summary><table>${GROUP}<tr><td>a page</td><td>13%</td><td>5</td><td>5</td><td>7</td><td>2</td><td>3</td><td>0</td><td>0</td><td>0</td><td>3</td><td>-</td></tr></table>\n</details>\n` +
+        `<details><summary>One page view of a site</summary><table>${GROUP}<tr><td>a page</td><td>13%</td><td>5</td><td>5</td><td>7</td><td>2</td><td>3</td><td>0</td><td>0</td><td>0</td><td>0</td><td>3</td><td>-</td></tr></table>\n</details>\n` +
         LEAD,
     );
+  });
+
+  // Drift: every row measured twice over does not fit a comment's room; a comment that carried the folded tables would be refused by GitHub, and the job would end red with its budget green.
+  // The two are built in one buffer, which the job writes as its summary: a comment built last would be written in the summary's place, and both would lose the tables.
+  test("a pull request's comment keeps the lead, the standing, and the ceilings, leaves the folded tables to the job's summary, and the buffer the job writes holds the summary", () => {
+    const report = budgetReport({ now: run(IN_FULL) });
+    const summary = report.html.replaceAll(EOL, "\n");
+    const comment = report.comment.replaceAll(EOL, "\n");
+    const folded = summary.slice(summary.indexOf("<details>"), summary.lastIndexOf("</details>\n") + "</details>\n".length);
+
+    expect([folded.startsWith("<details>"), comment, buffer.stringify().replaceAll(EOL, "\n")]).toEqual([true, summary.replace(folded, EVERY_ROW), summary]);
+  });
+
+  // Drift: main keeps the costs of its newest green run in the shape of that run; a shape this run changed would throw where the comparison was to say "unread", and the job would end red with its budget green.
+  test("the costs of main in a shape this run no longer writes are unread, and in this run's shape are its rows", () => {
+    const folder = mkdtempSync(join(tmpdir(), "free-plan-budget-test-"));
+    try {
+      const older = join(folder, "older.json");
+      const current = join(folder, "current.json");
+      const { web, ...withoutWeb } = PAGE;
+      writeFileSync(older, JSON.stringify({ rows: [withoutWeb], unmeasured: [], actions: [] }));
+      writeFileSync(current, JSON.stringify({ rows: [PAGE], unmeasured: [], actions: [] }));
+
+      expect([mainCosts(older), mainCosts(current), web]).toEqual(["unread", [PAGE], 0]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   // Drift: the column that held one number for both read a line of poplin's own as what Cloudflare allows, and a share of Cloudflare's limit as a share of poplin's.

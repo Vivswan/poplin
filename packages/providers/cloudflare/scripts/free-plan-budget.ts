@@ -4,7 +4,7 @@
 //   main's costs          a pull request alone: the `free-plan-budget` artifact of the newest CI run of a push to main that ended green
 //   the job's summary     one line on what changed, the standing, the actions that moved, one row a ceiling with Cloudflare's limit and poplin's own, then every table folded away
 //   the annotation        a pull request alone: the first line, as a notice, a warning when a cost rose, an error when the budget is broken
-//   the comment           a pull request alone: the summary again, in FREE_PLAN_BUDGET_COMMENT_FILE, for the workflow to post
+//   the comment           a pull request alone: the summary without the folded tables, which a comment's room does not hold for every row, in FREE_PLAN_BUDGET_COMMENT_FILE, for the workflow to post
 //
 // The mark is an HTML entity, so this file holds plain ASCII and GitHub draws it.
 
@@ -30,6 +30,9 @@ const TITLE = "Free-plan budget";
 const LEAD =
   "Measured on the local Workers runtime with the real database driver. Cloudflare's limit beside the queries and beside the bucket calls is the same one: an invocation's calls to all of its own services, the database and the bucket together." +
   " Beside the outside calls it is the other: an invocation's requests to anything else, a database and a bucket of your own among them.";
+
+/** What a pull request's comment says in place of the folded tables, which the job's summary keeps: a comment's room does not hold every row. */
+const EVERY_ROW = "The job's summary lists every measurement from both placements. The two upload-key ticket scenarios apply only to the bucket poplin made.";
 
 /** The two limits of each ceiling, by the ceiling's name. */
 const LIMITS: ReadonlyMap<string, Ceiling> = new Map(Object.entries(CEILINGS));
@@ -61,6 +64,7 @@ const COUNTS = {
   "Storage writes": { of: (row: Row) => row.puts, one: "storage write", many: "storage writes" },
   "Storage lists": { of: (row: Row) => row.lists, one: "storage list", many: "storage lists" },
   "Storage deletes": { of: (row: Row) => row.deletes, one: "storage delete", many: "storage deletes" },
+  "Web requests": { of: (row: Row) => row.web, one: "web request", many: "web requests" },
 } as const;
 
 /** A whole number that is no less than zero. */
@@ -78,8 +82,9 @@ const ROW = v.object({
   puts: COUNT,
   lists: COUNT,
   deletes: COUNT,
+  web: COUNT,
   ms: v.number(),
-  budget: v.object({ queries: COUNT, read: v.optional(COUNT), written: v.optional(COUNT), reads: COUNT, writes: COUNT, deletes: v.optional(COUNT) }),
+  budget: v.object({ queries: COUNT, read: v.optional(COUNT), written: v.optional(COUNT), reads: COUNT, writes: COUNT, deletes: v.optional(COUNT), web: v.optional(COUNT) }),
   uses: v.array(v.object({ ceiling: v.string(), spent: COUNT, most: v.pipe(COUNT, v.minValue(1)), exact: v.optional(v.boolean()) })),
   known: v.optional(v.string()),
 });
@@ -116,8 +121,11 @@ interface Report {
   /** How loud the annotation of a pull request is; left out for a run that is no pull request. */
   readonly level?: Level;
 
-  /** The job's summary, as HTML; a pull request's comment is the same text. */
+  /** The job's summary, as HTML. */
   readonly html: string;
+
+  /** A pull request's comment: the summary without the folded tables, which the job's summary keeps. */
+  readonly comment: string;
 }
 
 /** One count of one row that differs from main's. */
@@ -267,6 +275,14 @@ function worstOf(rows: readonly Row[]): Map<string, Worst> {
   return worst;
 }
 
+/** What a row spends of each ceiling it is over, in words: the count against the most, and the ceiling's name. */
+function overCeilings(row: Row): string {
+  return row.uses
+    .filter(({ spent, most }) => spent > most)
+    .map(({ ceiling, spent, most }) => `${shown(spent)} of ${shown(most)} ${ceiling}`)
+    .join("; ");
+}
+
 /** What a row is over, in words; empty for a row inside its budget. */
 function overBudget(row: Row): string {
   const over = [
@@ -276,6 +292,7 @@ function overBudget(row: Row): string {
     ...(row.gets + row.heads > row.budget.reads ? [`${row.gets + row.heads} storage reads, budget ${row.budget.reads}`] : []),
     ...(row.puts + row.lists > row.budget.writes ? [`${row.puts + row.lists} storage writes and lists, budget ${row.budget.writes}`] : []),
     ...(row.deletes > (row.budget.deletes ?? 0) ? [`${row.deletes} storage deletes, budget ${row.budget.deletes ?? 0}`] : []),
+    ...(row.web > (row.budget.web ?? 0) ? [`${row.web} web requests, budget ${row.budget.web ?? 0}`] : []),
   ];
 
   return over.join("; ");
@@ -331,13 +348,13 @@ function ceilingRows(now: readonly Worst[], main: Compared["main"]): Cell[][] {
 function groupRow(row: Row): Cell[] {
   const fullest = row.uses.filter((use) => !inFull(use)).reduce((so, use) => (use.spent / use.most > so.spent / so.most ? use : so), { spent: 0, most: 1 });
 
-  return [row.name, used(fullest.spent, fullest.most), row.queries, row.budget.queries, row.read, row.written, row.gets + row.heads, row.puts, row.lists, row.deletes, row.ms, row.known ?? "-"];
+  return [row.name, used(fullest.spent, fullest.most), row.queries, row.budget.queries, row.read, row.written, row.gets + row.heads, row.puts, row.lists, row.deletes, row.web, row.ms, row.known ?? "-"];
 }
 
 /** Every table of a run, each folded away: the actions a person does, then the rows by their group. */
 function folded(now: Costs): string {
   const actions = now.actions.length === 0 ? [] : [{ label: "What a person does", body: table(Object.keys(now.actions[0] ?? {}), now.actions.map(Object.values)) }];
-  const head = ["Action", "Most of a ceiling", "Database queries", "Most allowed", "Rows read", "Rows written", "Storage reads", "Storage writes", "Storage lists", "Storage deletes", "About ms", "Note"];
+  const head = ["Action", "Most of a ceiling", "Database queries", "Most allowed", "Rows read", "Rows written", "Storage reads", "Storage writes", "Storage lists", "Storage deletes", "Web requests", "About ms", "Note"];
   const groups = [...new Set(now.rows.map((row) => row.group))].map((label) => ({ label, body: table(head, now.rows.filter((row) => row.group === label).map(groupRow)) }));
 
   return [...actions, ...groups].map(({ label, body }) => summary.emptyBuffer().addDetails(label, body).stringify()).join("");
@@ -362,25 +379,39 @@ export function budgetReport({ now, main }: Compared): Report {
   const worst = [...fullest.filter((use) => !inFull(use)), ...fullest.filter(inFull)];
   const broken = brokenOf(now);
   const stands = standing(broken, worst[0]);
-  const known = now.rows.flatMap((row) => (row.known === undefined ? [] : [`${row.name}: ${row.queries} database queries. ${row.known}`]));
+  const known = now.rows.flatMap((row) => (row.known === undefined ? [] : [`${row.name}: ${overCeilings(row)}. ${row.known}`]));
   const changed = typeof main === "string" ? NO_COMPARISON[main] : changeLine(moved);
   const parts = [
     ...(main === undefined ? [stands] : [changed, stands]).map((line) => `<p>${line}</p>\n`),
     ...(moved.length > 0 ? [`<h3>What changed</h3>\n${table(["Action", "Count", "Before", "After", "Change"], moved.map(movedRow))}`] : []),
     ...(known.length > 0 ? [`<p>Known to be over a ceiling:</p>\n${summary.emptyBuffer().addList(known).stringify()}`] : []),
     table(["Ceiling", "Worst action", "Before (main)", "After", "Change", "Cloudflare's limit", "poplin's own limit", "Used"], ceilingRows(worst, main)),
-    folded(now),
-    `<p>${LEAD}</p>\n`,
   ];
-  const html = summary.emptyBuffer().addHeading(TITLE, 2).addRaw(parts.join("")).stringify();
-  if (main === undefined) return { line: stands, html };
+  // The tables and the two wholes share the summary's one buffer, which `write` sends as the job's summary: each table is written out first, and the summary last, so the buffer holds it.
+  const every = folded(now);
+  const comment = summary.emptyBuffer().addHeading(TITLE, 2).addRaw([...parts, `<p>${EVERY_ROW}</p>\n`, `<p>${LEAD}</p>\n`].join("")).stringify();
+  const html = summary.emptyBuffer().addHeading(TITLE, 2).addRaw([...parts, every, `<p>${LEAD}</p>\n`].join("")).stringify();
+  if (main === undefined) return { line: stands, html, comment };
 
-  return { line: broken.length > 0 ? `${changed} ${stands}` : changed, level: levelOf(broken, moved), html };
+  return { line: broken.length > 0 ? `${changed} ${stands}` : changed, level: levelOf(broken, moved), html, comment };
 }
 
 /** Read the costs a file holds. */
 function readCosts(file: string): Costs {
   return v.parse(COSTS, JSON.parse(readFileSync(file, "utf8")));
+}
+
+/**
+ * Read the rows of main's costs; `unread` for a file of another shape than this run writes, which a change of the shape leaves behind on main until a push of it lands there.
+ *
+ * @param file - the file the newest green run of main kept
+ */
+export function mainCosts(file: string): readonly Row[] | "unread" {
+  try {
+    return readCosts(file).rows;
+  } catch {
+    return "unread";
+  }
 }
 
 /** Run `gh` and answer what it printed, or `undefined` when it failed. */
@@ -408,7 +439,7 @@ async function costsOnMain(): Promise<NonNullable<Compared["main"]>> {
   const fetched = await gh(["run", "download", id, "--name", ARTIFACT.name, "--dir", folder.path]);
   const file = join(folder.path, ARTIFACT.file);
 
-  return fetched !== undefined && existsSync(file) ? readCosts(file).rows : "unread";
+  return fetched !== undefined && existsSync(file) ? mainCosts(file) : "unread";
 }
 
 /** The value of a variable the workflow sets; the step fails by its name when it is not set. */
@@ -422,10 +453,10 @@ function required(name: string): string {
 if (import.meta.main) {
   const now = readCosts(required("FREE_PLAN_BUDGET_FILE"));
   const onPullRequest = required("GITHUB_EVENT_NAME") === "pull_request";
-  const { line, level, html } = budgetReport(onPullRequest ? { now, main: await costsOnMain() } : { now });
+  const { line, level, comment } = budgetReport(onPullRequest ? { now, main: await costsOnMain() } : { now });
   // The buffer holds the report: the job's summary takes it.
   await summary.write();
-  if (onPullRequest) writeFileSync(required("FREE_PLAN_BUDGET_COMMENT_FILE"), html);
+  if (onPullRequest) writeFileSync(required("FREE_PLAN_BUDGET_COMMENT_FILE"), comment);
 
   if (level !== undefined) ({ notice, warning, error })[level](line, { title: TITLE });
 }

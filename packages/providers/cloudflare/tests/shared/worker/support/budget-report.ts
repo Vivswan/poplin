@@ -32,6 +32,7 @@ function shown(line: CostLine): Table["rows"][number] {
     "Storage writes": line.puts,
     "Storage lists": line.lists,
     "Storage deletes": line.deletes,
+    "Web requests": line.web,
     "About ms": line.ms,
     Note: line.known ?? "",
   };

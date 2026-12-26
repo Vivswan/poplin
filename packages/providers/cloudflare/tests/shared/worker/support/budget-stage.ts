@@ -1,4 +1,4 @@
-// What one row of the budget table is measured on: an install with its seeds, then one request to an instance whose every call to the database and the bucket is counted.
+// What one row of the budget table is measured on: an install with its seeds, then one request to an instance whose every call to the database, the bucket, and the outside is counted.
 // The instance keeps its files and records where the row is placed: in the bucket and the database poplin made, or in a bucket and a database of the person's own, reached by `fetch`.
 
 import type { Api } from "@poplin/app/src/api/api";
@@ -11,13 +11,16 @@ import { emptyAccount, TOKEN } from "../../install/support/fake-install";
 import { ownMeasured } from "./budget-own";
 import { emptyTally, type Tally, talliedBindings } from "./call-tally";
 import type { Bindings } from "../../../../src/shared/worker/bindings";
-import { ADMIN, type ApiCalls, accessHeaders, ask, BINDINGS, cloudflareOf, installOf, instance, OWNER, type Published, page, publish, send, type TestFile, tokenOf, type Worker, type World, world } from "./install";
+import { ADMIN, type ApiCalls, accessHeaders, ask, BINDINGS, cloudflareOf, installOf, instance, NO_WEBSITE, OWNER, type Published, page, publish, send, type TestFile, tokenOf, type Worker, type World, world } from "./install";
 
 /** How long ago the login of a row's session began: past the minutes in which a page still writes the login's Activity line. */
 const LOGIN_AGE_MS = 3_600_000;
 
 /** How far the clock moves before a measured request to an instance that has answered one: past the minute a site request trusts the settings for, so the request reads them again. */
 const SETTINGS_LAPSE_MS = 61_000;
+
+/** Where the SDK sends its one question of what a form is sent as, which the runtime answers from memory, no request made. */
+const IN_MEMORY = "data:";
 
 /** What a row's seeds are made with. */
 export interface Stage {
@@ -48,6 +51,12 @@ export type Placed = "provider" | "own";
 
 /** The most files one request copies whole, by where the instance keeps them: as many as its store's share pays for beside its database, pinned by hand as `copiesPerCall` states it. */
 export const COPIED_WHOLE: Readonly<Record<Placed, number>> = { provider: 112, own: 9 };
+
+/** The stand-ins a measured instance reaches the outside through, every request counted. */
+export interface Through {
+  readonly cloudflare: Outside["cloudflare"];
+  readonly latest: Outside["latest"];
+}
 
 /** The instance a row's request is sent to, and the counted bindings every request to it carries. */
 export interface Measured {
@@ -81,6 +90,9 @@ export interface Budget {
 
   /** The removals from the bucket, up to a thousand keys each, which R2 bills nothing for; none when left out. */
   readonly deletes?: number;
+
+  /** The requests to the outside past the two services: Cloudflare's API, and the website with a release's files; none when left out. */
+  readonly web?: number;
 }
 
 /** What a person does that a row is part of, as the printed table groups its rows. */
@@ -248,6 +260,45 @@ async function answered(step: Step, measured: Measured): Promise<Answered> {
   return answer;
 }
 
+/** The address of what the SDK is about to send, as it names it. */
+function addressOf(input: string | URL | Request): string {
+  if (typeof input === "string") return input;
+
+  if (input instanceof URL) return input.href;
+
+  return input.url;
+}
+
+/** Whether what the SDK is about to send goes to the outside at all. */
+function outbound(input: string | URL | Request): boolean {
+  return !addressOf(input).startsWith(IN_MEMORY);
+}
+
+/** The stage's stand-ins with every request to the outside added to the tally under `web`: Cloudflare's API where the row gave it a stand-in, and the website, which answers no file unless the row set one. */
+function countedOutside(stage: Stage, tally: Tally): Through {
+  const { cloudflare, latest = NO_WEBSITE } = stage.outside;
+  const api: Outside["cloudflare"] =
+    cloudflare === undefined
+      ? undefined
+      : (input, init) => {
+          if (outbound(input)) tally.web += 1;
+
+          return cloudflare(input, init);
+        };
+
+  return {
+    cloudflare: api,
+    latest: {
+      ...latest,
+      fetch: (address, init) => {
+        tally.web += 1;
+
+        return latest.fetch(address, init);
+      },
+    },
+  };
+}
+
 /**
  * Measure one row on an install emptied before it.
  *
@@ -259,8 +310,9 @@ export async function costOf(row: BudgetRow, placed: Placed): Promise<Cost> {
   const step = await row.arrange(stage);
   const tally = emptyTally();
   const extra = { ...(stage.keptKey === undefined ? {} : { KEPT_KEY: stage.keptKey }), ...(stage.uploadKey === undefined ? {} : { UPLOAD_KEY: stage.uploadKey }), ...(stage.jobs === undefined ? {} : { JOBS: stage.jobs }) };
-  const provider: Measured = { worker: instance(stage.w, stage.outside.cloudflare, stage.outside.latest), bindings: { ...talliedBindings(tally), ...extra }, w: stage.w };
-  const measured = placed === "provider" ? provider : await ownMeasured(stage, tally, extra);
+  const through = countedOutside(stage, tally);
+  const provider: Measured = { worker: instance(stage.w, through.cloudflare, through.latest), bindings: { ...talliedBindings(tally), ...extra }, w: stage.w };
+  const measured = placed === "provider" ? provider : await ownMeasured(stage, tally, extra, through);
 
   if (row.start !== "new") {
     await get(measured, `${ADMIN}/api/whoami`);

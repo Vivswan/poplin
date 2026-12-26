@@ -18,12 +18,12 @@ const KNOWN: readonly Known[] = [
   // And once in each of the eight tests of sweep.test.ts that put the login back, and in the one test of start.test.ts that writes the key there.
   // And once wherever a release is uploaded: in the two tests of sweep.test.ts and the one of worker.test.ts, and in the three rows of request-budget.test.ts that take an update.
   // And once in each of the two cases of the test of sweep.test.ts that writes the guard rules anew after an update, where the run's carry makes the API rule.
-  // And once more in the row of request-budget.test.ts whose scheduled run takes an update, measured again on a bucket and a database of the person's own.
+  // And once more in each of the four rows of request-budget.test.ts measured again on a bucket and a database of the person's own that take an update or repair the login: the scheduled run, the two starts of an update, and the Domain screen's repair.
   {
     line:
       'console warning; message = Called .text() on an HTTP body which does not appear to be text. The body\'s Content-Type is "multipart/form-data; boundary=". ' +
       "The result will probably be corrupted. Consider checking the Content-Type header before interpreting entities as text.",
-    most: 22,
+    most: 25,
   },
 
   // A job that is stopped is terminated in the middle of a step, which the Workflow's local simulation logs as its engine aborting: up to twice for each of the two instances the one test of tests/shared/jobs/workflow.test.ts that cancels a copy ends,

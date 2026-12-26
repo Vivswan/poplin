@@ -6,8 +6,7 @@
 //   the bucket calls of a request          Workers: the subrequests of one invocation to Cloudflare's own services
 //   the bucket reads of a page view        the same
 //   every call of a run                    the same, for its database queries and its bucket calls together
-//   the outside calls of a request or a run on a database or a bucket of one's own
-//                                          Workers: the subrequests of one invocation to anything but Cloudflare's own services, the two together
+//   the outside calls of a request or a run   Workers: the subrequests of one invocation to anything but Cloudflare's own services: its requests to Cloudflare's API and the website, and on a database or a bucket of one's own their calls too
 //   the rows read, the rows written        D1: the rows of a day
 //
 // The budget test holds every action under them (tests/shared/worker/request-budget.test.ts), and the job's report shows both limits of each (scripts/free-plan-budget.ts).
