@@ -197,12 +197,13 @@ export interface ShownSite extends SettingsAndSite {
 /** Which sites a sweep is due to act on: the live ones whose expiry is at or before a moment, or the ones that went to the trash at or before a moment. */
 export type DueSites = { readonly expiredBy: number } | { readonly trashedBy: number };
 
-/** What a scheduled run starts from, as one read gave it; each is `undefined` where its own read gives that. */
+/** What a scheduled run starts from, as one read gave it; each is `undefined` where its own read gives that, and `pieces` holds the start each piece last ran for, by name, with no entry for one that never ran. */
 export interface SweepStart {
   readonly updateCheck: UpdateCheck | undefined;
   readonly settings: SettingValues | undefined;
   readonly place: SweepPlace | undefined;
   readonly domainCheck: RememberedCheck | undefined;
+  readonly pieces: ReadonlyMap<string, number>;
 }
 
 /** What a site is made with beside its record: what its first version holds, and the site it is a copy of. */
@@ -380,6 +381,7 @@ export interface LoginRoom {
 export type LoginDecision = { readonly by: Login; readonly at: number } & (
   | { readonly state: "denied" }
   | {
+      /** The decision, allowed, with what the login gets below. */
       readonly state: "allowed";
 
       /** Whether the computer becomes a publisher whatever it asked to be. Left out, it becomes what it asked: a decision never gives more. */
@@ -925,8 +927,16 @@ export interface Database {
   /** Where the scheduled sweep's walk stopped: `undefined` before a run kept a place, once a walk ended, and for a kept place no walk can go on from. */
   readSweepPlace(): Promise<SweepPlace | undefined>;
 
-  /** Read what a scheduled run starts from, in one step: the last asking for a newer version, the settings, where the walk stopped, and the last check or repair of the domain with what waits under it. */
+  /** Read what a scheduled run starts from, in one step: the last asking for a newer version, the settings, where the walk stopped, the last check or repair of the domain with what waits under it, and the start each piece last ran for. */
   readSweepStart(): Promise<SweepStart>;
+
+  /**
+   * Keep the start a piece of a scheduled run ran for, where it is later than the one kept before: one row written.
+   *
+   * @param piece - the piece, by the name the run keeps it under
+   * @param since - the moment of the start the piece ran for, a UTC day's first moment or an update's
+   */
+  keepStartPiece(piece: string, since: number): Promise<void>;
 
   /** Keep where the scheduled sweep's walk stopped, in place of what was kept; `undefined` forgets it, for a walk that ended. */
   keepSweepPlace(place: SweepPlace | undefined): Promise<void>;

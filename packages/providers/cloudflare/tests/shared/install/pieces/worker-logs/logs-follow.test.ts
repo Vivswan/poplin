@@ -20,14 +20,35 @@ const PATH = "/accounts/account-a/workers/scripts/poplin/script-settings";
 const KEPT = (asked: Asked): Response | undefined => (asked.path === PATH ? reply({ observability: { enabled: true, logs: { enabled: true, invocation_logs: false } } }) : undefined);
 
 describe("createLogsFollow", () => {
-  // Drift: the sweep counts a writing of the logs by this pin. A push that sent more would run a scheduled invocation past its allowance.
-  test("a setting that keeps no logs is written in the pinned calls, each sent with the key, and on the run that begins a day one Cloudflare already holds sends a read alone", async () => {
+  // Drift: the sweep counts a writing of the logs by this pin, one request of it for a read answered busy once. A push that sent more would run a scheduled invocation past its allowance.
+  test("a setting that keeps no logs is written in one call under the pinned count, each sent with the key, and on the run that begins a day one Cloudflare already holds sends a read alone", async () => {
     await withFake(KEPT, async (connection, asked) => {
       const follow = createLogsFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), WORKER, "where it differs");
 
       expect([follow.holdsKey(), await follow.push(false), asked.map((entry) => `${entry.method} ${entry.path} ${entry.key}`)]).toEqual([true, { ok: true }, [`GET ${PATH} Bearer ${KEY}`, `PATCH ${PATH} Bearer ${KEY}`]]);
-      expect(asked).toHaveLength(LOGS_PUSH_CALLS);
-      expect([await follow.push(true), asked.length]).toEqual([{ ok: true }, LOGS_PUSH_CALLS + 1]);
+      expect(asked).toHaveLength(LOGS_PUSH_CALLS - 1);
+      expect([await follow.push(true), asked.length]).toEqual([{ ok: true }, LOGS_PUSH_CALLS]);
+    });
+  });
+
+  // Drift: Cloudflare answers a read busy now and then, and the SDK sends it again. The day's run, held to two requests, stopped before its write; a person's change, held to the same, reached Cloudflare at the next day's repair.
+  test("a read answered busy once is read again and the write still goes: inside the count on the run that begins a day, and after a change, which is held to no count", async () => {
+    const busyOnce = (): ((asked: Asked) => Response | undefined) => {
+      let reads = 0;
+
+      return (asked) => (asked.method === "GET" && reads++ === 0 ? refusal(503, 1, `Service unavailable ${KEY}`, { "retry-after-ms": "1" }) : KEPT(asked));
+    };
+    const sent = (asked: readonly Asked[]): string[] => asked.map((entry) => entry.method);
+
+    await withFake(busyOnce(), async (connection, asked) => {
+      const pushed = await createLogsFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), WORKER, "where it differs").push(false);
+
+      expect([pushed, sent(asked), asked.length <= LOGS_PUSH_CALLS]).toEqual([{ ok: true }, ["GET", "GET", "PATCH"], true]);
+    });
+    await withFake(busyOnce(), async (connection, asked) => {
+      const pushed = await createLogsFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), WORKER, "every time").push(false);
+
+      expect([pushed, sent(asked)]).toEqual([{ ok: true }, ["GET", "GET", "PATCH"]]);
     });
   });
 
@@ -41,7 +62,7 @@ describe("createLogsFollow", () => {
       expect<unknown>([pushed, written, asked.length]).toEqual([
         [{ ok: true }, { ok: true }],
         [{ observability: { enabled: false, head_sampling_rate: 1, logs: { enabled: false, invocation_logs: false } } }, { observability: { enabled: true, head_sampling_rate: 1, logs: { enabled: true, invocation_logs: false } } }],
-        2 * LOGS_PUSH_CALLS,
+        2 * (LOGS_PUSH_CALLS - 1),
       ]);
     });
   });

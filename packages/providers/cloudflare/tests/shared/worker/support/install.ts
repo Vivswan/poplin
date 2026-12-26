@@ -167,10 +167,10 @@ function following(send: Outside["latest"]["fetch"]): Outside["latest"]["fetch"]
  * @param bucket - what answers a bucket of the person's own; left out, the runtime's own fetch, which the tests' runtime refuses
  * @param database - what answers a database of the person's own; left out, the same
  */
-export function instance(from: World, cloudflare?: Outside["cloudflare"], latest: Outside["latest"] = NO_WEBSITE, bucket?: Outside["bucket"], database?: Outside["database"]): Worker {
+export function instance(from: World, cloudflare?: Outside["cloudflare"], latest: Outside["latest"] = NO_WEBSITE, bucket?: Outside["bucket"], database?: Outside["database"], fetch: Outside["fetch"] = from.certs.fetch): Worker {
   const unasked: NonNullable<Outside["cloudflare"]> = async () => Promise.reject(new Error("the test asked Cloudflare and gave it no stand-in"));
 
-  return createWorker({ now: () => from.clock.now, fetch: from.certs.fetch, cloudflare: cloudflare ?? unasked, latest: { ...latest, fetch: following(latest.fetch) }, bucket, database });
+  return createWorker({ now: () => from.clock.now, fetch, cloudflare: cloudflare ?? unasked, latest: { ...latest, fetch: following(latest.fetch) }, bucket, database });
 }
 
 export async function ask(worker: Worker, url: string, init: RequestInit = {}, bindings: Bindings = BINDINGS): Promise<Response> {
@@ -417,7 +417,12 @@ export async function awayFromMinuteEnd(): Promise<void> {
 export function shortPages(bucket: R2Bucket): R2Bucket {
   return new Proxy(bucket, {
     get(inner, name) {
-      if (name !== "list") return Reflect.get(inner, name, inner);
+      // Every other method runs on the bucket itself: the runtime refuses one of its own objects called on a proxy.
+      if (name !== "list") {
+        const member: unknown = Reflect.get(inner, name, inner);
+
+        return typeof member === "function" ? member.bind(inner) : member;
+      }
 
       return (options: R2ListOptions): Promise<R2Objects> => inner.list({ ...options, limit: 1 });
     },

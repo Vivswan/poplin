@@ -405,7 +405,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/people/add", { login: "second@example.com" }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0, web: 6 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 5 },
   },
   {
     group,
@@ -420,7 +420,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/people/remove", { login: "second@example.com" }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0, web: 6 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 5 },
   },
   {
     group,
@@ -643,7 +643,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/settings", { texts: { outside_pages: "allowed", search_engines_allowed: "on" } }, session);
     },
     status: 200,
-    budget: { queries: 5, reads: 0, writes: 0, web: 4 },
+    budget: { queries: 5, reads: 0, writes: 0, web: 3 },
   },
   {
     group,
@@ -657,7 +657,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/settings/sign-everyone-out", {}, session);
     },
     status: 200,
-    budget: { queries: 2, reads: 0, writes: 0, web: 3 },
+    budget: { queries: 2, reads: 0, writes: 0, web: 2 },
   },
   {
     group,
@@ -686,7 +686,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/domain/check", { token: TOKEN }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0, web: 18 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 16 },
   },
   {
     group,
@@ -701,7 +701,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/domain/check", { unasked: true }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0, web: 17 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 15 },
   },
   {
     group,
@@ -715,8 +715,8 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
       return (measured) => post(measured, "/data/domain/repair", { token: TOKEN }, session);
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0, web: 47 },
-    known: "a repair puts the whole login back in one request, up to 47 requests to Cloudflare, past the outside's 40: the calls the day's first run makes too, tracked with it as task 48",
+    budget: { queries: 4, reads: 0, writes: 0, web: 44 },
+    known: "a repair puts the whole login back in one request, up to 44 requests to Cloudflare, past the outside's 40: a request is not sized as a scheduled run's pieces are, tracked as task 48",
   },
   {
     group,

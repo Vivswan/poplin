@@ -52,6 +52,7 @@ const WORDS = {
   r2Only: "keeps its files in the bucket poplin makes alone: a bucket of your own needs a newer release",
   token: "Cloudflare refused the account token",
   silent: "no answer from Cloudflare. The release may be deployed: rerun this command",
+  room: "too few requests were left for the upload and its schedule, so nothing was uploaded. Rerun this command",
   part: "the Worker's bindings were read incompletely. Rerun this command",
   load: "Cloudflare refused the release's code: it fails at startup. The install still runs its previous version",
   schedule: "Cloudflare refused it. The install sets it on its next update",
@@ -174,7 +175,7 @@ async function uploaded(asked: Asked, release: Release, from: string): Promise<E
 
   if (put.refusal === "version_refused") return { state: "unplaced", rows: [workerRow("fail", `${change}: ${put.load ? WORDS.load : `refused with status ${put.status}`}`)] };
 
-  const why = { no_key: WORDS.token, key_refused: WORDS.token, unreachable: WORDS.silent, unread: WORDS.part }[put.refusal];
+  const why = { no_key: WORDS.token, key_refused: WORDS.token, unreachable: WORDS.silent, unread: WORDS.part, no_room: WORDS.room }[put.refusal];
 
   return { state: "unplaced", rows: [workerRow("fail", `${change}: ${why}`)] };
 }

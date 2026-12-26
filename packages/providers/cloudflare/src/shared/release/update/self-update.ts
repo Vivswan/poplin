@@ -6,6 +6,10 @@
 //   4  Cloudflare's API         the Worker's bindings, read as the last thing before the upload, so one added meanwhile is kept
 //   5  Cloudflare's API         one upload, whole or not at all; then the schedule, only when the release's differs
 //
+// The calls to Cloudflare's API are `UPDATE_API_CALLS` at most, one read sent again counted: the one past them is refused before it is sent, and the update answers `release_refused` about `no_room`,
+// so a start by the install is taken back and tried the next day. The upload itself goes only where the calls left cover it and the schedule's write where the release's differs: refused for the count, it was never sent,
+// nothing reads it as one that may have been taken, and no new code runs on an old schedule. An update a person asks for runs on the key as it is, held to no run's count.
+//
 // Steps 1 to 3 change nothing: `ready` runs them, and what it answers runs steps 4 and 5.
 // The upload states which version it came from, so the code it puts in place knows the version it can go back to. Going back is the same five steps, to that version.
 // Where releases are read from is fixed when the Worker is built: no variable and no setting of a running install moves it.
@@ -17,7 +21,7 @@ import { type Refused, refuse } from "@poplin/core/src/actions/records";
 import type { SelfUpdate } from "@poplin/core/src/actions/start-update";
 import { OWN_SCHEMA } from "@poplin/core/src/database/open";
 import { projectReleases, type ReleaseSource } from "../publish/release-source";
-import type { KeptKey } from "../../install/key/kept-key";
+import { boundedKey, type KeptKey, type Sent } from "../../install/key/kept-key";
 import { checkedBundle, type Reach } from "./bundle-files";
 import { openUpload, readLastUpdate, type Upload } from "./upload";
 
@@ -29,6 +33,15 @@ const LOAD = "code";
 
 /** How long the project's website may take to say which releases are published, in milliseconds, where the reader names no time itself. */
 const ANSWER_WITHIN = 60_000;
+
+/** What `release_refused` is about for an update that sent its count of requests to Cloudflare before it was through. */
+const NO_ROOM = "no_room";
+
+/**
+ * The requests one update sends to Cloudflare's API at most, and stops at: the schedule read with the key, one of the two reads again where Cloudflare answered busy once, the bindings read, the upload,
+ * and the schedule written where the release's differs.
+ */
+export const UPDATE_API_CALLS = 5;
 
 /** What the update is made from. */
 interface Parts {
@@ -88,6 +101,8 @@ async function sent(upload: Upload, ...sending: Parameters<Upload["put"]>): Retu
 
   if (answer.refusal === "needs_hand" || answer.refusal === "no_own_database" || answer.refusal === "no_own_bucket") return refuse("release_refused", answer.refusal);
 
+  if (answer.refusal === "no_room") return refuse("release_refused", NO_ROOM);
+
   if (answer.refusal === "unread") return refuse("release_refused", HOST);
 
   if (answer.refusal !== "version_refused") return keyRefusal(answer);
@@ -111,15 +126,23 @@ export function createSelfUpdate(parts: Parts): SelfUpdate {
       const picked = await published(releases, wanted, parts.version);
       if (!picked.ok) return picked;
 
-      const upload = await openUpload(parts.key, parts.worker);
-      if (!upload.ok) return keyRefusal(upload);
+      // A start by the install is held to the scheduled run's count; a person's is not.
+      const counted: Sent = { calls: 0, stopped: false };
+      const key = parts.key !== undefined && wanted.automatic ? boundedKey(parts.key, UPDATE_API_CALLS, counted) : parts.key;
+      const upload = await openUpload(key, parts.worker, { by: "update" }, (calls) => !wanted.automatic || counted.calls + calls <= UPDATE_API_CALLS);
+      if (!upload.ok) return counted.stopped ? refuse("release_refused", NO_ROOM) : keyRefusal(upload);
 
       const checked = await checkedBundle(reach, picked.version, picked.pin);
       if (!checked.ok) return refuse("release_refused", checked.why);
 
       const update = { from: parts.version, to: picked.version, schema: OWN_SCHEMA, at: parts.now() };
+      const put = async (): ReturnType<Ready["put"]> => {
+        const answer = await sent(upload.value, checked.bundle, update, await parts.logsKept());
 
-      return { ok: true, version: picked.version, put: async () => sent(upload.value, checked.bundle, update, await parts.logsKept()) };
+        return !answer.ok && counted.stopped ? refuse("release_refused", NO_ROOM) : answer;
+      };
+
+      return { ok: true, version: picked.version, put };
     },
   };
 }

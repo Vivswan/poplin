@@ -68,7 +68,7 @@ function writes(asked: readonly Asked[]): string[] {
 const DOWN = (): Response => refusal(503, 1, `Service unavailable ${KEY}`, { "retry-after-ms": "1" });
 
 function followOf(connection: { readonly baseUrl?: string | undefined }): RulesFollow {
-  return createRulesFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), { accountId: ACCOUNT, layout: LAYOUT });
+  return createRulesFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), { accountId: ACCOUNT, layout: LAYOUT }, "run");
 }
 
 describe("createRulesFollow", () => {
@@ -88,7 +88,7 @@ describe("createRulesFollow", () => {
   // A try that wrote nothing and did not say so would never let the change stop waiting; one that said so after a write would end the waiting on a read made before it.
   test("settings the rules already hold are written nowhere, and the try says that they stood", async () => {
     await withFake(zone({}), async (connection, asked) => {
-      expect([await followOf(connection).push({ outside_pages: "blocked", search_engines_allowed: false }), writes(asked), asked.length]).toEqual([{ ok: true, rules: "stood" }, [], 3]);
+      expect([await followOf(connection).push({ outside_pages: "blocked", search_engines_allowed: false }), writes(asked), asked.length]).toEqual([{ ok: true, rules: "stood" }, [], 2]);
     });
   });
 
@@ -100,6 +100,26 @@ describe("createRulesFollow", () => {
 
       expect([pushed, writes(asked)]).toEqual([{ ok: true, rules: "written" }, [`POST ${PATHS.rules}`]]);
       expect(made?.body).toMatchObject({ ref: INSTALL_OBJECTS.apiRef, expression: apiExpression(LAYOUT), action: "block" });
+    });
+  });
+
+  // Drift: Cloudflare answers a read busy now and then, and the SDK sends it again. A try held to five requests stopped before its third rule after one such read; and the count, meant for the scheduled run, held a person's change too.
+  test("a zones list answered busy once is read again, and the run's try still writes all three rules in exactly its count; a person's try, answered busy twice, reads a third time and writes them all", async () => {
+    const busy = (times: number): ((asked: Asked) => Response) => {
+      let left = times;
+
+      return (asked) => (left-- > 0 ? DOWN() : page(asked, ZONES));
+    };
+    const missingApi = (): Response => reply({ ...HELD, rules: HELD.rules.filter((rule) => rule.id !== API_RULE.id) });
+    const changed = { outside_pages: "allowed", search_engines_allowed: true } as const;
+
+    await withFake(zone({ zones: busy(1), phase: missingApi }), async (connection, asked) => {
+      expect([await followOf(connection).push(changed), writes(asked).length, asked.length]).toEqual([{ ok: true, rules: "written" }, 3, RULES_PUSH_CALLS]);
+    });
+    await withFake(zone({ zones: busy(2), phase: missingApi }), async (connection, asked) => {
+      const person = createRulesFollow(readKeptKey(KEY, { baseUrl: connection.baseUrl }), { accountId: ACCOUNT, layout: LAYOUT }, "person");
+
+      expect([await person.push(changed), writes(asked).length, asked.length > RULES_PUSH_CALLS]).toEqual([{ ok: true, rules: "written" }, 3, true]);
     });
   });
 

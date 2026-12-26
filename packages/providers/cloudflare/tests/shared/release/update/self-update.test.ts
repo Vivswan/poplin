@@ -8,7 +8,7 @@ import { homepage } from "../../../../../../cli/package.json";
 import { bundleManifest, MAP_FILE, MODULE_FILE } from "../../../../src/shared/release/publish/bundle-manifest";
 import { bundleAddress, MANIFEST_FILE } from "../../../../src/shared/release/publish/release-source";
 import { readKeptKey } from "../../../../src/shared/install/key/kept-key";
-import { createSelfUpdate } from "../../../../src/shared/release/update/self-update";
+import { createSelfUpdate, UPDATE_API_CALLS } from "../../../../src/shared/release/update/self-update";
 import { refusal, reply } from "../../install/support/replies";
 
 /** A key in the form the reader takes, and nothing like one Cloudflare makes. */
@@ -108,7 +108,7 @@ interface Meets {
   script: { bindings: readonly { readonly name: string; readonly type: string }[]; crons: string[]; observability: unknown };
 
   /** What the API answers one call with, in place of its own answer: a response, or `"down"` for no answer at all. */
-  api: Partial<Record<string, (() => Response) | "down">>;
+  api: Partial<Record<string, (() => Response | undefined) | "down">>;
 
   /** The secret the Worker holds. */
   secret: unknown;
@@ -216,7 +216,8 @@ function apiOf(meets: Meets, calls: string[], uploads: Uploaded[]): (input: stri
     const instead = meets.api[call];
     if (instead === "down") throw new Error(`the connection of ${KEY} was cut`);
 
-    return instead === undefined ? answered(meets, call, request, uploads) : instead();
+    // An answer in place of the account's, or the account's own where the one in place has none left to give.
+    return (instead === undefined ? undefined : instead()) ?? answered(meets, call, request, uploads);
   };
 }
 
@@ -240,6 +241,19 @@ async function taken(meets: Meets, wanted: { readonly version: string; readonly 
 
 /** A refusal of the API whose message repeats the key. */
 const refuses = (status: number, code: number) => (): Response => refusal(status, code, `no entry for ${KEY}`);
+
+/** One busy answer, with the wait the SDK reads before it sends the call again, and the account's own answer from then on. */
+function busyOnce(): () => Response | undefined {
+  let sent = false;
+
+  return () => {
+    if (sent) return undefined;
+
+    sent = true;
+
+    return refusal(503, 1, `Service unavailable ${KEY}`, { "retry-after-ms": "1" });
+  };
+}
 
 /** The same bytes with the last one changed. */
 function changed(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
@@ -498,6 +512,40 @@ describe("an update the install takes by itself", () => {
       crons: ["0 * * * *"],
     });
     expect(outcome.left).not.toContain(KEY);
+  });
+
+  // Drift: Cloudflare answers a read busy now and then, and the SDK sends it again. An update held to four requests had the schedule's write past its count after one such read: the new code ran on the old schedule.
+  test("a schedule read answered busy once is read again, and the update is taken with its schedule set, inside the count", async () => {
+    const meets = await meeting();
+    meets.api[READ_CRONS] = busyOnce();
+    meets.script.crons = ["0 * * * *"];
+    const outcome = await taken(meets, { version: "latest", automatic: true });
+
+    expect<unknown>({ put: outcome.put, calls: outcome.calls, crons: meets.script.crons, inside: outcome.calls.length <= UPDATE_API_CALLS }).toEqual({
+      put: { ok: true },
+      calls: [READ_CRONS, READ_CRONS, READ_BINDINGS, UPLOAD, SET_CRONS],
+      crons: ["*/15 * * * *"],
+      inside: true,
+    });
+  });
+
+  // Drift: an upload sent with no request left for the schedule's write put the new code in place on the old schedule, and said so in a word nothing acted on; and the count, meant for the scheduled run, refused a person's update too.
+  test("two reads answered busy once each: a start by the install is refused before the upload where the cron list differs, uploads where it is the same, and a person's update is held to no count", async () => {
+    const outcomes: unknown[] = [];
+    for (const [crons, automatic] of [[["0 * * * *"], true], [["*/15 * * * *"], true], [["0 * * * *"], false]] as const) {
+      const meets = await meeting();
+      meets.api[READ_CRONS] = busyOnce();
+      meets.api[READ_BINDINGS] = busyOnce();
+      meets.script.crons = [...crons];
+      const outcome = await taken(meets, { version: "latest", automatic });
+      outcomes.push({ put: outcome.put, calls: outcome.calls, uploads: outcome.uploads.length, crons: meets.script.crons });
+    }
+
+    expect(outcomes).toEqual([
+      { put: { ok: false, code: "release_refused", about: "no_room" }, calls: [READ_CRONS, READ_CRONS, READ_BINDINGS, READ_BINDINGS], uploads: 0, crons: ["0 * * * *"] },
+      { put: { ok: true }, calls: [READ_CRONS, READ_CRONS, READ_BINDINGS, READ_BINDINGS, UPLOAD], uploads: 1, crons: ["*/15 * * * *"] },
+      { put: { ok: true }, calls: [READ_CRONS, READ_CRONS, READ_BINDINGS, READ_BINDINGS, UPLOAD, SET_CRONS], uploads: 1, crons: ["*/15 * * * *"] },
+    ]);
   });
 
   // Drift: the cron list is no part of an upload. A release that changes it must set it, and one that does not must not write it on every update.

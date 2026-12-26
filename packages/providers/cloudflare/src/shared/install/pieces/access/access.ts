@@ -11,7 +11,7 @@ import type { Hostname } from "@poplin/core/src/names/hostname";
 import { BaseApplications } from "cloudflare/resources/zero-trust/access/applications/applications";
 import { BasePolicies } from "cloudflare/resources/zero-trust/access/policies";
 import { BaseOrganizations } from "cloudflare/resources/zero-trust/organizations/organizations";
-import { type CloudflareFailure, type CloudflareResult, type Connection, callCloudflare } from "../../client";
+import { type CloudflareFailure, type CloudflareResult, type Connection, callCloudflare, everyItem } from "../../client";
 import { INSTALL_OBJECTS } from "../../install-objects";
 import { applySteps, type Mode, reportOf, type Synced } from "../../sync";
 
@@ -239,24 +239,39 @@ export function isAccessOff(failure: CloudflareFailure): boolean {
   return failure.failure === "refused" && failure.errors.some((error) => error.message.includes(ACCESS_NOT_ENABLED));
 }
 
+/** The audience tag an application's answer carries, as Cloudflare answers a write of it; `undefined` where it carries none. */
+function audienceIn(application: unknown): string | undefined {
+  const aud: unknown = typeof application === "object" && application !== null && "aud" in application ? application.aud : undefined;
+
+  return typeof aud === "string" ? aud : undefined;
+}
+
+/** The audience tag of poplin's guarded application, from the account's applications listed; `undefined` where the account has no such application or Cloudflare names no tag for it. */
+async function audienceOf(connection: Connection, accountId: string): Promise<CloudflareResult<string | undefined>> {
+  const applications = await callCloudflare(connection, async (api) => everyItem(await new BaseApplications(api).list({ account_id: accountId })));
+  if (!applications.ok) return applications;
+
+  return { ok: true, value: applications.value.find((candidate) => candidate.name === APPLICATION_NAME)?.aud };
+}
+
 /**
  * Read what the Worker checks a login's token against: the team's domain and the audience tag of poplin's guarded application.
  *
+ * @param audience - the application's tag where the caller holds it, as a sync that just wrote or found the application does; left out, the applications are listed for it
  * @returns the two texts, or `undefined` while the account has no such application or Cloudflare names no team or no tag for it
  */
-export async function readLoginFacts(connection: Connection, accountId: string): Promise<CloudflareResult<LoginFacts | undefined>> {
-  const applications = await callCloudflare(connection, (api) => Array.fromAsync(new BaseApplications(api).list({ account_id: accountId })));
-  if (!applications.ok) return applications;
+export async function readLoginFacts(connection: Connection, accountId: string, audience?: string): Promise<CloudflareResult<LoginFacts | undefined>> {
+  const tag = audience === undefined ? await audienceOf(connection, accountId) : { ok: true as const, value: audience };
+  if (!tag.ok) return tag;
 
-  const audience = applications.value.find((candidate) => candidate.name === APPLICATION_NAME)?.aud;
-  if (audience === undefined) return { ok: true, value: undefined };
+  if (tag.value === undefined) return { ok: true, value: undefined };
 
   const team = await callCloudflare(connection, (api) => new BaseOrganizations(api).list({ account_id: accountId }));
   if (!team.ok) return team;
 
   const teamDomain = team.value.auth_domain;
 
-  return { ok: true, value: teamDomain === undefined ? undefined : { teamDomain, audience } };
+  return { ok: true, value: teamDomain === undefined ? undefined : { teamDomain, audience: tag.value } };
 }
 
 /**
@@ -268,7 +283,7 @@ export async function readLoginFacts(connection: Connection, accountId: string):
  * @returns `true` once Cloudflare took the policy with exactly these emails, and `false` on an account with no such policy, where nothing is written
  */
 export async function writeLogins(connection: Connection, accountId: string, users: readonly string[]): Promise<CloudflareResult<boolean>> {
-  const policies = await callCloudflare(connection, (api) => Array.fromAsync(new BasePolicies(api).list({ account_id: accountId })));
+  const policies = await callCloudflare(connection, async (api) => everyItem(await new BasePolicies(api).list({ account_id: accountId })));
   if (!policies.ok) return policies;
 
   const held = policies.value.find((candidate) => candidate.name === POLICY_NAME);
@@ -286,7 +301,7 @@ export async function writeLogins(connection: Connection, accountId: string, use
  * @returns `true` once Access took the request, and `false` on an account with no such application, where nothing is asked
  */
 export async function revokeLogins(connection: Connection, accountId: string): Promise<CloudflareResult<boolean>> {
-  const applications = await callCloudflare(connection, (api) => Array.fromAsync(new BaseApplications(api).list({ account_id: accountId })));
+  const applications = await callCloudflare(connection, async (api) => everyItem(await new BaseApplications(api).list({ account_id: accountId })));
   if (!applications.ok) return applications;
 
   const id = applications.value.find((candidate) => candidate.name === APPLICATION_NAME)?.id;
@@ -297,17 +312,20 @@ export async function revokeLogins(connection: Connection, accountId: string): P
   return revoked.ok ? { ok: true, value: true } : revoked;
 }
 
+/** What a sync of Access came to, with the audience tag of poplin's guarded application as the account has it after the sync: what the Worker checks a login's token against, with no second listing. */
+export type SyncedAccess = Synced & { readonly audience?: string | undefined };
+
 /**
  * Make the account's Access match an install's login.
  *
  * @param mode - `plan` reads the policies and applications and sends no change
- * @returns what was created, changed, and left; an application is linked to the policy the same run made
+ * @returns what was created, changed, and left, and the guarded application's audience tag; an application is linked to the policy the same run made
  */
-export async function syncAccess(connection: Connection, accountId: string, desired: DesiredAccess, mode: Mode): Promise<Synced> {
-  const policies = await callCloudflare(connection, (api) => Array.fromAsync(new BasePolicies(api).list({ account_id: accountId })));
+export async function syncAccess(connection: Connection, accountId: string, desired: DesiredAccess, mode: Mode): Promise<SyncedAccess> {
+  const policies = await callCloudflare(connection, async (api) => everyItem(await new BasePolicies(api).list({ account_id: accountId })));
   if (!policies.ok) return { ...policies, report: reportOf([]) };
 
-  const applications = await callCloudflare(connection, (api) => Array.fromAsync(new BaseApplications(api).list({ account_id: accountId })));
+  const applications = await callCloudflare(connection, async (api) => everyItem(await new BaseApplications(api).list({ account_id: accountId })));
   if (!applications.ok) return { ...applications, report: reportOf([]) };
 
   const current = {
@@ -315,8 +333,9 @@ export async function syncAccess(connection: Connection, accountId: string, desi
     applications: applications.value.map((application) => ({ ...application, id: application.id ?? "" })),
   };
   const made = new Map<string, string>();
+  let audience = current.applications.find((application) => application.name === APPLICATION_NAME)?.aud;
 
-  return applySteps(planAccess(desired, current), async (step): Promise<CloudflareResult<unknown>> => {
+  const synced = await applySteps(planAccess(desired, current), async (step): Promise<CloudflareResult<unknown>> => {
     if ("include" in step) {
       const body = policyBody(accountId, step);
       const policy = await callCloudflare(connection, (api) =>
@@ -338,8 +357,13 @@ export async function syncAccess(connection: Connection, accountId: string, desi
       ...sentMethods(step.methods, current.applications.find((application) => application.name === step.subject)),
     };
 
-    return callCloudflare(connection, (api) =>
+    const application = await callCloudflare(connection, (api) =>
       step.kind === "create" ? new BaseApplications(api).create(body) : new BaseApplications(api).update(step.id, body),
     );
+    if (application.ok && step.subject === APPLICATION_NAME) audience = audienceIn(application.value);
+
+    return application;
   }, mode);
+
+  return { ...synced, audience };
 }

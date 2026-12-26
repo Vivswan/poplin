@@ -484,7 +484,7 @@ export const API_ROWS: readonly BudgetRow[] = [
       return (measured) => apiOf(measured, token).config.$patch({ query: {}, json: { outside_pages: "allowed" } });
     },
     status: 200,
-    budget: { queries: 4, reads: 0, writes: 0, web: 4 },
+    budget: { queries: 4, reads: 0, writes: 0, web: 3 },
   },
   {
     group,
@@ -498,7 +498,7 @@ export const API_ROWS: readonly BudgetRow[] = [
       return (measured) => apiOf(measured, token).sessions.$delete({ query: {} });
     },
     status: 200,
-    budget: { queries: 2, reads: 0, writes: 0, web: 3 },
+    budget: { queries: 2, reads: 0, writes: 0, web: 2 },
   },
   {
     group,

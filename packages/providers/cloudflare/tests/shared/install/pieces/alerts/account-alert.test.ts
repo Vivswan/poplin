@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { readKeptKey } from "../../../../../src/shared/install/key/kept-key";
-import { type AccountAlert, keepAlerts, planAlert, syncAlert } from "../../../../../src/shared/install/pieces/alerts/account-alert";
+import { type AccountAlert, ALERT_CALLS, keepAlerts, planAlert, syncAlert } from "../../../../../src/shared/install/pieces/alerts/account-alert";
 import { BUDGET_ALERT } from "../../../../../src/shared/install/pieces/alerts/budget-alert";
 import { CERTIFICATE_ALERT } from "../../../../../src/with-domain/pieces/alerts/certificate-alert";
 import { withFake } from "../../support/fake-cloudflare";
@@ -133,7 +133,7 @@ describe("keepAlerts", () => {
       const key = readKeptKey(KEY, { baseUrl: connection.baseUrl });
       const both = [BUDGET_ALERT, CERTIFICATE_ALERT];
 
-      expect([await keepAlerts(key, "account-a", both, [EMAIL]), await keepAlerts(key, "account-a", both, [EMAIL]), await keepAlerts(key, "account-a", [BUDGET_ALERT], [EMAIL])]).toEqual([
+      expect([await keepAlerts(key, "account-a", both, [EMAIL], "run"), await keepAlerts(key, "account-a", both, [EMAIL], "run"), await keepAlerts(key, "account-a", [BUDGET_ALERT], [EMAIL], "run")]).toEqual([
         { wrote: [BUDGET_ALERT.name, CERTIFICATE_ALERT.name] },
         { wrote: [] },
         { wrote: [] },
@@ -146,7 +146,7 @@ describe("keepAlerts", () => {
 
       const before = asked.length;
 
-      expect([await keepAlerts(undefined, "account-a", both, [EMAIL]), asked.length - before]).toEqual([{ wrote: [], refusal: "no_key" }, 0]);
+      expect([await keepAlerts(undefined, "account-a", both, [EMAIL], "run"), asked.length - before]).toEqual([{ wrote: [], refusal: "no_key" }, 0]);
     });
   });
 
@@ -158,11 +158,43 @@ describe("keepAlerts", () => {
     await withFake(
       () => refusal(status, 10000, `Authentication error ${KEY}`),
       async (connection, asked) => {
-        const kept = await keepAlerts(readKeptKey(KEY, { baseUrl: connection.baseUrl }), "account-a", [BUDGET_ALERT, CERTIFICATE_ALERT], [EMAIL]);
+        const kept = await keepAlerts(readKeptKey(KEY, { baseUrl: connection.baseUrl }), "account-a", [BUDGET_ALERT, CERTIFICATE_ALERT], [EMAIL], "run");
 
         expect([kept, asked.map((entry) => entry.method), JSON.stringify(kept).includes(KEY)]).toEqual([ends, ["GET"], false]);
       },
     );
+  });
+
+  // Drift: Cloudflare answers a list busy now and then, and the SDK sends it again. A keeping held to three requests stopped before the second alert on an account that lacked both, and the run read the stop as no answer.
+  test("with both alerts missing, a list answered busy once is read again and both are made, inside the count; busy once more at the first making, the second is past the count, and the keeping says no_room with the first named", async () => {
+    const busy = (): Response => refusal(503, 1, `Service unavailable ${KEY}`, { "retry-after-ms": "1" });
+    const keeping = async (busyAt: readonly string[]): Promise<readonly [kept: unknown, sent: string[], made: unknown[]]> => {
+      const policies: Record<string, unknown>[] = [];
+      const account = holding(policies);
+      const left = [...busyAt];
+      const answer = (asked: Asked): Response => {
+        if (left[0] !== `${asked.method} ${(asked.body as { readonly name?: string } | undefined)?.name ?? ""}`) return account(asked);
+
+        left.shift();
+
+        return busy();
+      };
+      let kept: unknown;
+      let sent: string[] = [];
+
+      await withFake(answer, async (connection, asked) => {
+        kept = await keepAlerts(readKeptKey(KEY, { baseUrl: connection.baseUrl }), "account-a", [BUDGET_ALERT, CERTIFICATE_ALERT], [EMAIL], "run");
+        sent = asked.map((entry) => entry.method);
+      });
+
+      return [kept, sent, policies.map((policy) => policy.name)];
+    };
+
+    const once = await keeping(["GET "]);
+    const twice = await keeping(["GET ", `POST ${BUDGET_ALERT.name}`]);
+
+    expect([once, once[1].length <= ALERT_CALLS]).toEqual([[{ wrote: [BUDGET_ALERT.name, CERTIFICATE_ALERT.name] }, ["GET", "GET", "POST", "POST"], [BUDGET_ALERT.name, CERTIFICATE_ALERT.name]], true]);
+    expect(twice).toEqual([{ wrote: [BUDGET_ALERT.name], refusal: "no_room" }, ["GET", "GET", "POST", "POST"], [BUDGET_ALERT.name]]);
   });
 
   // Drift: the scheduled run tells Activity what was written. A keeping that stopped at the second alert and named nothing would leave the first alert it made out of Activity for good, since the next run finds it standing.
@@ -173,7 +205,7 @@ describe("keepAlerts", () => {
     await withFake(
       (asked) => ((asked.body as { readonly name?: string } | undefined)?.name === CERTIFICATE_ALERT.name ? refusal(403, 10000, "Authentication error") : account(asked)),
       async (connection) => {
-        const kept = await keepAlerts(readKeptKey(KEY, { baseUrl: connection.baseUrl }), "account-a", [BUDGET_ALERT, CERTIFICATE_ALERT], [EMAIL]);
+        const kept = await keepAlerts(readKeptKey(KEY, { baseUrl: connection.baseUrl }), "account-a", [BUDGET_ALERT, CERTIFICATE_ALERT], [EMAIL], "run");
 
         expect([kept, policies.map((policy) => policy.name)]).toEqual([{ wrote: [BUDGET_ALERT.name], refusal: "lacks_right" }, [BUDGET_ALERT.name]]);
       },

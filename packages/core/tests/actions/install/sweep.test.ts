@@ -6,7 +6,8 @@ import { listSites } from "../../../src/actions/sites/list";
 import { restoreSite } from "../../../src/actions/sites/restore";
 import { updateSite } from "../../../src/actions/sites/set";
 import { getSite } from "../../../src/actions/sites/show";
-import { sweepExpired } from "../../../src/actions/install/sweep";
+import { type PieceOutcome, runStartPieces, type StartPiece, sweepExpired } from "../../../src/actions/install/sweep";
+import type { CallCost } from "../../../src/records/call-budget";
 import { abandonPublish } from "../../../src/actions/publish/abandon-publish";
 import { beginPublish } from "../../../src/actions/publish/begin-publish";
 import { publishSite } from "../../../src/actions/publish/publish";
@@ -26,6 +27,12 @@ const ONE_REMOVAL = 15;
 
 /** A host that runs jobs by itself, and runs none: every copy it starts is left as its first call left it. */
 const SILENT_JOBS: Jobs = { background: true, start: async () => undefined, stop: async () => undefined };
+
+/** The outside's line, which the pieces of a run's start share with its steps. */
+const OUTSIDE = 40;
+
+/** What each piece of a start asks of the web, in this fixture's own counts: four pieces that together pass the pool, as a host's first pieces did, so the order and the room decide which run does which. */
+const PIECE_WEB = { update: 12, login: 31, logs: 4, rules: 12 } as const;
 
 /** Begin a publish of one four-byte page and send it; answers the upload's id. */
 async function staged(world: World, asked: object): Promise<string> {
@@ -59,6 +66,36 @@ function shortPages(world: World): void {
   spyOn(world.install.store, "list").mockImplementation((options) => list({ ...options, limit: 1 }));
 }
 
+/**
+ * One run's pieces over a pool of `OUTSIDE` requests, which `take` charges as it admits: a piece notes its name in `ran` and charges nothing itself, as a piece that counts its calls nowhere.
+ *
+ * @param starts - the moment of the day's start, and of the update's where one wants its pieces
+ * @param comesTo - what each piece comes to, by name; `done` where it names none
+ */
+function piecesOf(starts: { readonly day: number; readonly update?: number }, ran: string[], comesTo: Partial<Record<keyof typeof PIECE_WEB, PieceOutcome>> = {}): { readonly pieces: readonly StartPiece[]; readonly take: (cost: CallCost) => boolean } {
+  const spent = { web: 0 };
+  const piece = (name: keyof typeof PIECE_WEB, since: number | undefined): StartPiece => ({
+    name,
+    cost: { database: 1, web: PIECE_WEB[name] },
+    since: () => since,
+    run: async () => {
+      ran.push(name);
+
+      return comesTo[name] ?? "done";
+    },
+  });
+  const pieces = [piece("update", starts.day), piece("login", Math.max(starts.day, starts.update ?? 0)), piece("logs", starts.day), piece("rules", starts.update)];
+  const take = (cost: CallCost): boolean => {
+    if (spent.web + cost.web > OUTSIDE) return false;
+
+    spent.web += cost.web;
+
+    return true;
+  };
+
+  return { pieces, take };
+}
+
 /** Publish a site of `files` pages; answers its id. */
 async function sized(world: World, name: string, files: number): Promise<string> {
   const pages = Array.from({ length: files }, (_, index) => file(index === 0 ? "index.html" : `page-${index}.html`, "page"));
@@ -67,6 +104,95 @@ async function sized(world: World, name: string, files: number): Promise<string>
 
   return published.site.id;
 }
+
+describe("runStartPieces", () => {
+  // Drift: the pieces of a day's start sent 63 requests to the outside on one run, past the 50 the smallest host plan answers one invocation. A run that did them all would die mid-way there;
+  // one that skipped the piece that did not fit would leave the login unrepaired for a day, and one that forgot what ran would repair it on every run of the day.
+  // The pieces here count their calls nowhere: a run that admitted a piece without taking its calls would admit the login's 31 after the update's 12 on a pool that still read empty.
+  test("a day's first run does the pieces that fit in their order and leaves the one that does not, the next run does that one, a run after does none, and the next day's first run does them again", async () => {
+    const world = await makeWorld();
+    const { database } = world.install;
+    const runs: string[][] = [];
+    const run = async (starts: Parameters<typeof piecesOf>[0]): Promise<void> => {
+      const ran: string[] = [];
+      const { pieces, take } = piecesOf(starts, ran);
+      const answered = await runStartPieces(world.install, pieces, (await database.readSweepStart()).pieces, take);
+      if (answered.join() !== ran.join()) throw new Error(`the run answered ${answered.join()} and ran ${ran.join()}`);
+
+      runs.push(ran);
+    };
+
+    for (let at = 0; at < 3; at += 1) await run({ day: NOW });
+    const kept = (await database.readSweepStart()).pieces;
+    await run({ day: NOW + DAY });
+    await run({ day: NOW + DAY });
+
+    expect(runs).toEqual([["update", "logs"], ["login"], [], ["update", "logs"], ["login"]]);
+    expect(kept).toEqual(new Map([["update", NOW], ["logs", NOW], ["login", NOW]]));
+  });
+
+  // Drift: a version may want a login or a guard rule the one before did not make, and the two together do not fit one run. A run that did them on a clock's window would do the repair twice and never reach the rules.
+  test("the pieces an update wants run once after it over the runs they need, with the login counted for the day too, and again after a later update", async () => {
+    const world = await makeWorld();
+    const { database } = world.install;
+    const runs: string[][] = [];
+    const run = async (starts: Parameters<typeof piecesOf>[0]): Promise<void> => {
+      const ran: string[] = [];
+      const { pieces, take } = piecesOf(starts, ran);
+      await runStartPieces(world.install, pieces, (await database.readSweepStart()).pieces, take);
+      runs.push(ran);
+    };
+
+    await run({ day: NOW });
+    await run({ day: NOW });
+    const updated = NOW + 5 * HOUR;
+    for (let at = 0; at < 3; at += 1) await run({ day: NOW, update: updated });
+    await run({ day: NOW + DAY, update: updated });
+    await run({ day: NOW + DAY, update: updated });
+    await run({ day: NOW + DAY, update: NOW + DAY + HOUR });
+    await run({ day: NOW + DAY, update: NOW + DAY + HOUR });
+
+    expect(runs).toEqual([["update", "logs"], ["login"], ["login"], ["rules"], [], ["update", "logs"], ["login"], ["login"], ["rules"]]);
+  });
+
+  // Drift: a piece the provider did not answer, kept as done, left the login unrepaired until the next day, and a carry that stopped at its count was kept as a carry made. One left due that stopped the pieces after it would hold the logs up for the login.
+  test("a piece that got no answer, and one that stopped at its count, are not kept: the pieces after them still run, and the next run does the two again", async () => {
+    const world = await makeWorld();
+    const { database } = world.install;
+    const runs: string[][] = [];
+    const run = async (comesTo: Parameters<typeof piecesOf>[2]): Promise<void> => {
+      const ran: string[] = [];
+      const { pieces, take } = piecesOf({ day: NOW }, ran, comesTo);
+      const answered = await runStartPieces(world.install, pieces, (await database.readSweepStart()).pieces, take);
+      if (answered.join() !== ran.join()) throw new Error(`the run answered ${answered.join()} and ran ${ran.join()}`);
+
+      runs.push(ran);
+    };
+
+    await run({ update: "failed", logs: "waits" });
+    const kept = (await database.readSweepStart()).pieces;
+    for (let at = 0; at < 3; at += 1) await run({});
+
+    expect([runs, kept]).toEqual([[["update", "logs"], ["update", "logs"], ["login"], []], new Map()]);
+  });
+
+  // Drift: a piece that failed and was kept as done would not be tried again until the next start; one that failed and took the pieces before it with it would do them twice.
+  test("a run whose piece throws throws on, keeps the pieces before it as done and not that one, and the next run does it", async () => {
+    const world = await makeWorld();
+    const { database } = world.install;
+    const ran: string[] = [];
+    const first = piecesOf({ day: NOW }, ran);
+    const failing = first.pieces.map((piece) => (piece.name === "logs" ? { ...piece, run: () => Promise.reject(new Error("the logs were not stated")) } : piece));
+
+    const thrown = await runStartPieces(world.install, failing, new Map(), first.take).then(() => "ran", String);
+    const kept = (await database.readSweepStart()).pieces;
+    const second = piecesOf({ day: NOW }, ran);
+    const next = await runStartPieces(world.install, second.pieces, kept, second.take);
+
+    expect([thrown, kept]).toEqual(["Error: the logs were not stated", new Map([["update", NOW]])]);
+    expect([next, ran]).toEqual([["login", "logs"], ["update", "login", "logs"]]);
+  });
+});
 
 describe("sweepExpired", () => {
   // Drift: one removal reaches a bounded number of files; a site with more, whose row is gone, would keep the rest in the bucket for good unless a later walk came back for them.

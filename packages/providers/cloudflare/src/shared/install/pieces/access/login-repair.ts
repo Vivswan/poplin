@@ -8,6 +8,8 @@
 //   mails a code                            One without passkeys is no refusal: the application then offers the code alone
 //   the key is absent, refused, lacks       the key's own refusal
 //   the right, or no answer came
+//   a list runs to more pages, or a         no_room, before the request that would pass REPAIR_CALLS: the account's size and Cloudflare's weather,
+//   request is sent again                   which no count knows ahead, so the repair bounds what it sends and leaves the rest to the next start's run
 //
 // A repair that stopped has kept what it wrote before, and says so beside its refusal.
 // No record, route, rule, or database is read or changed: the key holds no right to write those, and a repair with a token does.
@@ -22,7 +24,7 @@ import type { CloudflareResult } from "../../client";
 import { INSTALL_OBJECTS } from "../../install-objects";
 import type { Report } from "../../sync";
 import { syncVariables } from "../variables/variables";
-import { type KeptKey, keyed } from "../../key/kept-key";
+import { boundedKey, type KeptKey, keyed, type Sent } from "../../key/kept-key";
 
 /** Cloudflare's name of the right the applications and their policies are read and written under. */
 const ACCESS_RIGHT = "Access: Apps and Policies Write";
@@ -32,6 +34,12 @@ const TEAM_RIGHT = "Access: Organizations, Identity Providers, and Groups Read";
 
 /** Cloudflare's name of the right the Worker's variables are read and written under. */
 const WORKER_RIGHT = "Workers Scripts Write";
+
+/**
+ * The requests one repair sends at most, and stops at: the methods and team read, the policies and applications listed and the four written, the team read, the variable read up to four times and written:
+ * 15 on one page each, one page more, and one read again where Cloudflare answered busy once.
+ */
+export const REPAIR_CALLS = 17;
 
 /** Where the login stands: the account, the Worker, the dashboard's hostname, and what the login guards as the private sites. */
 interface LoginPlace {
@@ -49,11 +57,14 @@ interface Repaired {
   /** Whether the policy that lets the install's users through is among them. */
   readonly users: boolean;
 
-  /** How many requests the repair sent, each try of one counted: those to Cloudflare, and the one the SDK asks itself before its first form. */
+  /** How many requests the repair sent to Cloudflare, each try of one counted, and never more than `REPAIR_CALLS`. */
   readonly calls: number;
 
-  /** Why the repair stopped; left out where the login stands as the users ask. `bad_users` is stored users that are no list of emails, and `no_login_method` an account with no method that mails a code, which the key may not make: the rest was repaired. */
-  readonly refusal?: KeyRefusal | "access_off" | "no_team" | "bad_users" | "no_login_method";
+  /**
+   * Why the repair stopped; left out where the login stands as the users ask. `bad_users` is stored users that are no list of emails, and `no_login_method` an account with no method that mails a code, which the key may not make: the rest was repaired.
+   * `no_room` is a repair that sent its count of requests before it was through: what it wrote stands, and the next start's run goes on from there.
+   */
+  readonly refusal?: KeyRefusal | "access_off" | "no_team" | "bad_users" | "no_login_method" | "no_room";
 }
 
 /** The install's way to put its own login back. */
@@ -70,22 +81,6 @@ function written(report: Report): string[] {
   return [...report.created, ...report.changed];
 }
 
-/** The key with every request it sends counted in `sent`. */
-function countingKey(key: KeptKey, sent: { calls: number }): KeptKey {
-  const send = key.connection.fetch ?? ((input, init) => fetch(input, init));
-
-  return {
-    connection: {
-      ...key.connection,
-      fetch: (input, init) => {
-        sent.calls += 1;
-
-        return send(input, init);
-      },
-    },
-  };
-}
-
 /** Read the account's login methods with the key. An account whose Access is off answers this read as it answers the applications', which say so: it has none to name. */
 function heldMethods(key: KeptKey | undefined, accountId: string): ReturnType<typeof keyed<HeldMethods>> {
   return keyed(key, TEAM_RIGHT, async (connection): Promise<CloudflareResult<HeldMethods>> => {
@@ -95,12 +90,17 @@ function heldMethods(key: KeptKey | undefined, accountId: string): ReturnType<ty
   });
 }
 
+/** The guarded application's audience tag as the sync left it, for the variable; `undefined` where Cloudflare named none. */
+interface Made {
+  readonly audience: string | undefined;
+}
+
 /** Write the two applications and their policies with the key, and note in `wrote` what was written; `off` for an account whose Access is switched off. */
-function writeAccess(key: KeptKey | undefined, accountId: string, desired: Parameters<typeof syncAccess>[2], wrote: string[]): ReturnType<typeof keyed<"made" | "off">> {
-  return keyed(key, ACCESS_RIGHT, async (connection): Promise<CloudflareResult<"made" | "off">> => {
+function writeAccess(key: KeptKey | undefined, accountId: string, desired: Parameters<typeof syncAccess>[2], wrote: string[]): ReturnType<typeof keyed<Made | "off">> {
+  return keyed(key, ACCESS_RIGHT, async (connection): Promise<CloudflareResult<Made | "off">> => {
     const synced = await syncAccess(connection, accountId, desired, "apply");
     wrote.push(...written(synced.report));
-    if (synced.ok) return { ok: true, value: "made" };
+    if (synced.ok) return { ok: true, value: { audience: synced.audience } };
 
     return isAccessOff(synced) ? { ok: true, value: "off" } : synced;
   });
@@ -117,7 +117,7 @@ function writeVariable(key: KeptKey | undefined, worker: Pick<LoginPlace, "accou
 }
 
 /**
- * Write the login with the key: the applications with their policies, then the variable the Worker checks a login's token against, read from the application.
+ * Write the login with the key: the applications with their policies, then the variable the Worker checks a login's token against, from the application the sync wrote or found, listed no second time.
  *
  * @param wrote - gets the name of every piece that was written, whether the writing finished or stopped
  * @returns why the writing stopped, or `undefined` once the login stands
@@ -129,7 +129,8 @@ async function writeLogin(key: KeptKey | undefined, place: LoginPlace, desired: 
 
   if (access.value === "off") return "access_off";
 
-  const facts = await keyed(key, TEAM_RIGHT, (connection) => readLoginFacts(connection, accountId));
+  const { audience } = access.value;
+  const facts = await keyed(key, TEAM_RIGHT, (connection) => readLoginFacts(connection, accountId, audience));
   if (!facts.ok) return facts.refusal;
 
   const login = facts.value;
@@ -155,9 +156,14 @@ export function createLoginRepair(key: KeptKey | undefined, place: LoginPlace): 
 
     async repair(emails) {
       const wrote: string[] = [];
-      const sent = { calls: 0 };
-      const counting = key === undefined ? undefined : countingKey(key, sent);
-      const ended = (refusal: Repaired["refusal"]): Repaired => ({ wrote, users: wrote.includes(INSTALL_OBJECTS.accessPolicy), calls: sent.calls, ...(refusal === undefined ? {} : { refusal }) });
+      const sent: Sent = { calls: 0, stopped: false };
+      const counting = key === undefined ? undefined : boundedKey(key, REPAIR_CALLS, sent);
+      // A repair that ran out of requests is one that stopped for that, whatever the client made of the request it was refused.
+      const ended = (refusal: Repaired["refusal"]): Repaired => {
+        const why = sent.stopped ? "no_room" : refusal;
+
+        return { wrote, users: wrote.includes(INSTALL_OBJECTS.accessPolicy), calls: sent.calls, ...(why === undefined ? {} : { refusal: why }) };
+      };
 
       const users = parseLogins(emails);
       if (!users.ok) return ended("bad_users");

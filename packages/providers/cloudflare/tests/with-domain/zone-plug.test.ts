@@ -1277,7 +1277,7 @@ describe("a check the install makes with the key it holds", () => {
   }
 
   // Drift: the count is what one request of a Worker spends each time the Domain screen opens on a check that is old. A call to the databases or the tokens is one the key is refused, and its row would fail on every healthy install.
-  test("every piece a repair made reads as present in 24 calls, each a read sent with the key, none to the databases or the tokens, and the database's row says the install runs on it", async () => {
+  test("every piece a repair made reads as present in 19 calls, each a read sent with the key, none to the databases or the tokens, and the database's row says the install runs on it", async () => {
     const account = emptyAccount();
 
     await withKey(account, async (plug, own, asked) => {
@@ -1287,7 +1287,7 @@ describe("a check the install makes with the key it holds", () => {
       const calls = asked.slice(sent);
 
       expect(rows).toEqual(table({}).map((row) => (row.startsWith("D1 database") ? DATABASE : row)));
-      expect([calls.length, [...new Set(calls.map((call) => `${call.method} ${call.key}`))], calls.filter((call) => /\/(d1|tokens)(\/|\?|$)/.test(call.path))]).toEqual([24, [`GET Bearer ${KEPT}`], []]);
+      expect([calls.length, [...new Set(calls.map((call) => `${call.method} ${call.key}`))], calls.filter((call) => /\/(d1|tokens)(\/|\?|$)/.test(call.path))]).toEqual([19, [`GET Bearer ${KEPT}`], []]);
     });
   });
 
