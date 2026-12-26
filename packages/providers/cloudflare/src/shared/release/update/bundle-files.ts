@@ -12,6 +12,7 @@ import { bundleFileProblem, readBundle } from "@poplin/core/src/records/release-
 import { type ReleasePins, releaseDigest } from "@poplin/core/src/records/release";
 import { concatUint8Arrays } from "uint8array-extras";
 import * as v from "valibot";
+import { isCancel } from "../../install/pieces/database/probe";
 import { MAP_FILE, MODULE_FILE } from "../publish/bundle-manifest";
 import { bundleAddress, MANIFEST_FILE } from "../publish/release-source";
 
@@ -111,7 +112,7 @@ async function bytesUpTo(body: ReadableStream<Uint8Array>, most: number): Promis
   return concatUint8Arrays(chunks, bytes);
 }
 
-/** Fetch one asset of a release, read up to a cap. `longer` is a body above the cap, and `unreachable` anything but a 200 with a body in time. */
+/** Fetch one asset of a release, read up to a cap. `longer` is a body above the cap, and `unreachable` anything but a 200 with a body in time; the run's stop, which aborted the fetch, is thrown as it is. */
 async function fetchAsset(reach: Reach, version: string, file: string, most: number): Promise<Uint8Array<ArrayBuffer> | "unreachable" | "longer"> {
   try {
     const answer = await reach.fetch(bundleAddress(version, file), { signal: AbortSignal.timeout(ANSWER_WITHIN) });
@@ -122,7 +123,9 @@ async function fetchAsset(reach: Reach, version: string, file: string, most: num
     }
 
     return (await bytesUpTo(answer.body, most)) ?? "longer";
-  } catch {
+  } catch (error) {
+    if (isCancel(error)) throw error;
+
     return "unreachable";
   }
 }
@@ -162,6 +165,7 @@ async function checkedManifest(reach: Reach, version: string, pin: ReleasePins[s
  *
  * @param pin - what the website publishes of that version
  * @returns whether that Worker reads a libSQL database of the person's own, and serves a bucket of theirs, or why the manifest is not taken; nothing but the release's page is asked, and nothing is changed
+ * @throws the run's stop: a cancel ends the run as a cancel, not as a release unreachable
  */
 export async function releaseReads(reach: Reach, version: string, pin: ReleasePins[string]): Promise<{ readonly ok: true; readonly libsql: boolean; readonly s3: boolean } | { readonly ok: false; readonly why: Why }> {
   const manifest = await checkedManifest(reach, version, pin);
@@ -174,6 +178,7 @@ export async function releaseReads(reach: Reach, version: string, pin: ReleasePi
  *
  * @param pin - what the website publishes of that version
  * @returns the files, or why they are not taken; nothing but the release's page is asked, and nothing is changed
+ * @throws the run's stop: a cancel ends the run as a cancel, not as a release unreachable
  */
 export async function checkedBundle(reach: Reach, version: string, pin: ReleasePins[string]): Promise<Checked> {
   const manifest = await checkedManifest(reach, version, pin);

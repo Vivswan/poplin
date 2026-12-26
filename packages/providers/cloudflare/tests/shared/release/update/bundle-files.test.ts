@@ -14,6 +14,9 @@ const ENCODER = new TextEncoder();
 /** A built module and its map, as any bytes. */
 const [MODULE, MAP] = [ENCODER.encode("export default {};"), ENCODER.encode('{"version":3}')];
 
+/** The run's stop, as the platform's `fetch` throws it once the signal it was sent with aborts. */
+const CANCEL = new DOMException("The operation was aborted.", "AbortError");
+
 /** The repository's own configuration, which every release's manifest is written from. */
 const CONFIG: unknown = Bun.JSONC.parse(await Bun.file(join(import.meta.dir, "..", "..", "..", "..", "..", "..", "..", "wrangler.jsonc")).text());
 
@@ -86,5 +89,35 @@ describe("checkedBundle", () => {
     const { answer, asked } = await checked(await stating(files, deploy));
 
     expect<unknown>([answer, asked.length]).toEqual([{ ok: false, why }, fetched]);
+  });
+
+  /** The run's stop as a file is asked for, which rejects the fetch, or as the file is read, which errors the body's stream. */
+  const STOPS = {
+    "asked for": () => Promise.reject(CANCEL),
+    read: () => Promise.resolve(new Response(new ReadableStream<Uint8Array>({ pull: (controller) => controller.error(CANCEL) }))),
+  } as const;
+
+  // Drift: a stop during the fetch of a release's file was read as no answer, so an install a person stopped there exited 5 as `unreachable`, where a stop at every other fetch of a run is the cancel it is.
+  test.each([
+    { stoppedAt: MANIFEST_FILE, as: "asked for", attempted: [MANIFEST_FILE] },
+    { stoppedAt: MANIFEST_FILE, as: "read", attempted: [MANIFEST_FILE] },
+    { stoppedAt: MODULE_FILE, as: "asked for", attempted: [MANIFEST_FILE, MODULE_FILE] },
+    { stoppedAt: MODULE_FILE, as: "read", attempted: [MANIFEST_FILE, MODULE_FILE] },
+    { stoppedAt: MAP_FILE, as: "asked for", attempted: [MANIFEST_FILE, MODULE_FILE, MAP_FILE] },
+    { stoppedAt: MAP_FILE, as: "read", attempted: [MANIFEST_FILE, MODULE_FILE, MAP_FILE] },
+  ] as const)("the run's stop as $stoppedAt is $as is the cancel it is, that fetch its last attempt, once", async ({ stoppedAt, as, attempted }) => {
+    const manifest = await bundleManifest({ version: "0.3.0", schema: 2, config: CONFIG, files: { [MODULE_FILE]: MODULE, [MAP_FILE]: MAP } });
+    const page = pageOf({ [MANIFEST_FILE]: ENCODER.encode(manifest), [MODULE_FILE]: MODULE, [MAP_FILE]: MAP }, []);
+    const asked: string[] = [];
+    const stopping = {
+      fetch: (url: string): Promise<Response> => {
+        asked.push(url);
+
+        return url === bundleAddress("0.3.0", stoppedAt) ? STOPS[as]() : page.fetch(url);
+      },
+    };
+
+    await expect(checkedBundle(stopping, "0.3.0", { bundle: await releaseDigest(ENCODER.encode(manifest)), schema: 2 })).rejects.toBe(CANCEL);
+    expect(asked).toEqual(attempted.map((file) => bundleAddress("0.3.0", file)));
   });
 });

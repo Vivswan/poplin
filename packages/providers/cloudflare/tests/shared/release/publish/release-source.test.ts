@@ -16,6 +16,9 @@ const PIN = { bundle: DIGEST, schema: 1 };
 /** The website's file with one release. */
 const ONE_RELEASE = JSON.stringify({ "0.3.1": PIN });
 
+/** The run's stop, as the platform's `fetch` throws it once the signal it was sent with aborts. */
+const CANCEL = new DOMException("The operation was aborted.", "AbortError");
+
 /** What a source asked of the world: each address, in order. */
 type Asked = string[];
 
@@ -49,6 +52,15 @@ describe("projectReleases", () => {
     const asked: Asked = [];
 
     expect<unknown>([await projectReleases({ fetch: answering(asked, answer) }).pins(), asked]).toEqual([pins, ["https://vivswan.github.io/poplin/releases.json"]]);
+  });
+
+  // Drift: a stop during the fetch of the website's file was read as no answer, so an install a person stopped there said the website gave no valid response and exited 5 as `unreachable`,
+  // where a stop at every other fetch of a run is the cancel it is.
+  test.each([
+    ["as the file is asked for", () => Promise.reject(CANCEL)],
+    ["as the file is read", () => Promise.resolve(new Response(new ReadableStream<Uint8Array>({ pull: (controller) => controller.error(CANCEL) })))],
+  ])("the run's stop %s is passed on as the cancel it is, never read as no answer", async (_when, answer) => {
+    await expect(projectReleases({ fetch: answer }).pins()).rejects.toBe(CANCEL);
   });
 
   // Drift: the workflow names the built files in its own words, the website's build and an install in code; apart, the website finds no built file on any release's page and stops.
