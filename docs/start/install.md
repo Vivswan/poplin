@@ -81,7 +81,7 @@ The team name can be any word: it only names your login page. Zero Trust and R2 
 
 **Cloudflare's own command, `cf`**, can switch on both once the account has a verified email and a payment method on file. Poplin's install does not run it, and this guide keeps the dashboard, where the payment method is added.
 
-**With a bucket of your own**, the R2 row is not needed: an install with `--storage s3` uses R2 nowhere, and its token needs no Workers R2 Storage: Edit. **With a database of your own**, nothing of step 1 changes, and the token needs no D1: Edit.
+**With a bucket of your own**, the R2 row is not needed: an install with `--storage s3` uses R2 nowhere. **With a database of your own**, nothing of step 1 changes. Each drops one permission from the token: [The two, side by side](your-own/README.md#the-two-side-by-side) names it.
 
 **The account's subdomain at `workers.dev` is no step of yours.** A new account has none, and the command makes it: [step 2](#2-run-the-command) asks for its name.
 
@@ -153,7 +153,9 @@ Account token (hidden):
 
 **A terminal that makes links** shows a short link above the third question, `Open the token form`. Where it shows that link and your browser started, the command leaves the address out.
 
-An **account token** is a long password that lets a program change your Cloudflare account. Cloudflare lists it under My Profile, then API Tokens. You give it at this question. Later, [three things ask for one again](#4-read-what-it-made), and one of them is the Domain screen of your own dashboard. Nothing else takes it: no chat, and no other page. What you paste is not shown, and nothing keeps it.
+An **account token** is a long password that lets a program change your Cloudflare account. Cloudflare lists it under My Profile, then API Tokens.
+
+You give it at this question, and later [three things ask for one again](#4-read-what-it-made). Nothing else takes it: no chat, and no other page. What you paste is not shown, and nothing keeps it.
 
 After the token, where Zero Trust is still off, the command says `Until then nobody can log in` and asks one thing more, `Continue anyway?`. Answer no, and finish step 1.
 
@@ -173,7 +175,7 @@ An option answers a question before it is asked: with `--domain example.com` on 
 
 ## 3. Make the account token
 
-Open Cloudflare's token form: in the browser the command started, or by the address it printed. With [a bucket of your own](your-own/bucket.md), the form the command printed is the one: nine rows, without Workers R2 Storage: Edit; with [a database of your own](your-own/database.md), nine rows without D1: Edit, and eight with both. With R2 and D1, under a domain, it is this one; [Without a domain](without-a-domain.md#the-account-token) has the other.
+Open Cloudflare's token form: in the browser the command started, or by the address it printed. With [a bucket or a database of your own](your-own/README.md#the-two-side-by-side), the form the command printed is the one: it lacks the row of each permission the install drops. With R2 and D1, under a domain, it is this one; [Without a domain](without-a-domain.md#the-account-token) has the other.
 
 [Open the token form with the permissions chosen](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_api_tokens%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=poplin%20install)
 
@@ -208,7 +210,7 @@ They can be added on any day: three for [rules against junk traffic](../dashboar
 
 **To take them at once**, add `--all-permissions` to the install's line. The command's link does not choose them, so the command lists each as one more step, `Add more`. Its list then holds fourteen permissions, thirteen with a bucket or a database of your own, twelve with both, the four marked `(optional)`.
 
-**If the form opens empty**, [When the install stops](../fix/an-install-step-fails.md#the-token-form-opens-empty) has the rows to add by hand: ten; nine with a bucket or a database of your own, eight with both.
+**If the form opens empty**, [When the install stops](../fix/an-install-step-fails.md#the-token-form-opens-empty) has the rows to add by hand, as many as the table above counts.
 
 ## 4. Read what it made
 
@@ -236,7 +238,9 @@ Log this machine in now?
 
 **It worked when** it says `poplin 0.1.0 is installed`, with the version of the day. The sample shows a few of the rows. A new address can take a few minutes: the command waits up to five.
 
-**Where the address does not answer in that time**, the run says `poplin 0.1.0 is installed, but its URL does not respond yet` and exits with 1. Under it are two lines: the login for when the address responds, and the repair, with your `--domain` or `--no-domain`, for one that does not. A run that did not use `--user` has one line there: that repair with `--add-user`.
+**Where the address does not answer in that time**, the run says `poplin 0.1.0 is installed, but its URL does not respond yet` and exits with 1. Under it are two lines: the login for when the address responds, and the repair, with your `--domain` or `--no-domain`, for one that does not.
+
+A run that did not use `--user` has one line in their place, the repair with `--add-user`: [Keep the data](../upkeep/remove.md#keep-the-data) says when.
 
 | A row starts with    | Means                                                                |
 | -------------------- | -------------------------------------------------------------------- |
@@ -344,16 +348,11 @@ Your URL and your code differ. If no browser opens, copy the URL of the second l
 | Code from your terminal | paste it, or type it: all 8 letters     |
 | Approve                 | press it                                |
 
-Can change has two roles to choose from, and the page opens on the second:
-
-| Can change     | Choose it for                             | This machine reaches                                                              | The login lasts       |
-| -------------- | ----------------------------------------- | ---------------------------------------------------------------------------------- | --------------------- |
-| Admin          | a machine of your own                    | every site, and the settings: `npx poplin config`, `export`, `import`, and `update` need it | 30 days       |
-| Publisher      | a machine that should only publish, such as a shared one | the sites that one login published, and no other                   | until you revoke it   |
-
-The last column is what the page's Expires row starts at. The pencil beside it sets another moment, or never: [Access](../dashboard/access.md#this-machine) has the choices.
+Can change has two roles, and the page opens on Publisher. Choose Admin on a machine of your own: it reaches every site and the settings, which `npx poplin config`, `export`, `import`, and `update` need. A publisher's login reaches the sites it published and no other: [Tokens](../dashboard/access.md#tokens) has what each can and cannot.
 
 An agent on this machine uses the same login. As an admin it reaches a site that an earlier login published. As a publisher it does not: after a new login it no longer reaches the sites of the login before.
+
+The Expires row starts at the role's own, 30 days for Admin and until you revoke it for Publisher, and the pencil beside it sets another moment, or never: [This machine](../dashboard/access.md#this-machine) has the choices.
 
 The page takes only the whole code your terminal printed. If it still refuses the code once you pasted it whole, or you did not start a login, press Deny.
 
@@ -429,7 +428,7 @@ Windows:  npx poplin "C:\Users\user\Desktop\my report" --name my-report
 
 `--dry-run` reads everything, changes nothing, and lists what a run would make. It asks for what its line does not give: here, the token, after the question whether to open its form.
 
-The run after it asks for the token again. Leave Cloudflare's page with the token open until the install is made, and copy the token from it a second time.
+The run after it asks for the token again, so leave Cloudflare's page with the token open until then, as [step 3](#3-make-the-account-token) says.
 
 ```sh
 npx poplin install cloudflare --domain example.com --subdomain your-name --user you@example.com --dry-run

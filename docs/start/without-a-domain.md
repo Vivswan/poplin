@@ -31,8 +31,8 @@ you get:   https://poplin.your-name.workers.dev                               yo
 | a public name                 | `docs-page.example.com`                  | `poplin-sites.your-name.workers.dev/docs/`                    |
 | junk traffic                  | stopped by Cloudflare's rules first      | no rule runs first: the Worker's own limits per visitor and per site count every request |
 | the `block_bots` setting      | blocks AI crawlers on the domain         | does nothing: it needs a domain                               |
-| the account token             | ten permissions, account and domain; nine with a bucket or a database of your own, eight with both | six permissions, account alone; five with a bucket or a database of your own, four with both |
-| what you need                 | a domain that is Active on the account   | nothing more: the command makes the account's `workers.dev` subdomain where it has none |
+| the account token             | ten permissions with R2 and D1, account and domain: [step 3 of Install](install.md#3-make-the-account-token) | six permissions with R2 and D1, account alone: [The account token](#the-account-token) |
+| what you need                 | a domain that is Active on the account   | nothing more: the command makes the account's `workers.dev` subdomain where it has none, as [step 2 of Install](install.md#2-run-the-command) says |
 
 ## The steps
 
@@ -42,13 +42,13 @@ The five steps of [Install](install.md), each with what differs here:
 | -------------------------------- | --------------------------------------------------------------------- |
 | 1. Switch on Zero Trust and R2   | both rows of its table; with [a bucket of your own](your-own/bucket.md), the Zero Trust row alone |
 | 2. Run the command               | press Enter at the first question, or add `--no-domain`. On a new account, [the name you give its subdomain](#the-command) is in every address |
-| 3. Make the account token        | [the other link, and six permissions, five with a bucket or a database of your own, four with both](#the-account-token) |
+| 3. Make the account token        | [the other link, with the account's permissions alone](#the-account-token)                     |
 | 4. Read what it made             | [forwarders in place of records and routes](#what-it-prints)         |
 | 5. Log this machine in          | the same question and the same page, at [your own address](#log-in)  |
 
 ## What you need
 
-The table of [Install](install.md#what-you-need), without the row of the domain. The account's subdomain is the `your-name` of every address above. An account that has one keeps it, and the install is refused where it has more than 36 characters: [When the install stops](../fix/an-install-step-fails.md#before-any-change) has that line.
+The table of [Install](install.md#what-you-need), without the row of the domain. The account's subdomain is the `your-name` of every address above, and the install is refused where it has more than 36 characters: [When the install stops](../fix/an-install-step-fails.md#before-any-change) has that line.
 
 ## The command
 
@@ -96,33 +96,13 @@ On the form
 Account token (hidden):
 ```
 
-The form opens with six rows filled: the six permissions an install with R2 and D1 needs, and none of a domain. Open it in the browser the command started, or by the address it printed.
+The form opens with six rows filled: the six permissions an install with R2 and D1 needs, and none of a domain; five with a bucket or a database of your own, four with both. Open it in the browser the command started, or by the address it printed.
 
-With [a bucket of your own](your-own/bucket.md), the form the command printed is the one: five rows, without Workers R2 Storage: Edit; with [a database of your own](your-own/database.md), five rows without D1: Edit, and four with both. With R2 and D1, it is this one:
+With [a bucket or a database of your own](your-own/README.md#the-two-side-by-side), the form the command printed is the one: it lacks the row of each permission the install drops. With R2 and D1, it is this one:
 
 [Open the token form with the permissions chosen](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_api_tokens%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&name=poplin%20install)
 
-| On the form       | Do                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------ |
-| the rows: six; five with a bucket or a database of your own, four with both | leave them                                                            |
-| Account Resources | choose Include, then your account                                                    |
-| every other field | leave it as it is                                                                    |
-| the bottom        | press Continue to summary                                                            |
-| the summary       | hold it beside the command's list: the same permissions, under your account          |
-| the bottom        | press Create Token                                                                   |
-| the next page     | the token is shown once: copy it, and leave the page open                            |
-
-Then paste the token at the command's question, `Account token (hidden):`.
-
-```text
-Mac:      click the terminal, press Command and V, then Enter
-Windows:  click the Command Prompt window, press Ctrl and V, or click the right mouse button; then Enter
-Linux:    click the terminal, press Ctrl, Shift and V, then Enter
-```
-
-The terminal shows a row of small marks for what you paste, never the letters. Press Enter once.
-
-**Leave Cloudflare's page with the token open** until the command says `is installed`: Cloudflare shows the token once, and a run that stops asks for it again. If the page is gone, choose Roll in the token's menu, under My Profile, then API Tokens: it shows a new text.
+Finish the form, paste the token, and keep Cloudflare's page open until the command says `is installed`, as [step 3 of Install](install.md#3-make-the-account-token) has it: here the form has no Zone Resources row, and its summary one group.
 
 One permission is optional here: Notifications: Edit. **Skip it on a first install:** nothing is wrong without it. The other optional permissions are all of a domain.
 
@@ -175,20 +155,7 @@ npx poplin doctor
 
 ## A domain, afterwards
 
-No command puts this install under a domain. The way is to [move it](../upkeep/back-up.md#move-an-install): back up, install anew under the domain, and bring the data back. Both lines need their options:
-
-| Line                                                | Without its option                                                    |
-| --------------------------------------------------- | --------------------------------------------------------------------- |
-| `npx poplin export --all-versions --out backup.zip` | the zip holds each site's live version alone: the kept versions before it are lost with this install |
-| `npx poplin import backup.zip --settings`           | the sites come back, and the new install keeps its own settings       |
-
-| Thing                 | After the move                                                     |
-| --------------------- | ------------------------------------------------------------------ |
-| a site's address      | new: a hostname of its own under your domain                       |
-| a link you shared     | stops with this install. Send the new one                          |
-| each machine's login | made anew, with `npx poplin login`: the zip holds no token         |
-| the users             | the first login of the new install. `--settings --users` brings the old list |
-| the activity log      | starts anew: the zip does not hold it                              |
+No command puts this install under a domain: [Move an install](../upkeep/back-up.md#move-an-install) has the steps, and every site then gets a new address.
 
 ## Afterwards
 

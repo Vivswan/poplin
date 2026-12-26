@@ -41,7 +41,7 @@ you get:    https://poplin.example.com       your dashboard, as before
 
 | Thing                                           | Why                                                                                                                                                       |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| what [Install](../install.md#what-you-need) lists  | the Worker, the bucket, and the login are still at Cloudflare. Zero Trust and R2 still ask for the payment method                                        |
+| what [Install](../install.md#what-you-need) lists  | the Worker, the bucket, and the login are still at Cloudflare: [step 1](../install.md#1-switch-on-zero-trust-and-r2) is unchanged                       |
 | a database                                      | you make it at Turso, or on your server, before the run. Poplin makes none, and deletes none                                                              |
 | an empty database                               | one with no table but the server's own. One holding an earlier install's records is taken only [on your word](README.md#what-an-earlier-install-left); one holding any other table, or a view, is refused: [A database that holds records](#a-database-that-holds-records) |
 | a token that writes                             | the install writes its tables with it, and proves that first: a token that reads alone is refused. [The token](#the-token) has each provider's way to one |
@@ -78,7 +78,7 @@ The look reads your database's tables and tries one write it rolls back, before 
 
 The command reads the database's tables with the token, then makes a scratch table inside a transaction it rolls back whole: nothing of it stays, not even the schema's version, and a token that reads but may not write is refused there. The dry run does the same, and writes nothing that stays.
 
-The probe runs before anything at Cloudflare is written: a database it refuses leaves the account as it was, with no subdomain and no bucket made for it. The schema steps and the settings' read come once the subdomain is settled, and either can still stop the run, with the subdomain made, which is the account's own and stays, and no bucket.
+The probe runs before anything at Cloudflare is written, so a database it refuses leaves the account as it was. The schema steps and the settings' read come after the subdomain, as [step 2 of Install](../install.md#2-run-the-command) orders them, and either can still stop the run: the subdomain, the account's own, stays, and no bucket is made yet.
 
 | The database holds                   | The install says                                                                                                                                              | Do                                                                                                           |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
