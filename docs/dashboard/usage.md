@@ -62,7 +62,7 @@ Nothing of poplin's pauses such an install; its provider's quota decides.
 | --- | --- | --- |
 | Requests today; Storage, all sites; Files | this install's sites alone, the first two against the settings `requests_per_day` and `max_total_size` | the same |
 | Sites, the trash included; In the trash | this install's sites alone, the first against the setting `max_sites` | the same |
-| Database size | the bytes this install's D1 database holds, as D1 said with its last answer. No question to Cloudflare. 500 MB is the most one database holds on the free plan | the same |
+| Database size | the bytes this install's D1 database holds, as D1 said with its last answer. No question to Cloudflare. The free plan caps what one database holds: [Limits](../upkeep/cost/limits.md#cloudflares-limit-and-poplins-own) | the same |
 | Database rows read today, Database rows written today | Cloudflare's figure for every D1 database of the account on the UTC day | poplin's own count of the rows its database read and wrote on the UTC day, after `about` |
 | Account requests today | every request the account's Workers answered on the UTC day | no line |
 | Account errors today | the requests of the account's Workers that failed on the UTC day | no line |

@@ -30,7 +30,7 @@ An install [without a domain](../start/without-a-domain.md) has no DNS record, n
 
 ## The sweep
 
-The sweep is the Worker's background run. Cloudflare starts it every 15 minutes, on the schedule `*/15 * * * *` of the row `Cron trigger`. Other pages also call it the clean-up, a scheduled run, the 15-minute timer, or by that row's name.
+The sweep is the Worker's background run. Cloudflare starts it every 15 minutes, on the schedule `*/15 * * * *` of the row `Cron trigger`. A page that says the clean-up means it: the row of [Problems](../fix/problems.md) says `The clean-up did not finish`.
 
 | When                                                                         | A run                                                                                                                                                                                                              |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

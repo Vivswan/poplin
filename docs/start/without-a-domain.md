@@ -153,10 +153,6 @@ npx poplin login --server https://poplin.your-name.workers.dev
 npx poplin doctor
 ```
 
-## A domain, afterwards
-
-No command puts this install under a domain: [Move an install](../upkeep/back-up.md#move-an-install) has the steps, and every site then gets a new address.
-
 ## Afterwards
 
 The commands that mend and remove an install take `--no-domain` too:
@@ -165,3 +161,5 @@ The commands that mend and remove an install take `--no-domain` too:
 | ---------------------------------- | --------------------------------------------- | ------------------------------------------ |
 | get back in when nobody can log in | `npx poplin doctor --repair --no-domain`, with `--add-user` for a lost mailbox | [I cannot log in](../fix/cannot-log-in.md) |
 | take the install down              | `npx poplin uninstall cloudflare --no-domain` | [Remove](../upkeep/remove.md)              |
+
+No command puts this install under a domain: [Move an install](../upkeep/back-up.md#move-an-install) has the steps, and every site then gets a new address.

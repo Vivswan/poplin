@@ -23,7 +23,7 @@ The line that follows says how the change went:
 | `Removed.`                                              | has the change                                   | nothing                                               |
 | `... is tried again by itself.`                         | gave no answer, for the list or for the budget alert | nothing: [the sweep](../about/how-it-is-built.md#the-sweep) tries again at its next run, within 15 minutes         |
 | `... is brought up to date by itself.`                  | is one change behind: the users changed again meanwhile | nothing                                             |
-| `... Open Domain and press Repair.`                     | is as it was or only partly changed: the install holds no key, Cloudflare refused the key, or the list is missing | on Domain, press Repair, paste an account token as in [step 3](../start/install.md#3-make-the-account-token), and press Repair again |
+| `... Open Domain and press Repair.`                     | is as it was or only partly changed: the install holds no key, Cloudflare refused the key, or the list is missing | on Domain, press Repair, paste an account token with [the permissions a Repair needs](../fix/cannot-log-in.md#the-token-it-needs), and press Repair again |
 
 The change is saved in every case. `poplin config users` shows the same list.
 

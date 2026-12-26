@@ -99,7 +99,7 @@ Then ask where the sites' files live: R2, or a bucket the user already owns. Fet
 
 Before the user chooses, say aloud what differs: with R2, `poplin uninstall` removes the bucket poplin made; with a bucket of their own, it leaves every file where it is.
 
-The install's caps protect against a bill, at the same defaults, for what poplin stores and asks; what the provider keeps of its own, such as old versions it is told to keep, they do not cap: [What differs from an install with R2](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/bucket.md#what-differs-from-an-install-with-r2).
+The install's caps protect against a bill, at the same defaults, for what poplin stores and asks; what the provider keeps of its own, such as old versions it is told to keep, they do not cap: [What each provider bills](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/cost/what-can-cost-money.md#what-each-provider-bills).
 
 When the user asks which to take: R2, unless they already keep data in a bucket, or a rule names where their files must live, as that page's line Which to choose says. The store is chosen once, like the kind.
 
@@ -111,13 +111,13 @@ Then ask where the install's records live: D1, or a libSQL database the user alr
 
 Before the user chooses, say aloud what differs: with D1, `poplin uninstall` removes the database poplin made; with a database of their own, it leaves the database as it is, the records with it.
 
-The rows a day are not counted: Turso's page has the count, and on Turso the plan governs whether the install keeps answering: past the free plan's month the database takes no more until the month turns, and a paid plan bills the overage instead; a server of their own counts nothing: [What differs from an install with D1](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md#what-differs-from-an-install-with-d1).
+The rows a day are not counted: Turso's page has the count, and on Turso the plan governs whether the install keeps answering: past the free plan's month the database takes no more until the month turns, and a paid plan can bill the overage instead, where that option is on; a server of their own counts nothing: [What each provider bills](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/cost/what-can-cost-money.md#what-each-provider-bills) and [What differs from an install with D1](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md#what-differs-from-an-install-with-d1).
 
 When the user asks which to take: D1, unless they already keep data at Turso or on a libSQL server, or a rule names where their records must live, as that page's line Which to choose says. The store is chosen once, like the kind.
 
 [With your own database](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md) has each provider's address and token, and what the look refuses. Send the user there for the database and the token. Ask them for the address; never for the token.
 
-### b. The browser: what no command switches on
+### b. The browser: what poplin's command does not switch on
 
 Ask the user to open <https://dash.cloudflare.com> and log in. Fetch [step 1 of Install](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#1-switch-on-zero-trust-and-r2) and show the user its table of two rows; the step has the team name and the payment method, and says the account's subdomain is no step of theirs: the command asks for its name, at part d's question.
 
@@ -144,7 +144,7 @@ Never ask the user to set that variable for you: [Every answer as an option](htt
 
 Never ask the user to set those for you either. If the user pastes one to you all the same, do not repeat it: ask them to make a new key and remove the old one, or to revoke the token and make a new one. At Turso the revocation takes every token of the database, so it comes first.
 
-The key is an id and a secret, with no place for a session token: [The key](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/bucket.md#the-key). The token must write: [The token](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md#the-token). A new key or token goes in by `npx poplin doctor --repair` with those variables set for that run, and a repair without them replaces nothing: [The storage key](https://github.com/Vivswan/poplin/blob/main/docs/about/security.md#the-storage-key) and [The database token](https://github.com/Vivswan/poplin/blob/main/docs/about/security.md#the-database-token) say how the repair proves it first.
+The key is an id and a secret, with no place for a session token: [The key](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/bucket.md#the-key). The token must write: [The token](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md#the-token). A new key or token goes in by a repair: [The storage key](https://github.com/Vivswan/poplin/blob/main/docs/about/security.md#the-storage-key) and [The database token](https://github.com/Vivswan/poplin/blob/main/docs/about/security.md#the-database-token) have the run.
 
 The run the user starts in a terminal of their own shows the way to Cloudflare's token form, before its question for the token. It asks `Open the form in your browser?`.
 
@@ -195,7 +195,7 @@ A repair named next also holds `--update`, where your line had it or the stop ne
 
 | `command` names | It runs as written, with the token in your environment | Add                                   |
 | --------------- | ------------------------------------------------------ | ------------------------------------- |
-| the repair      | yes                                                    | `--json`, to read its value           |
+| the repair      | yes; on an install with a database of their own, with `POPLIN_DATABASE_TOKEN` set for the run too | `--json`, to read its value           |
 | the install     | once it has the login                                  | `--user`, `--yes`, and `--json`. The place, `--account`, `--subdomain`, and the storage and database options your dry run's line gave are already in it |
 | the removal     | never by you: the user runs it                         | nothing                               |
 
@@ -448,7 +448,7 @@ Never pass `--confirm` on your own: it is the proof that the user means this ins
 
 ## When the user asks to move the install
 
-No command moves an install: not to a domain, not off one, not to another account, not between R2 and a bucket of their own, and not between D1 and a database of their own. Say so, and say the one way: back up, install anew where they want it, and bring the data back.
+No command moves an install, of any kind to any other: say so, and say the one way, back up, install anew, and bring the data back, as [Move an install](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/back-up.md#move-an-install) has it.
 
 Do not offer `--keep-data` and `--adopt` for it: they make the same kind again over kept data.
 

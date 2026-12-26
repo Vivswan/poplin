@@ -120,29 +120,7 @@ What else the row holds is one line at its right, with one grey line under it at
 | the grey line                             | what keeps the update from starting, by itself or from this page, that one has started, or that a press of Check now found none: `Up to date. Checked just now.` |
 | a red line under Check now                | why a press learned nothing: the project's website did not answer, or a check was made in the same minute |
 
-## The install
-
-| Example                                                              | Does                                              |
-| -------------------------------------------------------------------- | ------------------------------------------------- |
-| `poplin config`                                                      | shows every setting                               |
-| `poplin config versions_kept`                                        | shows one setting                                 |
-| `poplin config versions_kept 10`                                     | changes one setting                               |
-| `poplin config versions_kept 10 --dry-run`                           | says what the setting would be, or why the install refuses it; changes nothing |
-| `poplin doctor`                                                      | checks that the install answers, and prints its version beside this poplin's, as `install 0.1.0, CLI 0.1.0`; changes nothing |
-| `poplin update`                                                      | starts an update of the install to the newest version; `--dry-run` says what it would do |
-| `poplin update --to 0.2.0`                                           | takes that version in place of the newest: a lower one [goes back](../upkeep/update.md#go-back) |
-| `poplin install cloudflare --domain example.com --user you@example.com` | makes a new install under a domain; `--no-domain` makes one without. Where an install is, it says so and changes nothing: [Install](../start/install.md) |
-| `poplin install cloudflare --no-domain --user you@example.com --dry-run` | lists what that would make, with the same options; changes nothing |
-| `poplin doctor --repair`                                             | mends the install at Cloudflare, the way back in when nobody can log in; `--dry-run` lists what it would change: [I cannot log in](../fix/cannot-log-in.md) |
-| `poplin doctor --repair --add-user new@example.com`                  | the same, and lets one more email log in          |
-| `poplin uninstall cloudflare --domain example.com --dry-run`         | lists what a removal would remove; changes nothing |
-| `poplin uninstall cloudflare --no-domain`                            | removes the install, after you type its host; `--keep-data` leaves the sites' files and the database: [Remove](../upkeep/remove.md)    |
-| `poplin help rollback`                                               | shows the help of one command                     |
-| `poplin --full-help`                                                 | shows the help of every command on one page       |
-
-`poplin update` works on an install that holds its key: [Update the install](../upkeep/update.md#with-the-kept-key) shows what it does. An install that holds none answers `no_key`, and updates as [Update the install](../upkeep/update.md#update-the-install) says.
-
-`poplin install`, `poplin doctor --repair`, and `poplin uninstall` work at Cloudflare and need no login of poplin. Each asks for an account token, without showing it; a script gives it in `POPLIN_INSTALL_TOKEN`. `poplin doctor` without `--repair` works with this machine's login, and only reads.
+## What each setting holds
 
 The settings `poplin config` takes:
 
@@ -161,4 +139,4 @@ The settings `poplin config` takes:
 | `auto_update`                                                                           | whether the install starts an update by itself: off in a new install, and on only while `update_check` is on, [Update](../upkeep/update.md#optional-update-by-itself) |
 | `provider_logs`                                                                         | whether Cloudflare keeps the lines the Worker writes: on in a new install, [Switch the logs off](activity.md#switch-the-logs-off) |
 
-Every command that talks to the install also takes `--json`, for the answer as JSON, and `--server`, to name the install. The three that work at Cloudflare take `--json` and no `--server`.
+The commands that read and change the install from a terminal, `poplin config` among them: [The commands of the install](../start/options.md#the-commands-of-the-install).

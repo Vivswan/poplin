@@ -96,6 +96,10 @@ A repair that found an install started for another place names the install with 
 | `uninstall` | the removal, as `command` writes it, with its proof added: a removal's dry run, one that left a kind, or one whose token could not look for a kind |
 | `none`      | nothing                                                                     |
 
+`npx poplin install --help` lists the options, and `npx poplin install cloudflare --help` the permissions. The run shows the way to the token form before its question for the token.
+
+## Exit codes
+
 | Exit code | Means                                                                              |
 | --------- | ---------------------------------------------------------------------------------- |
 | 0         | installed; or a dry run that is ready                                              |
@@ -103,4 +107,28 @@ A repair that found an install started for another place names the install with 
 | 2         | the line is written wrong, or an answer is missing in a run that asks nothing      |
 | 5         | Cloudflare or poplin's website gave no answer; or, with a bucket of your own, its folder could not be read, or holds a name poplin cannot read: [A folder that holds files](your-own/bucket.md#a-folder-that-holds-files); or, with a database of your own, it could not be read, holds a table or a view that is not poplin's, or took no write with the token: [Before anything is made](your-own/database.md#before-anything-is-made) |
 
-`npx poplin install --help` lists the options, and `npx poplin install cloudflare --help` the permissions. The run shows the way to the token form before its question for the token.
+## The commands of the install
+
+| Example                                                              | Does                                              |
+| -------------------------------------------------------------------- | ------------------------------------------------- |
+| `poplin config`                                                      | shows every setting                               |
+| `poplin config versions_kept`                                        | shows one setting                                 |
+| `poplin config versions_kept 10`                                     | changes one setting                               |
+| `poplin config versions_kept 10 --dry-run`                           | says what the setting would be, or why the install refuses it; changes nothing |
+| `poplin doctor`                                                      | checks that the install answers, and prints its version beside this poplin's, as `install 0.1.0, CLI 0.1.0`; changes nothing |
+| `poplin update`                                                      | starts an update of the install to the newest version; `--dry-run` says what it would do |
+| `poplin update --to 0.2.0`                                           | takes that version in place of the newest: a lower one [goes back](../upkeep/update.md#go-back) |
+| `poplin install cloudflare --domain example.com --user you@example.com` | makes a new install under a domain; `--no-domain` makes one without. Where an install is, it says so and changes nothing: [Install](install.md) |
+| `poplin install cloudflare --no-domain --user you@example.com --dry-run` | lists what that would make, with the same options; changes nothing |
+| `poplin doctor --repair`                                             | mends the install at Cloudflare, the way back in when nobody can log in; `--dry-run` lists what it would change: [I cannot log in](../fix/cannot-log-in.md) |
+| `poplin doctor --repair --add-user new@example.com`                  | the same, and lets one more email log in          |
+| `poplin uninstall cloudflare --domain example.com --dry-run`         | lists what a removal would remove; changes nothing |
+| `poplin uninstall cloudflare --no-domain`                            | removes the install, after you type its host; `--keep-data` leaves the sites' files and the database: [Remove](../upkeep/remove.md)    |
+| `poplin help rollback`                                               | shows the help of one command                     |
+| `poplin --full-help`                                                 | shows the help of every command on one page       |
+
+`poplin update` works on an install that holds its key: [Update the install](../upkeep/update.md#with-the-kept-key) shows what it does. An install that holds none answers `no_key`, and updates as [Update the install](../upkeep/update.md#update-the-install) says.
+
+`poplin install`, `poplin doctor --repair`, and `poplin uninstall` work at Cloudflare and need no login of poplin. Each asks for an account token, without showing it; a script gives it in `POPLIN_INSTALL_TOKEN`. `poplin doctor` without `--repair` works with this machine's login, and only reads.
+
+Every command that talks to the install also takes `--json`, for the answer as JSON, and `--server`, to name the install. The three that work at Cloudflare take `--json` and no `--server`.

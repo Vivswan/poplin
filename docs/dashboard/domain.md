@@ -78,7 +78,7 @@ Three rows named `Login method` are how a user logs in, one row each:
 | `One-time PIN` | Cloudflare mails a code to the email a user types                               |
 | `Passkeys`     | a user who proved the email once by the code saves a passkey, and logs in with it alone from then on |
 
-All three are the account's own, as [step 4 of Install](../start/install.md#4-read-what-it-made) says, so its other applications may use them, and an uninstall leaves them. Repair leaves one the account has, and makes `One-time PIN` or `Passkeys` where the account lacks it; every account comes with `Cloudflare`, so Repair makes none.
+All three are [the account's own, not the install's](../start/install.md#4-read-what-it-made). Repair leaves one the account has, and makes `One-time PIN` or `Passkeys` where the account lacks it; every account comes with `Cloudflare`, so Repair makes none.
 
 | The row says | Means                                                                                     | Do                           |
 | ------------ | ----------------------------------------------------------------------------------------- | ---------------------------- |
@@ -195,7 +195,7 @@ A rule the domain lacks is made, and one its plan has no room for is left out. N
 
 An install holds its key from the run that made it: Account API Tokens: Edit is one of the permissions the install's token form lists, and the key holds the permission to write WAF rules whatever else the token held.
 
-An install [without a domain](../start/without-a-domain.md) has none of the five rules: no Repair and no saved setting makes one.
+An install [without a domain](../start/without-a-domain.md) has none of the six rules: no Repair and no saved setting makes one.
 
 Four permissions on the token are optional. Three of them let Repair make the rules, and [the fourth](#optional-an-email-when-charges-reach-1-dollar) an email about charges at once. Add any of them, on any day.
 

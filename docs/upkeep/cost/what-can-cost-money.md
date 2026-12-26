@@ -50,8 +50,4 @@ With a database of your own, no setting of poplin bounds its rows, and poplin co
 
 ## The budget alert
 
-The budget alert is Cloudflare's email when the account's usage charges for the billing period reach 1 US dollar. The install makes it by itself with the key it keeps, no permission added: within a day, or sooner when a user is added or removed, or `alert_users` changes who gets it.
-
-It pauses nothing. [Domain](../../dashboard/domain.md#optional-an-email-when-charges-reach-1-dollar) has who gets it and the permission a Repair needs to make it at once; [Who gets the alerts](../../dashboard/settings.md#who-gets-the-alerts) has `alert_users` and what a chosen user must confirm.
-
-You can also make an alert by hand: Manage Account, then Billing, then Billable Usage, then Create budget alert.
+The budget alert is Cloudflare's email when the account's usage charges for the billing period reach 1 US dollar; the install makes it by itself, and it pauses nothing: [Domain](../../dashboard/domain.md#optional-an-email-when-charges-reach-1-dollar) has when it is made, who gets it, the permission a Repair needs, and the way to make one by hand.
