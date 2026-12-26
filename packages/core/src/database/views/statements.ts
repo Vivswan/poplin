@@ -3,16 +3,16 @@
 //   request_counts   a day's count of a site, written as the day goes: read day by day
 //   view_sums        the same count once its day is over, with the views of every day before it: a stretch of days is the difference of two rows
 
-import { type SQL, sql as fragment } from "drizzle-orm";
+import { and, eq, sql as fragment, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import * as v from "valibot";
 
-import { COUNT } from "../records/fields";
-import { type CountedViews, dayOf } from "../records/views";
-import type { SiteId } from "../sites/ids";
-import type { Statement, StatementResult } from "./driver";
-import { earlierIds, requestCounts, sites, viewSums } from "./schema";
-import { written } from "./statements";
+import { COUNT } from "../../records/fields";
+import { type CountedViews, dayOf } from "../../records/views";
+import type { SiteId } from "../../sites/ids";
+import type { Statement, StatementResult } from "../driver";
+import { earlierIds, requestCounts, sites, viewSums } from "../schema";
+import { BUILD, built, written } from "../statements";
 
 /** The site column of the row that counts all sites together; no site id is empty. */
 export const ALL_SITES = "";
@@ -172,4 +172,13 @@ export function weeklyViewsIn(read: readonly (StatementResult | undefined)[], si
     sites,
     counts,
   );
+}
+
+/** The count of a day for a site; no row when nothing was counted. */
+export function requestsOf(day: string, site: string): Statement {
+  return built(BUILD.select({ requests: requestCounts.requests }).from(requestCounts).where(and(eq(requestCounts.day, day), eq(requestCounts.site, site))));
+}
+
+export function requestsIn(result: StatementResult | undefined): number {
+  return Number(result?.rows[0]?.requests ?? 0);
 }

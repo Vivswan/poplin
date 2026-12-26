@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import type { SiteName } from "../../../src/names/names";
 import type { Login } from "../../../src/auth/logins";
 import { mintToken, type TokenRecord } from "../../../src/auth/tokens";
-import type { ProblemNote } from "../../../src/database/problems";
+import type { ProblemNote } from "../../../src/database/upkeep/problems";
 import type { DomainCheck } from "../../../src/records/domain-check";
 import type { SettingValues } from "../../../src/records/settings";
 import { dayOf } from "../../../src/records/views";

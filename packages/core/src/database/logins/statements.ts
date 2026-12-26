@@ -1,18 +1,26 @@
 // The statements that read tokens and the logins of computers, the ones that make room for a new login, the one that removes the tokens that ended long ago, and what a change of the settings is written and read back with.
 
-import { and, asc, count, eq, gt, inArray, isNull, lt, or, type SQL, sql as fragment } from "drizzle-orm";
+import { and, asc, count, eq, sql as fragment, gt, inArray, isNull, lt, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import * as v from "valibot";
 
-import type { LoginId, PendingLogin, UserCode } from "../auth/computer-logins";
-import type { TokenExpiry, TokenId, TokenRecord } from "../auth/tokens";
-import { HISTORY_KEPT_MS } from "../records/audit";
-import { TOKEN_ID } from "../records/fields";
-import type { SettingValues } from "../records/settings";
-import type { LoginDecision, Signed, SignedByPerson } from "./database";
-import type { Statement, StatementResult } from "./driver";
-import { audit, logins, settings, tokens } from "./schema";
-import { BUILD, built, CHANGED, insertFrom, PLAIN_AUDIT_COLUMNS } from "./statements";
+import type { ComputerLogin, LoginId, PendingLogin, UserCode } from "../../auth/computer-logins";
+import type { TokenExpiry, TokenId, TokenRecord } from "../../auth/tokens";
+import { HISTORY_KEPT_MS } from "../../records/audit";
+import { computerLoginFromRow } from "../../records/computer-login";
+import { TOKEN_ID } from "../../records/fields";
+import { visitorKeyFromRow } from "../../records/secret";
+import { SETTING_VALUES, type SettingValues } from "../../records/settings";
+import type { LoginDecision, Signed, SignedByPerson } from "../database";
+import type { Statement, StatementResult } from "../driver";
+import { audit, logins, secrets, settings, tokens } from "../schema";
+import { BUILD, built, CHANGED, insertFrom, PLAIN_AUDIT_COLUMNS } from "../statements";
+
+/** The settings, as JSON text. */
+export const READ_SETTINGS = built(BUILD.select({ value: settings.value }).from(settings).where(eq(settings.id, 1)));
+
+/** The visitor key, as hex text. */
+export const READ_VISITOR_KEY = built(BUILD.select({ value: secrets.value }).from(secrets).where(eq(secrets.name, "visitor_key")));
 
 /** The columns a token is written with. */
 export const TOKEN_COLUMNS = [tokens.id, tokens.hash, tokens.scope, tokens.note, tokens.created_at, tokens.expires_at, tokens.allowed_by];
@@ -310,4 +318,23 @@ export function makeRoomOfAll(login: PendingLogin, all: number): Statement {
   const evicted = fragment`(SELECT CASE WHEN SUM(held) >= ${all} THEN substr(MIN(printf('%04d', 9999 - held) || oldest), 21) END FROM (${byVisitor}))`;
 
   return built(BUILD.delete(logins).where(fragment`${logins.id} = ${evicted} AND ${isNewLogin(login)}`));
+}
+
+export function loginIn(result: StatementResult | undefined): ComputerLogin | undefined {
+  const row = result?.rows[0];
+
+  return row === undefined ? undefined : computerLoginFromRow(row);
+}
+
+export function visitorKeyIn(result: StatementResult | undefined): Uint8Array<ArrayBuffer> | undefined {
+  const row = result?.rows[0];
+
+  return row === undefined ? undefined : visitorKeyFromRow(row);
+}
+
+export function settingsIn(result: StatementResult | undefined): SettingValues | undefined {
+  const value = result?.rows[0]?.value;
+  if (typeof value !== "string") return undefined;
+
+  return v.parse(SETTING_VALUES, JSON.parse(value));
 }

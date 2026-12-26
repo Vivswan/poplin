@@ -23,7 +23,7 @@ import type { AutoStart, UpdateCheck } from "../records/update";
 import type { VersionContents } from "../records/version-contents";
 import type { ManifestFile, Upload, UploadId, UploadPlan } from "../records/upload";
 import type { CountedViews, SiteViews } from "../records/views";
-import type { ProblemNote } from "./problems";
+import type { ProblemNote } from "./upkeep/problems";
 
 /** How many entries of the audit log, counted by `seq`, one narrowed reading looks at before it stops. */
 export const AUDIT_WINDOW = 5000;

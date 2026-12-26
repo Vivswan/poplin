@@ -1,19 +1,20 @@
 // The statements that read and change sites and their kept versions, and the conditions a listing of sites is narrowed and ordered by.
 
-import { and, asc, desc, eq, exists, gt, isNotNull, isNull, ne, notExists, or, type SQL, sql as fragment } from "drizzle-orm";
+import { and, asc, desc, eq, exists, sql as fragment, gt, isNotNull, isNull, ne, notExists, or, type SQL } from "drizzle-orm";
 import { alias, type SQLiteColumn } from "drizzle-orm/sqlite-core";
 import * as v from "valibot";
 
-import type { PublicName } from "../names/names";
-import { SITE_ID, SITE_NAME } from "../records/fields";
-import { type NEW_SITE, type SiteAccess, type SiteFolder, siteFromRow, TITLE } from "../records/site";
-import type { SiteId } from "../sites/ids";
-import type { UploadId } from "../records/upload";
-import { SITE_VIEWS, viewDays } from "../records/views";
-import type { Signed, SiteDetails, SitesPage, SitesQuery, SitesShown } from "./database";
-import type { Statement, StatementResult } from "./driver";
-import { earlierIds, requestCounts, sites, tokens, uploads, versions } from "./schema";
-import { BUILD, CHANGED, ONE, built, insertFrom, qualified, written } from "./statements";
+import type { PublicName } from "../../names/names";
+import type { AuditAction } from "../../records/audit";
+import { SITE_ID, SITE_NAME } from "../../records/fields";
+import { type NEW_SITE, type Site, type SiteAccess, type SiteFolder, siteFromRow, TITLE } from "../../records/site";
+import type { UploadId } from "../../records/upload";
+import { SITE_VIEWS, viewDays } from "../../records/views";
+import type { SiteId } from "../../sites/ids";
+import type { Done, Refused, Signed, SiteDetails, SitesPage, SitesQuery, SitesShown } from "../database";
+import type { Statement, StatementResult } from "../driver";
+import { audit, earlierIds, requestCounts, sites, tokens, uploads, versions } from "../schema";
+import { AUDIT_COLUMNS, BUILD, built, CHANGED, insertFrom, ONE, qualified, written } from "../statements";
 
 /** The columns a version is written with. */
 export const VERSION_COLUMNS = [versions.folder, versions.number, versions.published_at, versions.published_by, versions.bytes, versions.files, versions.missing_page, versions.bare_files];
@@ -344,4 +345,33 @@ export function pageIn(listed: StatementResult | undefined, query: SitesQuery): 
 /** The public name an access carries, as the `public_name` column stores it: none for a site that is not public. */
 export function publicNameOf(access: SiteAccess): PublicName | null {
   return access.access === "public" ? access.public_name : null;
+}
+
+/** The audit entry of a change to the site now at the given id, written only when the statement before it changed a row. */
+export function auditOfSite(signed: Signed, action: AuditAction, id: SiteId, detail: Readonly<Record<string, unknown>>): Statement {
+  const entry = fragment`SELECT ${signed.at}, ${signed.by}, ${action}, ${sites.id}, ${sites.name}, ${JSON.stringify(detail)} FROM ${sites} WHERE ${sites.id} = ${id} AND ${CHANGED}`;
+
+  return insertFrom(audit, AUDIT_COLUMNS, entry);
+}
+
+export function siteIn(result: StatementResult | undefined): Site | undefined {
+  const row = result?.rows[0];
+
+  return row === undefined ? undefined : siteFromRow(row);
+}
+
+export function done(result: StatementResult | undefined): Done {
+  const site = siteIn(result);
+  if (site === undefined) throw new Error("a change to a site was made and the site is not there to read");
+
+  return { kind: "done", site };
+}
+
+/** Why a site that is live could not be changed: there is none, or it sits in the trash. `undefined` for a live site. */
+export function unreachable(site: Site | undefined): Refused<"not_found" | "in_trash"> | undefined {
+  if (site === undefined) return { kind: "not_found" };
+
+  if (site.state === "trash") return { kind: "in_trash" };
+
+  return undefined;
 }

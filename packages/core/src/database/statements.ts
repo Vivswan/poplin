@@ -1,11 +1,16 @@
 // How a statement is built from the schema `schema.ts` declares and handed to the driver: the builder every statement starts from, and the small parts many statements share.
 
-import { getTableName, type SQL, sql as fragment } from "drizzle-orm";
+import { sql as fragment, getTableName, type SQL } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
 
+import type { AuditAction } from "../records/audit";
+import type { Signed } from "./database";
 import type { SqlValue, Statement } from "./driver";
 import { audit } from "./schema";
+
+/** The columns an audit entry is written with; `seq` is the engine's to give. */
+export const AUDIT_COLUMNS = [audit.at, audit.actor, audit.action, audit.site_id, audit.site_name, audit.detail];
 
 /** Where statements are built from the declared schema. None is run here: each goes to the driver, in a batch. */
 export const BUILD = drizzle(() => Promise.reject(new Error("a statement is run by the driver, in a batch")));
@@ -56,4 +61,9 @@ export function written(text: SQL): Statement {
  */
 export function insertFrom(table: SQLiteTable, columns: readonly SQLiteColumn[], select: SQL): Statement {
   return written(fragment`INSERT INTO ${table} (${fragment.join(columns.map(bare), fragment`, `)}) ${select}`);
+}
+
+/** The audit entry of a change to no site, written only when the statement before it changed a row. */
+export function auditPlain(signed: Pick<Signed, "by" | "at">, action: AuditAction, detail: Readonly<Record<string, unknown>>): Statement {
+  return insertFrom(audit, PLAIN_AUDIT_COLUMNS, fragment`SELECT ${signed.at}, ${signed.by}, ${action}, ${JSON.stringify(detail)} WHERE ${CHANGED}`);
 }

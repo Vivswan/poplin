@@ -1,13 +1,14 @@
 // The statements that read and change uploads, the room an upload is given, and the day's count of writes to the store.
 
-import { and, eq, type SQL, sql as fragment } from "drizzle-orm";
+import { and, eq, sql as fragment, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 
-import type { UploadId } from "../records/upload";
-import type { UploadRoom, UploadSize } from "./database";
-import type { Statement } from "./driver";
-import { declaredFiles, sites, totals, uploads, versions } from "./schema";
-import { BUILD, CHANGED, bare, built, insertFrom } from "./statements";
+import type { AuditAction } from "../../records/audit";
+import { type Upload, type UploadId, uploadFromRow } from "../../records/upload";
+import type { Signed, UploadRoom, UploadSize } from "../database";
+import type { Statement, StatementResult } from "../driver";
+import { audit, declaredFiles, sites, totals, uploads, versions } from "../schema";
+import { AUDIT_COLUMNS, BUILD, bare, built, CHANGED, insertFrom } from "../statements";
 
 /** Every column of an upload but its manifest. */
 export const UPLOAD_FIELDS = {
@@ -121,4 +122,17 @@ export function hasAccess(upload: UploadId, access: string | null, publicName: s
   const asked = fragment`${sites.folder} = ${folderOf(upload)} AND ${sites.access} = ${access} AND ${sites.public_name} IS ${publicName}`;
 
   return fragment`(${access} IS NULL OR EXISTS (SELECT 1 FROM ${sites} WHERE ${asked}))`;
+}
+
+/** The audit entry of a change made with an upload to its site, written only when the statement before it changed a row. */
+export function auditWithUpload(signed: Signed, action: AuditAction, upload: UploadId, detail: Readonly<Record<string, unknown>>): Statement {
+  const entry = fragment`SELECT ${signed.at}, ${signed.by}, ${action}, ${sites.id}, ${sites.name}, ${JSON.stringify(detail)} FROM ${sites} WHERE ${sites.folder} = ${folderOf(upload)} AND ${CHANGED}`;
+
+  return insertFrom(audit, AUDIT_COLUMNS, entry);
+}
+
+export function uploadIn(result: StatementResult | undefined): Upload | undefined {
+  const row = result?.rows[0];
+
+  return row === undefined ? undefined : uploadFromRow(row);
 }

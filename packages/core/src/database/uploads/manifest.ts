@@ -1,6 +1,6 @@
 // An upload's manifest as its row holds it: one JSON object, the declared files under keys made from their paths, so the engine reads one file out of it without walking the rest.
 
-import type { ManifestFile } from "../records/upload";
+import type { ManifestFile } from "../../records/upload";
 
 /** Where the 32-bit FNV-1a hash starts, as the signed number those bits are: an engine keeps a hash that starts as one in whole-number arithmetic. */
 const FNV_OFFSET = 0x811c9dc5 | 0;
