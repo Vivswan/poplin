@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.1.6](https://github.com/Vivswan/poplin/compare/v0.1.5...v0.1.6) (2026-12-26)
+
+
+### Features
+
+* **app:** the Settings screen says where the records are, and Usage shows no D1 limit on a libSQL install ([#545](https://github.com/Vivswan/poplin/issues/545)) ([ff65406](https://github.com/Vivswan/poplin/commit/ff6540622ff1c051918b97b15e975f70df5e1d06))
+* **cloudflare:** keep an install's sites in an S3 bucket of your own ([#537](https://github.com/Vivswan/poplin/issues/537)) ([80332f4](https://github.com/Vivswan/poplin/commit/80332f41fbf3c819ce82e1463e3244f577092299))
+* **cloudflare:** keep the records in a libSQL database of your own ([#540](https://github.com/Vivswan/poplin/issues/540)) ([c7f0ddf](https://github.com/Vivswan/poplin/commit/c7f0ddf3cb6b770ad4be101e12a9866eb5cadcaf))
+* **core:** a read-only mark on a batch, so a libSQL server reads without the write lock ([#524](https://github.com/Vivswan/poplin/issues/524)) ([35c7e3a](https://github.com/Vivswan/poplin/commit/35c7e3a780eec887c43b3e804d172d137ec35e0b))
+* **core:** a SQL driver on a libSQL server over HTTP ([#518](https://github.com/Vivswan/poplin/issues/518)) ([65b8b43](https://github.com/Vivswan/poplin/commit/65b8b43a89dc1f47d5eac66dbad389dfca5f2947))
+* **core:** an object store and upload tickets over the S3 API ([#513](https://github.com/Vivswan/poplin/issues/513)) ([2f4c42e](https://github.com/Vivswan/poplin/commit/2f4c42e2e314889aa81214dec57d2ac85f444965))
+
+
+### Bug Fixes
+
+* **cli:** a route or a path that is not found is named as such, with no list hint ([#561](https://github.com/Vivswan/poplin/issues/561)) ([d6b358a](https://github.com/Vivswan/poplin/commit/d6b358a41e6a58fdb9283b6d74428ec1027a2baf))
+* **cli:** count a resent file once in the import's and the publish's progress ([#526](https://github.com/Vivswan/poplin/issues/526)) ([8e1a50b](https://github.com/Vivswan/poplin/commit/8e1a50b7fe5a2a9d4da2221aca03c7f1548c4b92))
+* **cli:** finish a publish once a page of missing files while every file it lacks may still go again ([#532](https://github.com/Vivswan/poplin/issues/532)) ([e5166a8](https://github.com/Vivswan/poplin/commit/e5166a8b984f70aeefbfc68ed502c09be38dc277))
+* **cli:** resend a file that changed since the manifest instead of ending the publish ([#521](https://github.com/Vivswan/poplin/issues/521)) ([7fb5dad](https://github.com/Vivswan/poplin/commit/7fb5dad7571e75d12e4fb6f6dcb72437f48b761a))
+* **cli:** say an upload ran out or was given up, not that a site is missing ([#534](https://github.com/Vivswan/poplin/issues/534)) ([7791251](https://github.com/Vivswan/poplin/commit/7791251c32c2a005ce559b71ae75ccffb28c9c2e))
+* **cloudflare:** a cancel during the release fetch is a cancel, not an unreachable website ([#565](https://github.com/Vivswan/poplin/issues/565)) ([7431d26](https://github.com/Vivswan/poplin/commit/7431d264d32bfd5ade8b0d0952002db88e938722))
+* **cloudflare:** hold an own bucket to a release its Worker can serve ([#544](https://github.com/Vivswan/poplin/issues/544)) ([b7fc8d5](https://github.com/Vivswan/poplin/commit/b7fc8d507f3c8963e58885d74e1dd1e1000dd630))
+* **cloudflare:** probe an own bucket before the database is stamped ([#546](https://github.com/Vivswan/poplin/issues/546)) ([ecff094](https://github.com/Vivswan/poplin/commit/ecff0947d5947e430a43c461c0c78e9d0c55886f))
+* **cloudflare:** run each round of a job in a Workflow instance of its own ([#514](https://github.com/Vivswan/poplin/issues/514)) ([3e5f558](https://github.com/Vivswan/poplin/commit/3e5f558ac1a5a6c65bbf6b09863b13f5c0aaca88))
+* **cloudflare:** stop a job's chain of instances within one invocation's allowance ([#523](https://github.com/Vivswan/poplin/issues/523)) ([d516d15](https://github.com/Vivswan/poplin/commit/d516d15394b939e6f41386cf1e0a0d21eab5a7f7))
+* **cloudflare:** the retry probe stops on a chain read short, and judges sharing by the copy rounds alone ([#536](https://github.com/Vivswan/poplin/issues/536)) ([e013dd1](https://github.com/Vivswan/poplin/commit/e013dd13c4c37f82ba668c035ae67a3eb88cf940))
+* **core:** a copy's guard on the caller's calls reads the database's line on a shared pool ([#552](https://github.com/Vivswan/poplin/issues/552)) ([f70bf1d](https://github.com/Vivswan/poplin/commit/f70bf1dddc4b86b5c3536ac7939750952ea15f1c))
+* **core:** a database behind fetch and a store behind fetch share one pool of outside calls ([#551](https://github.com/Vivswan/poplin/issues/551)) ([b9be9b3](https://github.com/Vivswan/poplin/commit/b9be9b3815c03437c3560f2964c3840aebc83a14))
+* **core:** a folder named after a key the rules refuse is counted as foreign, not listed and refused ([#560](https://github.com/Vivswan/poplin/issues/560)) ([b57f736](https://github.com/Vivswan/poplin/commit/b57f736b75415f83c450cfdab79581dce19a800a))
+* **core:** an upload ticket never outlives its upload ([#525](https://github.com/Vivswan/poplin/issues/525)) ([6c39b5a](https://github.com/Vivswan/poplin/commit/6c39b5a51c4f8e23d2dcc1dc87d78429c07ffc40))
+* **core:** list a key the rules refuse as foreign, and remove it with its folder ([#516](https://github.com/Vivswan/poplin/issues/516)) ([cede702](https://github.com/Vivswan/poplin/commit/cede702077f59225108519a9e6ce5b569f99a8fc))
+* **core:** list a key with a backslash as foreign on every store, shown nowhere and removed with its folder ([#530](https://github.com/Vivswan/poplin/issues/530)) ([ea0c6d3](https://github.com/Vivswan/poplin/commit/ea0c6d30a96a30b15b8f85abdff80a9e661e494a))
+* **core:** measure a manifest's paths against the store's key headroom ([#517](https://github.com/Vivswan/poplin/issues/517)) ([eb6308e](https://github.com/Vivswan/poplin/commit/eb6308e65fc3982be87e67cf0b41a24c81caa0e3))
+* **core:** measure a served, exported, or listed path against the store's own bound ([#520](https://github.com/Vivswan/poplin/issues/520)) ([1d43bd3](https://github.com/Vivswan/poplin/commit/1d43bd362df7120beeb97b064da399791a6b728c))
+* **core:** the schema ledger is read in a batch that may write, so a read beside an open upgrade waits for it ([#535](https://github.com/Vivswan/poplin/issues/535)) ([a977fb3](https://github.com/Vivswan/poplin/commit/a977fb3cdbe3527bba869059909cec842441986c))
+
 ## [0.1.5](https://github.com/Vivswan/poplin/compare/v0.1.4...v0.1.5) (2026-12-07)
 
 
