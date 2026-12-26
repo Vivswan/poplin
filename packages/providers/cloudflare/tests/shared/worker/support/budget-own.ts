@@ -57,7 +57,7 @@ export const OWN_BUDGETS: Readonly<Record<string, Budget>> = {
 
 /** Why a row over a ceiling on a bucket and a database of the person's own is let through for now, by name. */
 export const OWN_KNOWN: Readonly<Record<string, string>> = {
-  "Domain screen: repair": "a repair puts the whole login back in one request, 40 requests to Cloudflare and 4 queries, past the outside's 40 with them: a request is not sized as a scheduled run's pieces are, tracked as task 48",
+  "Domain screen: repair": "a repair puts the whole login back in one request, 40 requests to Cloudflare and 4 queries, past the outside's 40 with them: a request is not sized as a scheduled run's pieces are",
 };
 
 /** The rows not measured on a bucket and a database of the person's own, by name, each with why: a row that would measure another scenario there under its own name. */

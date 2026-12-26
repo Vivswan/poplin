@@ -93,7 +93,7 @@ const CALLS = {
 /** What a repair that sent its count of requests before it was through is noted as: the account's lists run past a run's requests, and the next day's run goes on where it stopped. */
 const NO_ROOM = "no_room: the account's Access lists run past the requests one run has";
 
-/** What a repair whose keeping of the alerts sent its count before it was through is noted as: the alert left is kept by the next run's bounded try, which the piece stays due for. */
+/** What a repair whose keeping of the alerts sent its count before it was through is noted as: the login is stopped for the day, and the alert left is kept by the next day's first run with room, or by a person's Domain repair sooner. */
 const NO_ROOM_ALERTS = "no_room: the account's alerts run past the requests one run has";
 
 /** What the moment a repair last wrote the users' policy is kept under, beside the pieces: the start the users' carry is done once for. */
@@ -287,7 +287,10 @@ function keptAlerts(running: Pick<Running, "keepAlerts">, emails: readonly strin
   return emails.length === 0 ? Promise.resolve({ wrote: [] }) : running.keepAlerts(emails);
 }
 
-/** What a piece comes to by the refusal its side at Cloudflare answered last: no answer leaves it due for the next run; a try stopped at its count leaves it due for the next bounded try; all else is done, noted by the carry where a person must act. */
+/**
+ * What a piece comes to by the refusal its side at Cloudflare answered last: no answer leaves it due for the next run; all else is done, noted by the carry where a person must act.
+ * A try stopped at its count waits, stopped for the day: the next day's first run with room tries the side again, or a person's Domain repair sooner.
+ */
 function outcomeOf(refusal: string | undefined): PieceOutcome {
   if (refusal === "unreachable") return "failed";
 
@@ -338,7 +341,10 @@ function repairEnded(refusal: Exclude<Repaired["refusal"], undefined>): Ended {
   return { noted: refusal === "no_room" ? NO_ROOM : refusal, outcome: "done" };
 }
 
-/** How the alerts' keeping after a repair that came through ends: one that sent its count is noted, and the piece waits for the next run's bounded try; no answer leaves the piece due; a key that may not make an alert is the Domain screen's to show. */
+/**
+ * How the alerts' keeping after a repair that came through ends: one that sent its count is noted, and the piece waits, stopped for the day: the next day's first run with room keeps the alert left, or a person's Domain repair sooner.
+ * No answer leaves the piece due; a key that may not make an alert is the Domain screen's to show.
+ */
 function alertsEnded(refusal: KeptAlerts["refusal"]): Ended {
   return { noted: refusal === "no_room" ? NO_ROOM_ALERTS : undefined, outcome: outcomeOf(refusal) };
 }
@@ -470,9 +476,9 @@ function settledBy(mark: number | null, now: number): boolean {
 }
 
 /**
- * Carry to Cloudflare what still waits there, and confirm what a try carried, where the install holds a key to do it with and the run takes the calls: a refusal, or no room, leaves the change waiting for the next run.
+ * Carry to Cloudflare what still waits there, and confirm what a try carried, where the install holds a key to do it with and the run takes the calls: a refusal, or a run short of room, leaves the change waiting for the next run.
+ * A try that sent its count is the exception: its side is stopped for the day and carried by no run of it, since on an account past the stated sizes the carry would take its requests from every run and leave the steps none.
  * A change of the users is carried at once. What a try compared, the guard rules and the alerts' address, is read again only once its mark is old enough, and the mark goes where that read found nothing to write.
- * A side whose carry stopped at its count today is carried by no run of the day: on an account past the stated sizes the carry would take its requests from every run and leave the steps none.
  *
  * @param anew - the pieces this run ran, whatever each came to: after the users carried anew, or the guard rules written anew, a read now would trail that write and confirm nothing, and a second carry would spend the pool twice
  */
