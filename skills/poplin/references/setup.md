@@ -253,7 +253,7 @@ Where `next.step` is the command you just ran, its `command` keeps `--keep-data`
 
 A consent is never in `command`. Where a repair found kept data and no install, its sentence names `--adopt`: ask the user before you add it, since it uses the data with what it holds.
 
-That command carries no `--storage` and no `--database`, since no Worker remains to say where the files and the records were. Its sentence names the storage options to pass; the database options of part a are yours to put back on the line as well. The token goes on no line: the user gives it at the hidden question, or the job's secret store sets its variable.
+That command carries no `--storage` and no `--database`, since no Worker remains to say where the files and the records were. Its sentence says: pass the storage and database options the install had, none for poplin's own, and clear any such variable left in the environment. The token goes on no line: the user gives it at the hidden question, or the job's secret store sets its variable.
 
 Where a repair found an install started for another place, `command` holds that place's option: use it in place of yours.
 

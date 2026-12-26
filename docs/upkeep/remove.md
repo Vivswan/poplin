@@ -89,9 +89,12 @@ npx poplin uninstall cloudflare --no-domain --dry-run
 
 It asks whether to open the token's form, lists the steps on it, then asks for the token without showing what you paste. The form is filled as [without a domain](../start/without-a-domain.md#the-account-token) or [under a domain](../start/install.md#3-make-the-account-token) shows.
 
-The removal's form lists Workers R2 Storage: Edit on every install, a bucket of your own included, since the form is made before any token exists, and D1: Edit on an install whose records are in D1.
+| The form                                             | Workers R2 Storage: Edit           | D1: Edit                             |
+| ---------------------------------------------------- | ---------------------------------- | ------------------------------------ |
+| the one the command opens, before any token exists   | on every install                   | on every install                     |
+| the link on a `blocked` row, once the Worker is read | left out with a bucket of your own | left out with a database of your own |
 
-An own-bucket removal needs the first right only to take a leftover `poplin-sites` bucket; a token without it is refused nothing else, and a denied listing reads as no bucket of poplin's. An own-database removal's form has no D1: Edit: the look lists no D1 database for such an install.
+An own-bucket removal needs the R2 right only to take a leftover `poplin-sites` bucket; a token without it is refused nothing else, and a denied listing reads as no bucket of poplin's.
 
 **Step 4 asks for the token again.** Cloudflare shows a new token once: leave its page open until step 4 is done. If the page is gone, choose Roll in the token's menu, under My Profile, then API Tokens: it shows a new text.
 
@@ -290,7 +293,7 @@ A dry run with `--keep-data` lists the same. The kept bucket, with R2, and the d
 | It says                                                  | Means                                                | Do                                                                            |
 | -------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `This account has no install. Nothing changed.`          | the token is of an account with no install           | make the token in the account the install is in                               |
-| `Only the data remains, and --keep-data keeps it.`       | the install is removed, and only its kept data is left | to remove the data too, run the line without `--keep-data`                  |
+| `Only the data remains, and --keep-data keeps it.`       | the install is removed, and only its kept data is left | to remove the data too, run the line without `--keep-data`; to take it up again, [Keep the data](#keep-the-data) |
 | `The install in this account is`, a place, `not` yours, and `Pass` with a line | the line named another place than the install's: `--no-domain` for an install under a domain, the other way round, or another domain | run it again with what the sentence gives after `Pass`, which the `Fix:` line under it prints: `--domain` and its domain, or `--no-domain`, and `--account` where your line gave it |
 | `This account has an incomplete install`, a place, and `Pass` with a line | an install that was never finished was started for another place than the line named | the line after `Pass` is that install's place, `--domain` and that domain, or `--no-domain`, with `--account` where your line gave it; `next.command` holds it too, under a `Fix:` line. Run the removal again with it |
 | `The confirmation does not match`, and the text          | the text you typed is not the install's own; before a leftover removal, not the name of what this run deletes, `poplin-sites` or `poplin`; or `--confirm` was given for a plan that asks for no word | run it again, and type the text the line names, or give no `--confirm` where the dry run shows no word: nothing was deleted |
