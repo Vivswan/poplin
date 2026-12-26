@@ -4,8 +4,8 @@
 
 import { homepage } from "../../../../../../cli/package.json";
 import { textUpTo } from "@poplin/core/src/api/text-up-to";
+import { isCancel } from "@poplin/core/src/install/installer";
 import { publishedPins, type ReleasePins } from "@poplin/core/src/records/release";
-import { isCancel } from "../../install/pieces/database/probe";
 
 /** The repository the releases are made in. */
 const REPOSITORY = "https://github.com/Vivswan/poplin";

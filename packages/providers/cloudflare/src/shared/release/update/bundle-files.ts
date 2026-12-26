@@ -8,11 +8,11 @@
 // The source map goes along when the manifest names one of 16 MiB at most; a release with a larger one, or none, is taken without it.
 // Where the files come from is trusted for nothing, and a manifest this code cannot read as an upload is refused: `needs_hand`.
 
+import { isCancel } from "@poplin/core/src/install/installer";
 import { bundleFileProblem, readBundle } from "@poplin/core/src/records/release-bundle";
 import { type ReleasePins, releaseDigest } from "@poplin/core/src/records/release";
 import { concatUint8Arrays } from "uint8array-extras";
 import * as v from "valibot";
-import { isCancel } from "../../install/pieces/database/probe";
 import { MAP_FILE, MODULE_FILE } from "../publish/bundle-manifest";
 import { bundleAddress, MANIFEST_FILE } from "../publish/release-source";
 

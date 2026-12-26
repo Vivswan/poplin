@@ -10,7 +10,7 @@
 // A folder with an object named in a way no store of poplin's reads is refused: an install beside it would fail its every sweep. The look walks a folder that holds anything to its end for one; the probe reads its first key.
 // The bucket's own words are never passed on: an error of the S3 API quotes the request, the key's id among them. Each failure is told in fixed words, by its status.
 
-import { AFTER_STOP_MS, type Reach } from "@poplin/core/src/install/installer";
+import { AFTER_STOP_MS, isCancel, type Reach } from "@poplin/core/src/install/installer";
 import type { UploadId } from "@poplin/core/src/records/upload";
 import { withPrefix } from "@poplin/core/src/storage/prefixed";
 import { S3Store } from "@poplin/core/src/storage/s3/store";
@@ -82,11 +82,6 @@ export type Probed =
 
 /** What the look found under the folder: nothing, an object of somebody's, one named in a way no store of poplin's reads, with its key as the bucket lists it, or no answer, with why. */
 export type Folder = { readonly kind: "empty" } | { readonly kind: "held" } | { readonly kind: "foreign"; readonly key: string } | { readonly kind: "unread"; readonly why: string };
-
-/** Whether an error is the run's stop, which aborted the request: a person's, which no words of the bucket's answer. */
-function isCancel(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
-}
 
 /** The status a thrown error names, as the words it is told in. */
 function wordsOf(error: unknown): string {

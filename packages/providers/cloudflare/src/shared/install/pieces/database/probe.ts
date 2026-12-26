@@ -19,7 +19,7 @@
 import { readBatch, type SqlDriver } from "@poplin/core/src/database/driver";
 import { LibsqlDriver, type LibsqlPlace } from "@poplin/core/src/database/libsql/driver";
 import { isStamped } from "@poplin/core/src/database/open";
-import type { Reach } from "@poplin/core/src/install/installer";
+import { isCancel, type Reach } from "@poplin/core/src/install/installer";
 import type { Records, Untaken } from "../../upkeep/repair/settings";
 
 /** The one question that tells whose a database is: the names and kinds of its tables and views. Triggers and indexes go with their tables, poplin's own among a held database's, and are not read. */
@@ -94,11 +94,6 @@ export type Tables = { readonly kind: "empty" } | { readonly kind: "held" } | { 
 
 /** What the look found, and whether the token writes: the tables, or a database that took no write with the token, with why. */
 export type Probed = Tables | { readonly kind: "unwritable"; readonly why: string };
-
-/** Whether an error is the run's stop, which aborted the request: a person's, which no words of the server answer. */
-export function isCancel(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
-}
 
 /** The status the server answered, where the driver's error names one; `undefined` for an error of another kind. */
 export function statusAnswered(error: unknown): string | undefined {
