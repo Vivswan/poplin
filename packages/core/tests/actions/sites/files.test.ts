@@ -179,6 +179,28 @@ describe("listFolder", () => {
     ]);
   });
 
+  // Drift: the dashboard draws a row for every folder a page names and reads it on a press; a bucket names a folder after any key under it, one written past the store among them.
+  // A folder whose own path breaks a key rule, named, would draw a row that every press answers with a refusal, for as long as the key stays. It is counted with the foreign keys instead, as each key in it would be.
+  test.each([
+    ["a Windows path", "assets/img\\old/photo.jpg", "assets/img\\old"],
+    ["a doubled slash", "assets//stray.css", "assets/"],
+  ])("a folder named after %s written past the store is counted as foreign and named nowhere, where every folder a page names opens", async (_what, raw, named) => {
+    const world = await makeWorld();
+    const site = await nested(world);
+    world.putRaw(`${await world.folderOf(site)}/v1/${raw}`);
+
+    const page = await listFolder(world.install, OWNER, { site, version: 1, folder: "assets" });
+    if (!page.ok) throw new Error(`the listing was refused: ${page.code}`);
+
+    const opened = await Promise.all(page.folders.map((path) => listFolder(world.install, OWNER, { site, version: 1, folder: path })));
+
+    expect<unknown>([page, opened.map((one) => one.ok), await listFolder(world.install, OWNER, { site, version: 1, folder: named })]).toEqual([
+      { ok: true, folders: ["assets/img"], files: [{ path: "assets/app.css", size: 14 }], foreign: 2, total: 7 },
+      [true],
+      { ok: false, code: "bad_argument", about: "folder" },
+    ]);
+  });
+
   // Drift: a folder's path is the caller's text; one that was put into the prefix as it came would list another version, another site, or the whole bucket.
   test.each([
     ["a path that climbs to another version", OWNER, { version: 1, folder: "../v2" }, { ok: false, code: "bad_argument", about: "folder" }],

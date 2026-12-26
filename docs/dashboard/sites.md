@@ -72,7 +72,7 @@ No folder is read while Files is folded. While it is open, the panel reads the t
 
 A panel reads its site each time it opens, and Files waits for the answer. Where the site could not be read, Files says why and reads no folder.
 
-A new link starts the site's files over. [What one action costs](../upkeep/cost/what-one-action-costs.md) has the numbers of a read. A listing counts the objects under a site's folder whose keys poplin's rules refuse as `foreign`, and skips them.
+A new link starts the site's files over. [What one action costs](../upkeep/cost/what-one-action-costs.md) has the numbers of a read. A listing counts the objects under a site's folder whose keys poplin's rules refuse as `foreign`, and skips them; a folder whose own path they refuse counts once, with everything in it.
 
 Where a site was deleted for good and imported again, a folder of its live version that was read before does not read on: Show more says `This list is out of date. Load the page again.`
 
