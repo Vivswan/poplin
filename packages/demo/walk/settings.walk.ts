@@ -1,6 +1,5 @@
-// The Settings screen under the wheel: its rows scroll, and the page around them never does. A count too large to keep, which is refused at its field. The switch of the logs, which stays as it was saved.
-// And the moment Save rests after a save the install carries by itself. The choice of who gets the alerts, which holds a user ticked in its list.
-// And where a row's parts stand: the key on the line of its name on a wide screen, and the switches of a phone at one edge.
+// The Settings screen under the wheel: its rows scroll and the page around them never does, a count too large to keep is refused at its field, and the switch of the logs stays as saved.
+// And Save at rest after a save the install carries by itself, the alerts to a user ticked in a list, the key on the line of its name on a wide screen, a phone's switches at one edge, and a group found by its name twice with the page still there.
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
@@ -225,4 +224,14 @@ test("after a save the install carries by itself, Save and Discard take no press
   await expect(save).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("switch", { name: LOGS.label, exact: true })).toBeChecked();
+});
+
+// Drift: a group of the settings would take its name from its heading by an id again: Firefox ends the page when such a name is read once by the walk's own scripts and once among the page's.
+test("a group of the settings is found by its name twice, by a count and among the page's own scripts, and the page stays", async ({ page }) => {
+  await arrive(page);
+  await toSection(page, "Settings");
+  const group = page.getByRole("region", { name: "New sites", exact: true });
+
+  await expect(group).toHaveCount(1);
+  expect(await group.evaluateAll((all) => all.length)).toBe(1);
 });

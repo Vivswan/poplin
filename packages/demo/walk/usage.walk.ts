@@ -1,8 +1,9 @@
 // The Usage screen in a browser: that the table fits its room, where the icons at a row's end stand, what a day's line is called, the lines of the host's own figures, and where the numbers of a phone's list end, and where the list of Compare sites ends.
+// And the names of the graph's lines on a phone, the block read by its name with one site compared, the order of the list that picks the sites, what went wrong listed as problems, and Enter in that list.
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, FIRST_LOAD_MS, screenHeading, test, toSection } from "./visit";
+import { arrive, FIRST_LOAD_MS, ownClipboard, PHONE, rows, SAMPLE, said, screenHeading, test, tickSite, toSection, VIEWPORTS } from "./visit";
 
 /** The screens the walk is taken on: the widest, and the narrowest the table fits. */
 const SCREENS = [
@@ -21,6 +22,12 @@ const [SOME_SITES, ONE_SITE] = ["e", "pricing"];
 
 /** Three days in milliseconds: further than any time zone is from UTC. */
 const THREE_DAYS_MS = 259_200_000;
+
+/** The key the browser keeps the choice of the graph under: its days, and its sites by the titles they were picked with. */
+const VISITS_CHOICE_KEY = "poplin.usage.visits";
+
+/** A site's title too long for two names of the graph's lines to share a row of a phone. */
+const LONG_TITLE = "Field notes of the northern team, part";
 
 /** Open the Usage screen of the sample install by its section, or of the install that holds nothing by its address. */
 async function openUsage(page: Page, empty: boolean): Promise<void> {
@@ -43,6 +50,23 @@ function fit(page: Page): Promise<{ over: number; cut: string[] }> {
     const cut = [...drawn.querySelectorAll<HTMLElement>("tbody .truncate")].filter((value) => value.scrollWidth > value.clientWidth).map((value) => value.textContent ?? "");
 
     return { over: (room?.scrollWidth ?? 0) - (room?.clientWidth ?? -1), cut };
+  });
+}
+
+/** Tick every site in the list that picks the sites of the graph, and close the list. */
+async function pickEverySite(page: Page): Promise<void> {
+  await page.getByRole("combobox", { name: "Compare sites", exact: true }).click();
+  await page.getByRole("button", { name: "Select all", exact: true }).click();
+  await page.keyboard.press("Escape");
+}
+
+/** Of the names of the graph's lines: how many there are, how many are whole in their room (a room that scrolls on its own, or else the list itself), and on how many rows those stand. */
+async function wholeNames(names: Locator): Promise<{ readonly all: number; readonly whole: number; readonly rows: number }> {
+  return names.evaluate((list) => {
+    const room = (list.closest("[data-slot='scroll-area']") ?? list).getBoundingClientRect();
+    const whole = [...list.children].map((name) => name.getBoundingClientRect()).filter((name) => name.top >= room.top - 1 && name.bottom <= room.bottom + 1);
+
+    return { all: list.children.length, whole: whole.length, rows: new Set(whole.map((name) => Math.round(name.top))).size };
   });
 }
 
@@ -221,4 +245,132 @@ test.describe("for a reader in UTC, whose date is the day of the numbers", () =>
     await expect(table.getByRole("row", { name: /^Processing time/u }).getByText("Slow", { exact: true })).toBeVisible();
     await expect(table.getByRole("row", { name: /^Processing time/u }).getByText(/the limit/u)).toHaveCount(0);
   });
+});
+
+test.describe("on a phone, on Usage", () => {
+  test.use({ viewport: PHONE });
+
+  // Drift: the names of many lines would stand in a room that scrolls inside the page again, with some of them out of sight until that room itself is scrolled.
+  test("with every site picked, the names of the lines stand in the page itself, which scrolls to the last of them", async ({ page }) => {
+    await arrive(page);
+    await toSection(page, "Usage");
+    await pickEverySite(page);
+    const names = page.getByRole("list", { name: "Lines", exact: true });
+    // The control: there are more names than a room of six rows held.
+    await expect.poll(() => names.getByRole("listitem").count()).toBeGreaterThan(8);
+
+    const shown = await wholeNames(names);
+    expect({ boxed: await names.evaluate((list) => list.closest("[data-slot='scroll-area']") !== null), whole: shown.whole }).toEqual({ boxed: false, whole: shown.all });
+    await names.getByRole("listitem").last().scrollIntoViewIfNeeded();
+    await expect(names.getByRole("listitem").last()).toBeInViewport({ ratio: 1 });
+  });
+
+  // Drift: two long names would share a row again and be cut for it, or a name would be cut by a room that ends in the middle of its row.
+  test("with nine sites of long titles picked, each name takes a row of its own, and every one is whole", async ({ page }) => {
+    await arrive(page);
+    await toSection(page, "Usage");
+    await pickEverySite(page);
+    // A line is named by the title its site was picked with, which the browser keeps: nine are kept, each under a long one.
+    await page.evaluate(
+      ({ key, title }) => {
+        const choice = JSON.parse(localStorage.getItem(key) ?? "{}");
+        const sites = choice.sites.slice(0, 9).map((site: object, at: number) => ({ ...site, title: `${title} ${at + 1}` }));
+        localStorage.setItem(key, JSON.stringify({ ...choice, sites }));
+      },
+      { key: VISITS_CHOICE_KEY, title: LONG_TITLE },
+    );
+    await toSection(page, "Sites");
+    await toSection(page, "Usage");
+    const names = page.getByRole("list", { name: "Lines", exact: true });
+    await expect(names.getByText(`${LONG_TITLE} 9`, { exact: true })).toBeAttached();
+
+    expect(await wholeNames(names)).toEqual({ all: 10, whole: 10, rows: 10 });
+  });
+});
+
+for (const viewport of VIEWPORTS) {
+  test.describe(`on Usage, at ${viewport.width} pixels`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height } });
+
+    // Drift: the block would take its name from its heading's id again, and Firefox ends a page whose block is read by that name twice; or the one line left would not be drawn.
+    test("with one site compared and all sites switched off, the block is still read by its name, and the site's line alone is drawn", async ({ page }) => {
+      await arrive(page);
+      await toSection(page, "Usage");
+      const switches = page.getByRole("region", { name: "Visits", exact: true }).locator("button[aria-pressed]");
+      await tickSite(page);
+      await expect(switches).toHaveCount(2);
+
+      await switches.first().click();
+      await expect(page.locator("path[data-line]")).toHaveCount(1);
+
+      const after = await switches.evaluateAll((all) => all.map((one) => [one.getAttribute("aria-pressed"), (one as HTMLButtonElement).disabled]));
+      expect(after).toEqual([
+        ["false", false],
+        ["true", true],
+      ]);
+      const drawn = await page.locator("path[data-line]").evaluate((line) => (line.getAttribute("d") ?? "").split(/[ML,]/).filter(Boolean).map(Number));
+      expect(drawn.every(Number.isFinite) && drawn.length > 2).toBe(true);
+    });
+  });
+}
+
+// Drift: the list would follow the sites' names again, which it shows second and in grey, so its titles would stand in no order a person can see.
+test("the list that picks the sites of the graph stands in the order of the titles it shows first", async ({ page }) => {
+  await arrive(page);
+  await toSection(page, "Usage");
+  await page.getByRole("combobox", { name: "Compare sites", exact: true }).click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+
+  const titles = await page.getByRole("option").evaluateAll((options) => options.map((option) => option.firstElementChild?.textContent ?? ""));
+  expect(titles).toContain(SAMPLE.graphed);
+  expect(titles).toEqual([...titles].sort((left, right) => (left.toLowerCase() < right.toLowerCase() ? -1 : 1)));
+});
+
+// Drift: what went wrong would be remembered and shown nowhere: no mark at the side, no list on Usage, a row that opens nothing, or details that cannot be copied into a report.
+test("a section whose screen holds a problem says so at the side, Usage lists what went wrong, a row opens its panel, the panel's details are copied, and Escape gives the focus back to the row", async ({ page }) => {
+  await arrive(page);
+  const sections = page.getByRole("navigation", { name: "Sections", exact: true });
+  await expect(sections.getByRole("link", { name: "Usage 2 problems", exact: true })).toBeVisible();
+  await expect(sections.getByRole("link", { name: "Domain 1 problem", exact: true })).toBeVisible();
+  // A newer release is out, and it is no problem: Settings says so in other words than a screen with a problem.
+  await expect(sections.getByRole("link", { name: "Settings update available", exact: true })).toBeVisible();
+
+  await toSection(page, "Usage");
+  await rows(page, true, "Problems").getByText("A request failed", { exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "A request failed", exact: true });
+  await expect(panel.getByText("What to do", { exact: true })).toBeVisible();
+  await expect(panel.getByText(/ 12\+ times\.$/)).toBeVisible();
+
+  const copied = await ownClipboard(page);
+  await panel.getByRole("button", { name: "Copy the details", exact: true }).click();
+  await expect(said(page, "Details copied.")).toBeVisible();
+  expect((await copied())?.split("\n").slice(0, 2)).toEqual([expect.stringMatching(/^poplin \S+: request_failed$/), "A request failed"]);
+
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(rows(page, true, "Problems").getByRole("button", { name: "Details of A request failed", exact: true })).toBeFocused();
+
+  await toSection(page, "Domain");
+  await expect(page.getByRole("group", { name: "A change of the users or the alerts did not take effect", exact: true }).getByRole("button", { name: "Copy the details", exact: true })).toBeVisible();
+});
+
+// Drift: Enter after typing would tick nothing again, or tick the first site of the list from before the typed text, which the text does not find.
+test("in the list that picks the sites of the graph, Enter ticks the site the typed text finds, and none of the list before it", async ({ page }) => {
+  await arrive(page);
+  await toSection(page, "Usage");
+  await page.getByRole("combobox", { name: "Compare sites", exact: true }).click();
+  const find = page.getByRole("combobox", { name: "Find a site", exact: true });
+  const lines = page.getByRole("list", { name: "Lines", exact: true });
+
+  await find.fill(SAMPLE.site);
+  await expect(page.getByRole("option")).toHaveText([new RegExp(`^${SAMPLE.site}`)]);
+  // The list still holds the first text's site when Enter follows the second text at once.
+  await find.fill(SAMPLE.graphed);
+  await find.press("Enter");
+  await expect(page.getByRole("option")).toHaveText([new RegExp(`^${SAMPLE.graphed}`)]);
+  await expect(lines.getByText(SAMPLE.site, { exact: true })).toHaveCount(0);
+
+  await find.press("Enter");
+  await expect(lines.getByText(SAMPLE.graphed, { exact: true })).toBeVisible();
+  await expect(lines.getByText(SAMPLE.site, { exact: true })).toHaveCount(0);
 });

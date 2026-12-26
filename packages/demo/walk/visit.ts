@@ -32,6 +32,24 @@ export const TRASH = "./?view=trash";
 /** The folds of a site's panel, by their headings, in the order of the screen. */
 export const FOLDS = ["Files", "Versions", "Details"] as const;
 
+/** The screens the walk is taken on. A wide one shows tables and the side navigation; a narrow one shows lists, and the sections behind a button. */
+export const VIEWPORTS = [
+  { width: 1440, height: 900, wide: true },
+  { width: 390, height: 844, wide: false },
+] as const;
+
+/** The narrowest screen the Sites table fits with no panel open. */
+export const FITS_FROM = { width: 1024, height: 768 };
+
+/** The narrow one of them alone: a phone. */
+export const PHONE = { width: VIEWPORTS[1].width, height: VIEWPORTS[1].height };
+
+/** What the sample data holds that the walk opens: an unlisted site by its title, a site by its title for the graph, a person who is not the visitor, a token, and a login that waits. */
+export const SAMPLE = { site: "Pricing", graphed: "Team handbook", person: "jonas@example.com", token: "design-laptop", login: "build-server" } as const;
+
+/** An email typed into the dialog that adds a user: no user of the sample data has it. */
+export const TYPED_EMAIL = "walk@example.com";
+
 /** What a visitor's browser did that no page of the demo may do. */
 interface Seen {
   /** The errors its pages threw. */
@@ -127,6 +145,68 @@ export async function openFold(panel: Locator, name: (typeof FOLDS)[number]): Pr
 
   await expect(heading).toHaveAttribute("aria-expanded", "true");
   if (name === "Files") await expect(panel.getByRole("tree", { name: "Files", exact: true })).toBeVisible();
+}
+
+/** The rows of a screen: a table on a wide screen, a list on a narrow one, under the same name. */
+export function rows(page: Page, wide: boolean, name: string): Locator {
+  return page.getByRole(wide ? "table" : "list", { name, exact: true });
+}
+
+/** The panel of the sample site: over the end of the table on a wide screen, in the list's place on a narrow one. */
+export function panel(page: Page): Locator {
+  return page.getByRole("dialog", { name: SAMPLE.site, exact: true });
+}
+
+/** A question that asks before a change. */
+export function question(page: Page, title: string | RegExp): Locator {
+  return page.getByRole("alertdialog", { name: title, exact: true });
+}
+
+/** The question before the sample site is made public: it asks for the public name in a field. */
+export function asksPublicName(page: Page): Locator {
+  return page.getByRole("dialog", { name: `Make ${SAMPLE.site} public?`, exact: true });
+}
+
+/** The dialog that changes a site's title and name. */
+export function editDialog(page: Page): Locator {
+  return page.getByRole("dialog", { name: "Edit the site", exact: true });
+}
+
+/** The dialog that adds a person. */
+export function addPerson(page: Page): Locator {
+  return page.getByRole("dialog", { name: "Add a user", exact: true });
+}
+
+/** The line at the top of the Domain screen, by what it says. */
+export function domainLine(page: Page, says: string | RegExp): Locator {
+  return page.getByRole("status").filter({ hasText: says });
+}
+
+/** The lines that say a result, each as the whole box it is drawn in. */
+export function lines(page: Page): Locator {
+  return page.getByRole("region", { name: /^Notifications/ }).getByRole("listitem");
+}
+
+/** Leave a question by one of its buttons. */
+export function leaveBy(label: string): (page: Page) => Promise<void> {
+  return (page) => page.getByRole("alertdialog").getByRole("button", { name: label, exact: true }).click();
+}
+
+/** Leave the dialog of a site's title and name by its Cancel. */
+export async function cancelDialog(page: Page): Promise<void> {
+  await editDialog(page).getByRole("button", { name: "Cancel", exact: true }).click();
+}
+
+/** Leave a menu or a popover with Escape. */
+export async function pressEscape(page: Page): Promise<void> {
+  await page.keyboard.press("Escape");
+}
+
+/** Tick or untick the graphed sample site in the list that picks the sites of the graph, and close the list. */
+export async function tickSite(page: Page): Promise<void> {
+  await page.getByRole("combobox", { name: "Compare sites", exact: true }).click();
+  await page.getByRole("option", { name: new RegExp(`^${SAMPLE.graphed}`) }).click();
+  await page.keyboard.press("Escape");
 }
 
 /** The line that says a change was done or refused, by its words. */

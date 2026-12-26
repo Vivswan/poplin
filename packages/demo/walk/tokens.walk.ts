@@ -1,9 +1,9 @@
-// The Tokens tab of Access: the list of tokens keeps its columns when the removed tokens under it are opened, and Enter in a review's field does what Approve does.
+// The Tokens tab of Access: the list of tokens keeps its columns when the removed tokens under it are opened, both lists are as wide as their room at 1024 px, and Enter in a review's field does what Approve does.
 // And the pointer over a control: which control shows the hand, and which does not.
 
 import { expect, type Page } from "@playwright/test";
 
-import { FIRST_LOAD_MS, test, toSection } from "./visit";
+import { FIRST_LOAD_MS, FITS_FROM, test, toSection } from "./visit";
 
 /** The screens the tables are walked on: the widest, and the narrowest a table fits. */
 const SCREENS = [
@@ -95,4 +95,19 @@ test("the pointer is a hand over a tab, a button, a line of a menu, and a switch
 
   await toSection(page, "Sites");
   await expect(page.getByRole("button", { name: /^Move the .+ column$/ }).first()).toHaveCSS("cursor", "grab");
+});
+
+test.describe("on a screen 1024 px wide", () => {
+  test.use({ viewport: FITS_FROM });
+
+  // Drift: the tokens and the removed ones under them stand in the same columns, so the name of who removed a token would make both tables wider than their room again, and both would scroll sideways.
+  test("the tokens and the revoked tokens under them are as wide as their room", async ({ page }) => {
+    await page.goto("tokens/list");
+    await page.getByRole("button", { name: /^Revoked tokens/ }).click();
+    for (const name of ["Tokens", "Revoked tokens"]) {
+      const table = page.getByRole("table", { name, exact: true });
+      // A table is measured again once the page's fonts are in, so its width is read until it has come to rest.
+      await expect(async () => expect(await table.evaluate((drawn) => drawn.scrollWidth - (drawn.closest('[data-slot="scroll-area"]')?.clientWidth ?? 0))).toBe(0)).toPass();
+    }
+  });
 });

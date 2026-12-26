@@ -1,9 +1,9 @@
-// A result said in a line with a button, about a site with a long title: on a wide screen the line stays inside the header, and still says what was done.
-// And a line whose Undo has nothing left to take back: it leaves.
+// A result said in a line with a button, about a site with a long title: it stays inside the header at 1440 and 1024 px, cuts the title alone on a phone, and lies under the header's controls there; a newer result takes an older one's place.
+// And its Undo: reached with the keys the line names, with Close after it, pressed after the panel moved, and gone once there is nothing left to take back; the panel's last control is still pressed while a result is said.
 
 import { expect } from "@playwright/test";
 
-import { arrive, FIRST_LOAD_MS, openPanel, said, screenHeading, test, toSection, trash } from "./visit";
+import { arrive, FIRST_LOAD_MS, FITS_FROM, leaveBy, lines, openFold, openPanel, panel, reset, SAMPLE, SECTIONS_BUTTON, said, screenHeading, test, toSection, trash, VIEWPORTS } from "./visit";
 
 /** The screens the walk is taken on: the widest, and the narrowest the Sites table fits. */
 const SCREENS = [
@@ -185,3 +185,91 @@ for (const size of SCREENS) {
     });
   });
 }
+
+test.describe("on a phone, while a line says a result", () => {
+  test.use({ viewport: PHONE });
+
+  // Drift: a line would lie over the header or the screen's own controls under it again, where a pointer that rests on it keeps it there, and no control under it could be pressed.
+  test("the whole line lies under the header and the controls of the screen, and the button of the sections opens them", async ({ page }) => {
+    await arrive(page);
+    await reset(page);
+
+    // The line slides up into its place, so its place is read until it has come to rest.
+    await expect(async () => {
+      const [filter, line] = await Promise.all([page.getByRole("combobox", { name: "Which sites", exact: true }).boundingBox(), lines(page).filter({ hasText: "Sample data reset." }).boundingBox()]);
+
+      expect(line?.y).toBeGreaterThanOrEqual((filter?.y ?? Number.NaN) + (filter?.height ?? Number.NaN));
+      expect((line?.y ?? Number.NaN) + (line?.height ?? Number.NaN)).toBeLessThanOrEqual(PHONE.height);
+    }).toPass();
+
+    await page.getByRole("button", { name: SECTIONS_BUTTON }).click();
+    await expect(page.getByRole("navigation", { name: "Sections", exact: true })).toBeVisible();
+  });
+
+  // Drift: a result with Undo would lie over the last controls of a site's panel for as long as it stays, where no press reaches New link or Delete, and a second result would lie over more of them.
+  test("the last control of a site's panel is pressed after one move of the panel while a result is said, a newer result takes the older one's place, and a result with no button leaves at a press", async ({ page }) => {
+    await arrive(page);
+    await openPanel(page, SAMPLE.site);
+    await openFold(panel(page), "Details");
+    await panel(page).getByRole("switch", { name: "Allow embedding", exact: true }).click();
+    await expect(lines(page).filter({ hasText: "Saved." })).toBeVisible();
+
+    await panel(page).evaluate((scrolls) => scrolls.scrollTo(0, scrolls.scrollHeight));
+    await panel(page).getByRole("button", { name: "New link", exact: true }).click({ timeout: 2000 });
+    await leaveBy("Cancel")(page);
+
+    await openFold(panel(page), "Versions");
+    await panel(page).getByRole("button", { name: /^Make live: version \d+$/u }).first().click();
+    await expect(lines(page).filter({ hasText: /is live now/ })).toBeVisible();
+    await expect(lines(page)).toHaveCount(1);
+
+    await toSection(page, "Sites");
+    await reset(page);
+    await lines(page).filter({ hasText: "Sample data reset." }).click();
+    await expect(lines(page)).toHaveCount(0);
+  });
+});
+
+// Drift: the keys would reach Close before Undo again, or the result would name keys that lead only near it: to the place of the lines, two Tab stops before Undo.
+test("a result's Undo is reached with the keys the result names, and Close comes after it", async ({ page }) => {
+  await arrive(page);
+  await openPanel(page, SAMPLE.site);
+  await openFold(panel(page), "Details");
+  await panel(page).getByRole("switch", { name: "Allow embedding", exact: true }).click();
+  const saved = lines(page).filter({ hasText: "Saved." });
+  await expect(saved).toContainText("Press Alt+T to reach Undo.");
+
+  await page.keyboard.press("Alt+T");
+  await expect(saved.getByRole("button", { name: "Undo", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(saved.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(lines(page).filter({ hasText: "Put back." })).toBeVisible();
+});
+
+// Drift: a result with a button, which has a second row that names its keys, would be higher than the header it is said in again, and lie over the screen's own controls under it for as long as it stays.
+test("a result with a button lies inside the header, at 1440 and at 1024 px", async ({ page }) => {
+  await arrive(page);
+  await openPanel(page, SAMPLE.site);
+  await openFold(panel(page), "Details");
+  await panel(page).getByRole("switch", { name: "Allow embedding", exact: true }).click();
+  const saved = lines(page).filter({ hasText: "Press Alt+T to reach Undo." });
+  const header = page.locator("header").filter({ has: screenHeading(page, "Sites") });
+
+  for (const size of [VIEWPORTS[0], FITS_FROM]) {
+    await page.setViewportSize(size);
+
+    // The line slides into its place: its place counts once two frames read it alike.
+    await expect(async () => {
+      const before = await saved.boundingBox();
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      const [band, line] = await Promise.all([header.boundingBox(), saved.boundingBox()]);
+
+      expect(line).toEqual(before);
+      expect(line?.y).toBeGreaterThanOrEqual(band?.y ?? Number.NaN);
+      expect((line?.y ?? Number.NaN) + (line?.height ?? Number.NaN)).toBeLessThanOrEqual((band?.y ?? Number.NaN) + (band?.height ?? Number.NaN));
+    }).toPass();
+  }
+});
