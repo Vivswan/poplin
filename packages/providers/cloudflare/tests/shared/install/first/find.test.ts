@@ -514,6 +514,9 @@ const CONTRARY = {
 /** An account id that is not the token's, and a name for the subdomain, which the environment contrary to the line names: a command that leaves a selector of the line out lands on them. */
 const CONTRARY_CHOSEN = { POPLIN_ACCOUNT: "fedcba9876543210fedcba9876543210", POPLIN_SUBDOMAIN: "other" } as const;
 
+/** A database of the person's own named by the environment alone: an install line that names no database lands on it. */
+const OWN_DATABASE_ENV = { POPLIN_DATABASE: "libsql", POPLIN_DATABASE_URL: "https://other-database-example.turso.io", POPLIN_DATABASE_TOKEN: "example-database-token" } as const;
+
 /** How a line chose the account and the subdomain: by their options, which every command named next repeats (an install's the subdomain); or not at all, left to the environment, which the next run shares. */
 type Chose = "line" | "environment";
 
@@ -644,11 +647,14 @@ describe("the commands named as next steps", () => {
     "s3-dash": { marks: [OWN_DASH_MARK, ...MARKS.slice(1)], where: OWN_DASH_DOMAIN },
   } as const;
 
-  /** The three commands that name a next step from a look: the look's work, how it reads the buckets for each storage, and the kinds of stop each builds; `held_set` is a set Worker that lost a binding, which a repair takes. */
+  /**
+   * The three commands that name a next step from a look: the look's work, how it reads the buckets for each storage, and the kinds of stop each builds;
+   * `held_set` is a set Worker that lost a binding, which an install sends to a repair; a repair and a removal rerun themselves.
+   */
   const PRODUCERS = {
     install: { work: "install", buckets: { r2: "needed", s3: "none", "s3-dash": "none" }, kinds: ["held", "held_set", "other_place"] },
-    repair: { work: "repair", buckets: { r2: "none", s3: "none", "s3-dash": "none" }, kinds: ["none", "started", "held", "held_set", "other_place"] },
-    uninstall: { work: "remove", buckets: { r2: "wanted", s3: "wanted", "s3-dash": "wanted" }, kinds: ["held", "held_set", "other_place"] },
+    repair: { work: "repair", buckets: { r2: "none", s3: "none", "s3-dash": "none" }, kinds: ["none", "started", "held", "held_set", "held_storage", "held_database", "other_place"] },
+    uninstall: { work: "remove", buckets: { r2: "wanted", s3: "wanted", "s3-dash": "wanted" }, kinds: ["held", "held_set", "held_storage", "held_database", "other_place"] },
   } as const;
 
   type Kind = (typeof PRODUCERS)[keyof typeof PRODUCERS]["kinds"][number];
@@ -666,14 +672,20 @@ describe("the commands named as next steps", () => {
 
     if (kind === "held_set") return { bindings: [...marks.filter((mark) => mark.name !== "JOBS"), UNDER_DOMAIN, IN_ACCOUNT], where: named, goesOn: own };
 
-    const kept = kind === "held" ? marks.filter((mark) => mark.name !== "JOBS") : marks;
+    // A Worker that is not set and lost the binding that says where its files or its records are: the look falls back to the line's own storage or database for it, which a repair's and a removal's line never name.
+    const lost = { held: "JOBS", held_storage: "STORAGE", held_database: "DB" } as const;
+    const kept = kind === "held" || kind === "held_storage" || kind === "held_database" ? marks.filter((mark) => mark.name !== lost[kind]) : marks;
 
     return { bindings: [...kept, STARTED_FOR.domain], where: kind === "other_place" ? { ...NONE, ...chosen } : named, goesOn: own };
   }
 
   /** What a stop names next, and so which parser reads the command back: an install's line, which carries the storage; a repair's or a removal's, which carry the place alone. */
   function namesOf(producer: keyof typeof PRODUCERS, kind: Kind): "install" | "repair" | "uninstall" {
-    if (kind === "held_set") return "repair";
+    // A repair and a removal that find a Worker missing a binding name themselves again, to read the bindings anew once the lost one is back; an install names the run that goes on from the Worker.
+    const held = kind === "held" || kind === "held_set" || kind === "held_storage" || kind === "held_database";
+    if (held && producer !== "install") return producer;
+
+    if (held) return kind === "held_set" ? "repair" : "install";
 
     return producer === "uninstall" && kind === "other_place" ? "uninstall" : "install";
   }
@@ -695,13 +707,13 @@ describe("the commands named as next steps", () => {
    * Where a command named next goes: the line goes through the CLI's own dispatcher first, which names the command it runs (`doctor --repair` is the repair, `doctor` alone is not),
    * then through that command's parser under the variables contrary to where it should go, reduced to what the kind's line carries: the kind, the domain, and the account, and on an install's line the subdomain and where the files go.
    */
-  function placeOfCommand(command: string, goesOn: Where, names: ReturnType<typeof namesOf>): unknown {
+  function placeOfCommand(command: string, environment: Readonly<Record<string, string>>, names: ReturnType<typeof namesOf>): unknown {
     const dispatched = parseCommand(words(command).slice(1));
     if (dispatched.kind !== "provider" || (dispatched.command !== "install" && dispatched.command !== "repair" && dispatched.command !== "uninstall")) throw new Error(`no command of poplin's: ${command}`);
 
-    const where = placeIn(PARSERS[dispatched.command](command, { ...CONTRARY[goesOn.storage.kind], ...CONTRARY_CHOSEN })) as Where;
+    const where = placeIn(PARSERS[dispatched.command](command, environment)) as Where;
 
-    return { kind: where.kind, domain: where.kind === "domain" ? where.layout.domain : undefined, account: where.account, ...(names === "install" ? { subdomain: where.subdomain, storage: where.storage } : {}) };
+    return { kind: where.kind, domain: where.kind === "domain" ? where.layout.domain : undefined, account: where.account, ...(names === "install" ? { subdomain: where.subdomain, storage: where.storage, database: where.database } : {}) };
   }
 
   /** One cell of the matrix: the state the look found, the word of the command the stop named, and where that command goes beside where it should, read back by its own parser. */
@@ -714,20 +726,27 @@ describe("the commands named as next steps", () => {
     const command = ("next" in stop ? stop.next?.command : null) ?? "";
     const names = namesOf(producer, kind);
     const { account, subdomain } = CHOSEN[chose].parsed;
-    const expected = { kind: goesOn.kind, domain: "example.com", account, ...(names === "install" ? { subdomain, storage: goesOn.storage } : {}) };
+    // A repair reads no storage and no subdomain option: the install it names for an account with nothing carries the place and the account alone, and the environment's own settings hold when it runs,
+    // a whole bucket of the person's own among them.
+    const bare = producer === "repair" && kind === "none";
+    const environment = bare ? { ...CONTRARY.s3, POPLIN_STORAGE: "s3", ...OWN_DATABASE_ENV, ...CONTRARY_CHOSEN } : { ...CONTRARY[goesOn.storage.kind], ...CONTRARY_CHOSEN };
+    const theirs = { subdomain: CHOSEN.environment.parsed.subdomain, storage: { kind: "s3", bucket: expect.objectContaining({ bucket: CONTRARY.s3.POPLIN_BUCKET }) }, database: { kind: "libsql", database: { url: OWN_DATABASE_ENV.POPLIN_DATABASE_URL } } };
+    const carried = names === "install" ? { subdomain, storage: goesOn.storage, database: goesOn.database } : {};
+    const expected = { kind: goesOn.kind, domain: "example.com", account, ...(bare ? theirs : carried) };
 
-    return [found.state, words(command)[1], placeOfCommand(command, goesOn, names), expected];
+    return [found.state, words(command)[1], placeOfCommand(command, environment, names), expected];
   }
 
   // Drift: a next step is printed for a person to run as written, and `next.command` for a program; each command's look, stop, and parser are separate code, and one kind of stop in one command has drifted a round at a time.
-  // Every producer, every stop that names a place, both storages: the line the real producer emits, read back by the parser of the command it names, is the place the Worker says, or the line's own where there is no Worker.
+  // Every producer, every stop that names a place, both storages: the line the real producer emits, read back by the parser of the command it names, is the place the Worker says, or the line's own where there is no Worker,
+  // with the storage the environment's where a repair found nothing.
   for (const [producer, { kinds }] of Object.entries(PRODUCERS) as [keyof typeof PRODUCERS, (typeof PRODUCERS)[keyof typeof PRODUCERS]][]) {
     // An account that holds nothing has no storage to differ by: its one cell is run once.
-    const cells = fastCartesian([kinds, ["r2", "s3", "s3-dash"] as const, ["environment", "line"] as const]).filter(([kind, storage]) => kind !== "none" || storage === "r2");
+    const cells = fastCartesian([kinds, ["r2", "s3", "s3-dash"] as const, ["environment", "line"] as const]).filter(([kind, storage]) => (kind !== "none" && kind !== "held_storage") || storage === (kind === "none" ? "r2" : "s3"));
     for (const [kind, storage, chose] of cells) {
       test(`${producer}, finding ${kind} with the files on ${storage}, the account and the subdomain chosen by the ${chose}, names a next step whose command parses back to the place the Worker says`, async () => {
         const [state, word, parsed, expected] = await cellOf(producer, kind, storage, chose);
-        const states: Readonly<Record<Kind, string>> = { none: "none", started: "started", held: "held", held_set: "held", other_place: "refused" };
+        const states: Readonly<Record<Kind, string>> = { none: "none", started: "started", held: "held", held_set: "held", held_storage: "held", held_database: "held", other_place: "refused" };
         const command: Readonly<Record<ReturnType<typeof namesOf>, string>> = { install: "install", repair: "doctor", uninstall: "uninstall" };
 
         expect<unknown[]>([state, word, parsed]).toEqual([states[kind], command[namesOf(producer, kind)], expected]);
@@ -745,7 +764,7 @@ describe("the commands named as next steps", () => {
     const command = ("next" in stop ? stop.next?.command : null) ?? "";
     const shown = (["npx poplin", "poplin"] as const).map((runner) => {
       const displayed = pasted(command, runner);
-      const parsed = placeOfCommand(displayed.startsWith("npx ") ? displayed : `npx ${displayed}`, where, "install") as { readonly storage: { readonly bucket?: { readonly bucket: string } } };
+      const parsed = placeOfCommand(displayed.startsWith("npx ") ? displayed : `npx ${displayed}`, { ...CONTRARY[where.storage.kind], ...CONTRARY_CHOSEN }, "install") as { readonly storage: { readonly bucket?: { readonly bucket: string } } };
 
       return [displayed.startsWith(`${runner} install cloudflare `), parsed.storage.bucket?.bucket];
     });
@@ -1344,6 +1363,11 @@ describe("an install whose records are in a database of the person's own", () =>
     };
     const asked = await look(whole, OWN_DB_UNTOKENED, "repair");
     const answered = asked.state === "choice" ? asked.question.answer(TOKEN_GIVEN) : undefined;
+    // A whole Worker at another place than the line named is told as whole, where it is, with no question: the work's own check says where the install is, and reads no record here. The removal's case
+    // is the one that asks at the same place, files in a bucket of the person's own beside the database.
+    const elsewhere = installer.read({ flags: new Map([["no-domain", true]]), env: {}, work: "repair" });
+    const ownStored = [...whole.filter((mark) => mark.name !== "SITES"), OWN_STORAGE];
+    const away = elsewhere.ok ? [await ask(whole, elsewhere.where, "repair"), await ask(ownStored, elsewhere.where, "remove"), await ask(whole, elsewhere.where, "install")] : elsewhere;
     // The install's line naming no database keeps the variable's token through the read, unchecked, for the look to check at a whole Worker on the person's database.
     const bare = installer.read({ flags: new Map([["domain", "example.com"]]), env: { POPLIN_DATABASE_TOKEN: TOKEN_GIVEN }, work: "install" });
     const kept = bare.ok ? await look(whole, bare.where, "install") : bare;
@@ -1380,7 +1404,7 @@ describe("an install whose records are in a database of the person's own", () =>
       "whole",
     ]);
     expect(answered?.ok ? answered.where.databaseToken : answered).toEqual({ value: TOKEN_GIVEN, from: "line" });
-    expect([bare.ok && bare.where.databaseToken, "state" in kept ? kept.state : kept]).toEqual([{ value: TOKEN_GIVEN, from: "variable" }, "whole"]);
+    expect([bare.ok && bare.where.databaseToken, "state" in kept ? kept.state : kept, away]).toEqual([{ value: TOKEN_GIVEN, from: "variable" }, "whole", ["whole", "whole", "whole"]]);
   });
 
   // Drift: a repair's and a removal's line cannot name where the records are, so a form of theirs that dropped the D1 right would drop it for an install on the database poplin made; the install's line names it, and its form drops it.

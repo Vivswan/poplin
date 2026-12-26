@@ -40,16 +40,16 @@ export function foundWords(found: Whole<unknown>): string {
 
 /**
  * The stop of a look that found no whole install.
- *
- * @param line - the repair's line, at the place the look settled on: the install named for an account with nothing carries it in an install's words, and the one that reuses data left behind in a repair's,
- *   which name no storage, since no record establishes one
+ * @param line - the repair's line, at the place the look settled on: the install named for an account with nothing, and the one that reuses data left behind, carry it in a repair's words, which name no
+ *   storage and no database, since a repair reads neither and the person's environment holds its own
  * @returns why nothing is repaired: an account with no install or an unfinished one is sent to `poplin install`, which makes one and goes on with one, at the place the provider found.
  *   Where the install was started for another place, the sentence and the next step name one line: the install at that place.
- *   Where data was left behind, the sentence names `--adopt` and the storage options to pass, and the next step is the install without them: the consent is a person's to add, and the storage theirs to know.
+ *   Where data was left behind, the sentence names `--adopt` and the storage and database options to pass, and the next step is the install without them: the consent is a person's to add, and the
+ *   storage and the database theirs to know, with no stray variable of either left in the environment.
  *   Every install named keeps the dry run of the repair's line: a dry run names no live command
  */
 export function stopOf(found: NotWhole, line: Line): Stop {
-  const next = render(STEP.install, line);
+  const next = render({ kind: "install", wording: "repair" }, line);
 
   if (found.state === "none") return { problem: "no_install", exit: 1, words: `This account has no install. ${UNCHANGED}. Fix: ${commandWords(next)}`, next };
 
@@ -59,8 +59,8 @@ export function stopOf(found: NotWhole, line: Line): Stop {
     return {
       problem: "no_install",
       exit: 1,
-      words: followed(found.words, `To reuse them: ${commandWords(reuse)}, with the storage options the install had (none for the provider's own storage)`),
-      next: render({ kind: "install", wording: "repair" }, line),
+      words: followed(found.words, `To reuse them: ${commandWords(reuse)}, with the storage and database options the install had (none for the provider's own storage and database: clear any such variable left in the environment)`),
+      next,
     };
   }
 

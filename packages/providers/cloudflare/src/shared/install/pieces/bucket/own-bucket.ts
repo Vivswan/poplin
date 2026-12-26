@@ -347,6 +347,9 @@ function addressingOf(said: string | undefined): (typeof ADDRESSING_KINDS)[numbe
  * @returns the bucket the install makes where nothing says otherwise; an answer of the bucket given without `--storage s3`, and any answer that breaks its rule, is refused in one line
  */
 export function readStorageAnswer(given: Given): StorageAnswer | RefusedBucket {
+  // A repair and a removal read the bucket from the Worker: storage options left in their environment are no answer of theirs, and are read as none.
+  if (given.work !== "install") return { kind: "r2" };
+
   const storage = saidOf(given, ANSWERS.storage) ?? STORAGES[0];
   if (!(STORAGES as readonly string[]).includes(storage)) return { refused: WORDS.storage };
 

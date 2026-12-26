@@ -317,7 +317,14 @@ describe("what a repair does not go on from", () => {
   // An install started for another place is sent to the install at that place at once: a repair there would only stop again, as unfinished. Its line holds that place alone, never the one the repair named.
   test.each([
     ["nothing", { state: "none", place: PLACE, notes: [] }, 1, "no_install", `This account has no install. Nothing changed. Fix: ${install}`, MAKE],
-    ["data left behind", LEFTOVER, 1, "no_install", `Records named poplin are in this account. To reuse them: ${install} --adopt, with the storage options the install had (none for the provider's own storage)`, MAKE],
+    [
+      "data left behind",
+      LEFTOVER,
+      1,
+      "no_install",
+      `Records named poplin are in this account. To reuse them: ${install} --adopt, with the storage and database options the install had (none for the provider's own storage and database: clear any such variable left in the environment)`,
+      MAKE,
+    ],
     ["an install that was started", { state: "started", place: PLACE, notes: [], where: { kind: "none" } }, 1, "unfinished", `This account has an incomplete install. Nothing changed. Fix: ${install}`, MAKE],
     ["a token the provider refuses", { state: "refused", why: "token", words: "The host refused the token." }, 1, "token_refused", "The host refused the token. Nothing changed.", AGAIN],
     [

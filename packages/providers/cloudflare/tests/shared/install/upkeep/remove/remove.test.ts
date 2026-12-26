@@ -631,7 +631,7 @@ test("a removal of an install whose files are in a bucket of the person's own th
   const stop = found.state === "leftover" ? repairStop(found, lineAt(PROVIDER, KINDS.domain.where, { dryRun: true })) : undefined;
   const reuse = "npx poplin install cloudflare --domain example.com --dry-run";
 
-  const sentence = "To reuse them: npx poplin install cloudflare --domain example.com --adopt --dry-run, with the storage options the install had (none for the provider's own storage)";
+  const sentence = `To reuse them: ${reuse.replace(" --dry-run", "")} --adopt --dry-run, with the storage and database options the install had (none for the provider's own storage and database: clear any such variable left in the environment)`;
 
   expect([found.state, stop !== undefined && "next" in stop ? stop.next.command : undefined, stop !== undefined && "words" in stop && stop.words.endsWith(sentence)]).toEqual(["leftover", reuse, true]);
 
@@ -1692,15 +1692,24 @@ describe("a removal of an install whose records are in a database of the person'
   });
 
   // Drift: the removal's form, where a permission is added, is named by the records the Worker binds, not by the line, which names no database: a link made of the line asked for the D1 right on an install that has no D1 database.
-  test("a blocked row's way to the token form asks for no D1 right on an install whose records are in a database of the person's own, and asks for it on one whose records are in the database poplin made", async () => {
+  test("a blocked row's way to the token form asks for no D1 right on an install whose records are in a database of the person's own, no R2 right on one whose files are in a bucket of theirs, and both on one on D1 and R2", async () => {
     const lacking = { refuse: `DELETE /accounts/${ACCOUNT}/workers/scripts/poplin`, refuseAs: { status: 403, code: 10000 } };
     const own = await ownAccount(PLACES.install, lacking);
     const made = await installedAccount("domain", lacking);
+    const bucketed = await installedAccount("domain", lacking, undefined, ownPlace());
     const keysOf = (address: string): string[] => JSON.parse(decodeURIComponent(new URL(address).searchParams.get("permissionGroupKeys") ?? "[]")).map((right: { readonly key: string }) => right.key);
     const keys = (done: Removed<Where>): string[] => (done.ok ? done.blocked : []).flatMap((block) => keysOf(block.address));
     const blockedOwn = await removedOwn(own.account, applyOf(KINDS.domain.confirm), KINDS.domain.where, own.server.meets);
     const blockedMade = await removed(made, "domain", applyOf(KINDS.domain.confirm));
+    const blockedBucketed = await removed(bucketed, "domain", applyOf(KINDS.domain.confirm));
+    const rights = (done: Removed<Where>): readonly [boolean, boolean] => [keys(done).includes("d1"), keys(done).includes("workers_r2")];
 
-    expect([undoneRows(blockedOwn.done).includes("Worker | block"), keys(blockedOwn.done).includes("d1"), keys(blockedMade.done).includes("d1")]).toEqual([true, false, true]);
+    expect([undoneRows(blockedOwn.done).includes("Worker | block"), rights(blockedOwn.done), rights(blockedMade.done), undoneRows(blockedBucketed.done).includes("Worker | block"), rights(blockedBucketed.done)]).toEqual([
+      true,
+      [false, true],
+      [true, true],
+      true,
+      [true, false],
+    ]);
   });
 });

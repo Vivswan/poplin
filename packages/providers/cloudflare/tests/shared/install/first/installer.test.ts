@@ -643,6 +643,33 @@ describe("a new install whose files go to a bucket of the person's own", () => {
     ]);
   });
 
+  // Drift: the schema steps ran into the empty database of the person's own before the bucket of theirs was probed, so a bucket that took no write left the database stamped, and the same line run again
+  // found a leftover and asked for --adopt.
+  test("a bucket whose key may list and not write stops a run on both own pieces before the subdomain is made and the database is stamped, and the same line runs again as new once the bucket takes the key", async () => {
+    const account = fresh({ subdomain: undefined });
+    const own = ownBucket();
+    const database = ownDatabase();
+    const both = placeOf({ flags: [["domain", "example.com"], ["subdomain", "my-name"], ...OWN_BUCKET_FLAGS, ...OWN_DATABASE_FLAGS], env: { ...KEY_ENV, ...TOKEN_ENV } });
+    const refusing = async (request: Request): Promise<Response> => (request.method === "PUT" ? new Response(null, { status: 403 }) : own.fake.fetch(request));
+    const readOnly = { ...database.meets, bucket: { origins: [OWN_BUCKET.endpoint], fetch: refusing } };
+    const stopped = await installed(account, "domain", APPLY, readOnly, both);
+    const [ran, unmade] = [database.fake.ran.length, account.subdomain];
+    const again = await installed(account, "domain", APPLY, { ...database.meets, ...own.meets }, both);
+    const told = (outcome: Outcome): string[] => shown(outcome.done).filter((row) => row.startsWith("Bucket |") || row.startsWith("Database") || row.startsWith("Account subdomain"));
+
+    expect([told(stopped), stopped.calls.writes, unmade, again.found.state, again.done.ok && again.done.ready, account.subdomain, told(again)[0]]).toEqual([
+      [`Bucket | fail | ${BUCKET_WORDS}: the key may list the bucket and not write to it`],
+      [],
+      undefined,
+      "none",
+      true,
+      "my-name",
+      "Account subdomain | make | my-name.workers.dev",
+    ]);
+    // The stopped run ran no step: the first row the run after it tells of the database's steps goes from schema 0.
+    expect([database.fake.ran.slice(ran).some((statement) => /schema_steps/i.test(statement.sql)), shown(again.done).includes(`Database steps | make | ${DATABASE_WORDS}: schema 0 to ${OWN_SCHEMA}`)]).toEqual([true, true]);
+  });
+
   // Drift: a bucket that refuses the key would otherwise be taken for an empty folder, and the run would go on to write onto a Worker that can serve nothing.
   // The bucket's own words quote the request, the key's id among them, so the line carries fixed words.
   test("a bucket that refuses the key stops the look in fixed words, before anything is made", async () => {
@@ -1700,6 +1727,28 @@ describe("a new install whose records go to a database of the person's own", () 
     const untokened = await ran(line, {});
 
     expect([first.done.ok && first.done.ready, bare, named, untokened]).toEqual([true, [1, "already_installed", "nothing", true], [1, "already_installed", "nothing", true], [2, "missing_answer", undefined, false]]);
+  });
+
+  // Drift: the repair reads no storage and no database option, so the install it named for an account with nothing carried the bucket and the database poplin makes, over the S3 settings and the address
+  // in the person's environment; and the install it named for records left behind failed at once on a stray storage variable the sentence said nothing of.
+  test("the repair's install for an account with nothing names no storage and no database, so the environment's own settings hold; its install for records left behind says to clear a stray storage variable", async () => {
+    const run = async (said: string, account: Account, env: Readonly<Record<string, string>>): Promise<{ readonly code: number; readonly value: Record<string, unknown>; readonly err: string }> => {
+      const world = await worldOf(account);
+      const ran = await runLine(said, cliAccount(), { env: { POPLIN_INSTALL_TOKEN: TOKEN, ...env }, providers: [installer as Installer<unknown, unknown>], reach: world.reach });
+
+      return { code: ran.code, value: jsonOf(ran), err: ran.err.join("\n") };
+    };
+    const repair = "doctor cloudflare --repair --domain example.com --yes --json";
+    const s3 = { POPLIN_STORAGE: "s3", POPLIN_BUCKET: "my-bucket", POPLIN_ENDPOINT: "https://s3.example.com", POPLIN_REGION: "us-east-1", ...KEY_ENV };
+    const nothing = await run(repair, fresh(), s3);
+    const stray = { POPLIN_BUCKET: "my-bucket" };
+    const left = await run(repair, fresh({ databases: [{ uuid: "database-9", name: "poplin" }] }), stray);
+    const adopting = await run("install cloudflare --domain example.com --adopt --user owner@example.com --yes --json", fresh({ databases: [{ uuid: "database-9", name: "poplin" }] }), stray);
+    const sentence = "with the storage and database options the install had (none for the provider's own storage and database: clear any such variable left in the environment)";
+
+    expect([nothing.code, nothing.value.problem, (nothing.value.next as { readonly command?: string } | undefined)?.command]).toEqual([1, "no_install", "npx poplin install cloudflare --domain example.com"]);
+    expect([left.code, left.value.problem, String(left.value.words).endsWith(sentence), (left.value.next as { readonly command?: string } | undefined)?.command]).toEqual([1, "no_install", true, "npx poplin install cloudflare --domain example.com"]);
+    expect([adopting.code, adopting.value.problem, adopting.err.includes("POPLIN_BUCKET needs --storage s3")]).toEqual([2, "usage", true]);
   });
 
   // Drift: a yes to a leftover bucket of poplin's name beside an empty database of the person's own covered records written into the database before the run, which the look never showed: the run adopted a
