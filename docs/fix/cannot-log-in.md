@@ -232,4 +232,4 @@ Do not type an `export` line with the token into a terminal: the shell keeps the
 | --------- | ----------------------------------------------------------------------------- |
 | 0         | nothing is left undone; or a dry run that says a run would leave nothing undone |
 | 1         | something is left undone; or a dry run that says a run would be stopped       |
-| 2, 5      | the line is written wrong, or no answer came: [Every answer as an option](../start/options.md) has each |
+| 2, 5      | 2 when the line is written wrong, or an answer is missing in a run that asks nothing. 5 when no answer came: [Every answer as an option](../start/options.md) has each |
