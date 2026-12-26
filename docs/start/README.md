@@ -30,5 +30,6 @@ R2 bills nothing for the bytes of a page and counts its reads against the accoun
 | ----------------------------------------------- | --------------------------------------------------------------- |
 | [With an agent](with-an-agent.md)               | paste the prompt; the agent runs the command with you           |
 | [Install](install.md)                           | what you need, the command, the account token, what it prints   |
+| [Every answer as an option](options.md)         | the options and the variables that answer the install's questions; `--yes`, `--json`, and the exit codes |
 | [Without a domain](without-a-domain.md)         | what differs at the address Cloudflare gives                    |
 | [With your own bucket or database](your-own/README.md) | what differs when the files live in a bucket you already own, or the records in a database you already have |
