@@ -20,7 +20,7 @@ import type { Site } from "../../records/site";
 import { mintSiteFolder } from "../../records/site";
 import { type ManifestFile, mintUploadId, parseUploadId, UPLOAD_ID, type Upload, type UploadId } from "../../records/upload";
 import { dayOf } from "../../records/views";
-import { type StoreBudget, storeBudgetBeside } from "../../records/call-budget";
+import { type QueryBudget, START_CALLS, type StoreBudget, storeBudgetBeside } from "../../records/call-budget";
 import { MAX_LIST_LIMIT, type ObjectStore, REMOVAL_CALLS_PER_PAGE } from "../../storage/storage";
 import { abandonPublish } from "../publish/abandon-publish";
 import { checkCount, checkManifest, publishRules, refuseFull, roomUnder, type UploadLimits } from "../publish/begin-publish";
@@ -32,11 +32,11 @@ import { reachSite } from "../access/reach";
 import { type Install, type Refused, refuse } from "../records";
 import { cleanupPages, discardUpload, isWithinReach, missingFiles, removeUploadFiles, uploadKey } from "../publish/uploads";
 
-/** The most calls to the database one request that copies makes, whoever asks, the host's start among them: six under the host's 50 an invocation. It guards `asking`; the share of a pool a database reached by fetch keeps is `storeBudgetBeside`'s. */
+/** The most calls to the database one request that copies makes where the store draws on another pool, whoever asks, the host's start among them: six under the host's 50 an invocation. `databaseLine` holds it lower beside a store on the same pool. */
 const DATABASE_BUDGET = 44;
 
 /** The most calls to the database a host makes of its own in a request that starts it, which any request of a copy may be. */
-const START_CALLS = 2;
+const HOST_START_CALLS = 2;
 
 /** The most calls to the database before any file is copied: three to reach the source, and one to record the upload or to read it. */
 const STAGE_CALLS = 4;
@@ -139,7 +139,12 @@ export function copiesPerCall(files: number, budget: StoreBudget): number {
 
 /** The most calls to the database one request of a copy makes: the host's start, the caller's own, and the action's, which at most finishes the copy and gives it up if that fails. A call whose writes fail finishes nothing, and counts them in fewer. */
 function databaseCalls(asking: number): number {
-  return START_CALLS + asking + STAGE_CALLS + COUNT_CALLS + FINISH_CALLS + GIVE_UP_CALLS;
+  return HOST_START_CALLS + asking + STAGE_CALLS + COUNT_CALLS + FINISH_CALLS + GIVE_UP_CALLS;
+}
+
+/** The most calls to the database one request that copies may make: `DATABASE_BUDGET`, or on a pool the store shares what the database keeps of it and the calls kept beside the line for the start, which the rarer path of a copy given up draws on. */
+function databaseLine(store: StoreBudget, database: QueryBudget): number {
+  return store.pool === database.pool ? Math.min(DATABASE_BUDGET, database.kept + START_CALLS) : DATABASE_BUDGET;
 }
 
 /**
@@ -502,7 +507,7 @@ export async function duplicateSite(
   asking: number,
   jobs: Jobs,
 ): Promise<Copying | Duplicated | Refused<DuplicateCode>> {
-  if (databaseCalls(asking) > DATABASE_BUDGET) throw new RangeError(`a request that made ${asking} calls to the database leaves a copy too few`);
+  if (databaseCalls(asking) > databaseLine(install.store.budget, install.database.budget)) throw new RangeError(`a request that made ${asking} calls to the database leaves a copy too few`);
 
   const staged = await stageCopy(install, actor, request, jobs.background);
   if (!staged.ok) return staged;

@@ -97,4 +97,7 @@ Cloudflare's free plan limits what one request, one run of the background work, 
 - **A database of your own draws on the same 50:** each query is one request. Beside a bucket of your own, a request keeps 10 of the 40 for the database and 30 for the bucket, and the clean-up sizes each step by what the 40 have left after its queries, bucket calls, and requests to Cloudflare; beside the bucket poplin made, queries and those requests share the 40.
 - **The day's first run is the exception:** its repair of the login, its logs, its carry, and an update it takes send up to 63 requests before any step is sized, more where a list of Cloudflare's runs to another page or a call is sent again: a known overrun tracked apart from the clean-up's steps.
 - **A run** is one scheduled run of the sweep, or one step of a job.
+- **A Workers Free day includes [3,000](https://developers.cloudflare.com/workflows/reference/pricing/) Workflow steps**, two for each background round of a copy but one for the last:
+  a copy of more than 9,000 files on a bucket and a database of your own, or two copies of 10,000 files in one day on a bucket of your own, spends more than a day's.
+  Cloudflare documents no consequence on the Free plan.
 - **The checks of every change to poplin** measure each action against these, and an action over a line of poplin's own fails them, unless it is marked there as known to be over. [What one action costs](what-one-action-costs.md) lists what an action spends.

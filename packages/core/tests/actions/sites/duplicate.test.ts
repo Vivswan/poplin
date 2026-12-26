@@ -10,6 +10,7 @@ import { getSite } from "../../../src/actions/sites/show";
 import { uploadFile } from "../../../src/actions/publish/upload-file";
 import { uploadKey } from "../../../src/actions/publish/uploads";
 import { inlineJobs } from "../../../src/jobs/inline-jobs";
+import { HOST_STORE_BUDGET, OUTSIDE_QUERY_BUDGET } from "../../../src/records/call-budget";
 import { dayOf } from "../../../src/records/views";
 import type { ObjectKey } from "../../../src/storage/storage";
 import { BunSqliteDriver } from "../../database/support/bun-sqlite-driver";
@@ -27,7 +28,7 @@ const OWN_DATABASE_CALLS = 39;
 /** The most calls a caller may make before the action and still be let in, and the calls to the database the action may then make itself: the 44, less the 2 of a host's start, the caller's 26, and the 2 that count the day's listings. */
 const [EDGE_ASKING, EDGE_CALLS] = [26, 14];
 
-/** The budget a store behind `fetch` declares: 40 calls a request, where one the host runs itself declares 250. */
+/** The budget a store behind `fetch` declares: 40 calls a request, where one the host runs itself declares 250. Beside the test world's database, on the host's pool, a request keeps all 40 for the store; beside a database behind `fetch` it keeps 30. */
 const SMALL_BUDGET = { pool: "outside", request: 40, removalPages: 3 } as const;
 
 /** A site of five files, each of another media type than the manifest of a copy names. */
@@ -35,6 +36,19 @@ const FIVE = [file("index.html", "<p>home</p>"), ...["a", "b", "c", "d"].map((na
 
 /** A site of three hundred files: the five, and pages. One call copies 112 of them, so its copy takes three calls. */
 const MANY = [...FIVE, ...Array.from({ length: 295 }, (_page, at) => file(`pages/${at}.html`, `<p>${at}</p>`))];
+
+/** A store or a database seen as one that declares `budget`, and answers everything else as itself. */
+function declaring<Service extends { readonly budget: unknown }>(service: Service, budget: Service["budget"]): Service {
+  return new Proxy(service, {
+    get(target, name) {
+      if (name === "budget") return budget;
+
+      const member: unknown = Reflect.get(target, name, target);
+
+      return typeof member === "function" ? (member as (...given: unknown[]) => unknown).bind(target) : member;
+    },
+  });
+}
 
 /** Every stored file under a site's folder, as `path -> media type and text`, read from the store. */
 async function filesOf(world: World, folder: string): Promise<Record<string, string>> {
@@ -146,7 +160,7 @@ describe("duplicateSite", () => {
   });
 
   // Drift: poplin holds an invocation to 50 calls to the database, the 40 of the budget report and the 10 kept for an instance's start, some of them spent before the action.
-  // The store's budget is apart, at what the store declares: 250 for one the host runs, 40 for one behind `fetch`.
+  // The store's budget is apart where its pool is not the database's, at what the store declares: 250 for one the host runs, 40 for one behind `fetch`; on one pool it keeps what the database's `kept` leaves, as `run-job.test.ts` pins.
   // A call that copies more than fits either is never finished; one that counts both as one copies a tenth of what fits, and one that paged by a fixed 250 over a store of 40 would be ended mid-copy.
   test.each([
     [1, 1, undefined],
@@ -203,16 +217,22 @@ describe("duplicateSite", () => {
     expect(made).toBe(calls);
   }, COPY_MS);
 
-  // Drift: a caller that reads more before the action than the database's budget leaves room for would make requests a host ends, each after it copied files.
-  test("a caller whose own calls leave the database's budget too small is refused before anything is read, and one call fewer is not", async () => {
+  // Drift: a caller that reads more before the action than the database's budget leaves room for would make requests a host ends, each after it copied files;
+  // beside a store on the database's own pool the room is what the database keeps and the ten beside the line, so a caller the host's 44 lets in there would pass the outside's 50.
+  test.each([
+    ["the database poplin made, beside the bucket poplin made", undefined, 27, 26],
+    ["a database behind fetch, beside the bucket poplin made", { database: OUTSIDE_QUERY_BUDGET, store: HOST_STORE_BUDGET }, 27, 26],
+    ["a database behind fetch, beside a bucket on its pool", { database: OUTSIDE_QUERY_BUDGET, store: SMALL_BUDGET }, 3, 2],
+  ])("a caller whose own calls leave the database's budget too small is refused before anything is read, and one call fewer is not (%s)", async (_pool, budgets, refused, admitted) => {
     const world = await makeWorld();
     const source = await made(world, OWNER, "report");
+    const install = budgets === undefined ? world.install : { ...world.install, database: declaring(world.install.database, budgets.database), store: declaring(world.install.store, budgets.store) };
     using batches = spyOn(BunSqliteDriver.prototype, "batch");
     using reads = spyOn(world.install.store, "list");
 
-    await expect(duplicateSite(world.install, OWNER, { site: source }, 27, inlineJobs)).rejects.toThrow(RangeError);
+    await expect(duplicateSite(install, OWNER, { site: source }, refused, inlineJobs)).rejects.toThrow(RangeError);
     expect([batches.mock.calls.length, reads.mock.calls.length]).toEqual([0, 0]);
-    expect(await duplicateSite(world.install, OWNER, { site: source }, 26, inlineJobs)).toMatchObject({ ok: true, site: { live_version: 1 } });
+    expect(await duplicateSite(install, OWNER, { site: source }, admitted, inlineJobs)).toMatchObject({ ok: true, site: { live_version: 1 } });
   });
 
   // Drift: a duplicate is a new site made from another's files, so it must pass every door a publish and a read pass: ownership, the trash, and the install's limits.
