@@ -93,7 +93,7 @@ Each entry of `blocked` names what blocks in `what`:
 
 | Code                          | Means                                         | What to do                                                    |
 | ----------------------------- | --------------------------------------------- | ------------------------------------------------------------- |
-| `not_found`                   | no site with that label or public name; about `upload`, the upload ran out or was given up | `poplin list`; for an upload, publish or import again, from the top |
+| `not_found`                   | no site with that label or public name; about `upload`, the upload ran out or was given up; about `path`, no such file in the version or the upload; about `route`, the install has no such route, as when it and this poplin are of two versions | `poplin list`; for an upload, publish or import again, from the top; for a file, run it again; for a route, update the older one |
 | `in_trash`                    | the site is in the trash                      | `poplin restore report--k3f9x2ab71qz`                         |
 | `not_in_trash`                | the site is not in the trash                  | nothing                                                       |
 | `no_such_version`             | the site keeps no such version                | `poplin show report--k3f9x2ab71qz` lists them                 |

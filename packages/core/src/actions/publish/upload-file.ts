@@ -8,7 +8,7 @@ import { type ManifestFile, parseUploadId, type Upload } from "../../records/upl
 import { dayOf } from "../../records/views";
 import { HashMismatch, type ObjectInfo, type ObjectKey } from "../../storage/storage";
 import { noteProblem } from "../install/problems";
-import { type Install, type Refused, refuse } from "../records";
+import { type AboutOf, type Install, type Refused, refuse } from "../records";
 import { isKeptVersion, isWithinReach, uploadKey, uploadObject } from "./uploads";
 
 /** What storing a file answers: its path as the manifest names it, and the bytes stored. */
@@ -43,7 +43,7 @@ function metered(source: ReadableStream<Uint8Array>): { readonly stream: Readabl
 }
 
 /** Refuse a file without reading it. */
-async function unread<Code extends string>(body: ReadableStream<Uint8Array>, code: Code, about: string): Promise<Refused<Code>> {
+async function unread<Code extends string>(body: ReadableStream<Uint8Array>, code: Code, about: AboutOf<Code>): Promise<Refused<Code>> {
   await body.cancel();
 
   return refuse(code, about);

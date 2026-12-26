@@ -1,5 +1,6 @@
 // The one table of what can go wrong: every code a command ends in, its sentence for a person, the hint that goes with it, and how the command exits.
 
+import type { NotFoundAbout } from "../../../core/src/actions/records";
 import { TAKEN_BY_REPAIR } from "../../../core/src/actions/start-update";
 import manifest from "../../package.json" with { type: "json" };
 import type { Failure } from "../client/client";
@@ -24,14 +25,20 @@ interface Words {
 /** Where the project takes a report, as the package itself names it. */
 const ISSUES: string = manifest.bugs.url;
 
+/** What goes with a request the install does not take as this CLI sends it: one of the two is of another version. */
+const OTHER_VERSION = "See: poplin doctor (the install may be of another version than this CLI)";
+
+/** What goes with a failure of the install's own: a retry, then its doctor. */
+const RETRY_THEN_DOCTOR = "Fix: retry. If it persists: poplin doctor";
+
 /** The codes the API refuses with, in the API's own spelling. */
 const API_ROWS = {
   not_logged_in: { sentence: "The token is missing or expired", hint: "Fix: poplin login", exit: "failed" },
   not_allowed: { sentence: "The token's role does not allow this", hint: "See: poplin whoami (a publisher token manages only the sites it published)", exit: "failed" },
   not_found: { sentence: "Site not found", hint: "See: poplin list", exit: "failed" },
   no_such_version: { sentence: "Version not found", hint: "See: poplin show <site>", exit: "failed" },
-  method_not_allowed: { sentence: "The install rejected the request", hint: "See: poplin doctor (the install may be of another version than this CLI)", exit: "failed" },
-  unsupported_media_type: { sentence: "The install rejected the request", hint: "See: poplin doctor (the install may be of another version than this CLI)", exit: "failed" },
+  method_not_allowed: { sentence: "The install rejected the request", hint: OTHER_VERSION, exit: "failed" },
+  unsupported_media_type: { sentence: "The install rejected the request", hint: OTHER_VERSION, exit: "failed" },
   bad_argument: { sentence: "Invalid argument", exit: "failed" },
   bad_name: { sentence: "Invalid name", hint: "Fix: use 3 to 40 characters: lowercase letters, digits, and single dashes", exit: "failed" },
   reserved_name: { sentence: "The public name is reserved by the install", hint: "Fix: use --public-name <public name>", exit: "failed" },
@@ -67,7 +74,7 @@ const API_ROWS = {
   logins_not_ended: { sentence: "The provider did not end the dashboard sessions, or did not respond", hint: "Fix: open Domain on the dashboard and press Repair", exit: "failed" },
   too_large: { sentence: "The size limit is exceeded", hint: "See: poplin config", exit: "failed" },
   too_many_requests: { sentence: "Rate limited by the install", hint: "Fix: retry in a minute", exit: "failed" },
-  internal: { sentence: "Internal error on the install", hint: "Fix: retry. If it persists: poplin doctor", exit: "failed" },
+  internal: { sentence: "Internal error on the install", hint: RETRY_THEN_DOCTOR, exit: "failed" },
   allowance_spent: { sentence: "The install's daily quota is exhausted", hint: "Fix: retry after 00:00 UTC", exit: "failed" },
 } as const satisfies Readonly<Record<string, Row>>;
 
@@ -109,6 +116,13 @@ const LOCAL_ROWS = {
 /** Every row, by its code. */
 const ROWS: Readonly<Record<string, Row>> = { ...API_ROWS, ...LOCAL_ROWS };
 
+/** The words of a `not_found` by the thing that is missing, a sentence and a hint each: the row's `Site not found` and its hint would send a person to the wrong place. */
+const NOT_FOUND_WORDS: Readonly<Record<NotFoundAbout, Required<Words>>> = {
+  upload: { sentence: "The upload ran out or was given up", hint: "Fix: publish again from the top" },
+  path: { sentence: "File not found", hint: RETRY_THEN_DOCTOR },
+  route: { sentence: "The install has no route for the request", hint: OTHER_VERSION },
+};
+
 /** The words of a refusal whose meaning hangs on what it is about, in place of its row's. */
 const WORDS_ABOUT: Readonly<Record<string, Readonly<Record<string, Words>>>> = {
   release_refused: {
@@ -122,9 +136,7 @@ const WORDS_ABOUT: Readonly<Record<string, Readonly<Record<string, Words>>>> = {
     needs_hand: { hint: TAKEN_BY_REPAIR },
     host: { hint: "The provider did not respond, and nothing was sent. Fix: retry in a few minutes" },
   },
-  not_found: {
-    upload: { sentence: "The upload ran out or was given up", hint: "Fix: publish again from the top" },
-  },
+  not_found: NOT_FOUND_WORDS,
 };
 
 /** The field a code's sentence already names: a screen leaves such an `about` out, and `--json` keeps it. */
