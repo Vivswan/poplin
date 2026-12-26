@@ -17,7 +17,7 @@ Agent:  Published. It is private: only the users of your install can open it, af
 
 | Folder                              | What it holds                                   |
 | ----------------------------------- | ----------------------------------------------- |
-| [Start](start/README.md)            | get your own install, under a domain or without, with R2 or a bucket of your own |
+| [Start](start/README.md)            | get your own install, under a domain or without, with R2 and D1, or [a bucket or a database of your own](start/your-own/README.md) |
 | [Sites](sites/README.md)            | publish and share                               |
 | [Dashboard](dashboard/README.md)    | the screens, one by one                         |
 | [Upkeep](upkeep/README.md)          | update, back up, and remove the install         |

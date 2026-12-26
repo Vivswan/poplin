@@ -7,6 +7,7 @@ order: 10
 
 ```text
 billed by use on an install        R2, the storage that holds the sites' files; or your provider, with a bucket of your own
+billed by your provider's plan     Turso, with a database of your own there; a libSQL server of yours costs what the server costs
 everything else an install uses    a free plan with a limit, until the account's owner buys another plan
 ```
 
@@ -29,6 +30,10 @@ Cloudflare's changelog of 2026-11-13 describes spend limits for Workers and Dura
 **With a bucket of your own,** R2 is not used, and the bill is your provider's: for what the bucket stores, and at some providers for the bytes of each page the Worker fetches, or per request. [What it costs](../../start/your-own/bucket.md#what-it-costs) has each provider's page.
 
 The same three settings bound what the install asks of that bucket, so they protect against a bill in place of a free amount; what the provider keeps of its own, such as old versions, they do not cap: [What you need](../../start/your-own/bucket.md#what-you-need). Poplin cannot see that bill, and the budget alert below counts Cloudflare's charges alone.
+
+**With a database of your own,** D1 is not used, and the records' bill is your provider's, by its plan: Turso's, free with a limit or paid, or what a libSQL server of your own costs. [What it costs](../../start/your-own/database.md#what-it-costs) has Turso's page.
+
+No setting of poplin bounds those rows, and it counts none of them; the budget alert below counts Cloudflare's charges alone here too.
 
 **The warning** is a budget alert in your Cloudflare account. It pauses nothing.
 
