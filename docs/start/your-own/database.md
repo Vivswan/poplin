@@ -31,11 +31,11 @@ you get:    https://poplin.example.com       your dashboard, as before
 | D1: Edit on the token              | needed, to make the database                                                        | not needed: [the install drops it](README.md#the-two-side-by-side)                                                               |
 | a record read or written           | inside Cloudflare, by the Worker's binding                                          | over https, by the Worker's own request to your server: one more hop on every request that reads the records, and a token on it |
 | a token outside Cloudflare         | none                                                                                | the database token you made, [a Worker secret and nowhere else](README.md#the-options-and-the-secret)                            |
-| the rows a day                     | counted by poplin against D1's free amounts: [Usage](../../dashboard/usage.md)         | not counted, and D1's limits do not bind it: Usage shows no line of them, and your provider's page has the count                   |
-| calls in one invocation of the Worker | the database's queries count among the 1,000 calls to Cloudflare's own services | every batch to your server is one of the 50 calls to another service the free plan allows a request or a run: [What it costs](#what-it-costs) |
+| the rows a day                     | counted by poplin against D1's free amounts: [Usage](../../dashboard/usage.md)         | not counted, and D1's limits do not bind it: Usage shows no line of them, and your provider's page has the count: [What each provider bills](../../upkeep/cost/what-can-cost-money.md#what-each-provider-bills)                   |
+| calls in one invocation of the Worker | the database's queries count among the 1,000 calls to Cloudflare's own services | every batch to your server is one of the 50 calls to another service the free plan allows a request or a run: [Limits](../../upkeep/cost/limits.md#cloudflares-limit-and-poplins-own) |
 | Usage                              | Cloudflare's figures for the database: its size, and the account's                  | no line of the database, with the key or without: [Usage](../../dashboard/usage.md) names the four left out                        |
 | Domain                             | a row `D1 database` among the Worker's pieces                                       | `Database`, with your server's host, and `Database token`, with `DATABASE_TOKEN`, in its place: [Domain](../../dashboard/domain.md#repair-asks-for-an-account-token) |
-| `poplin uninstall`                 | removes the database and every record                                               | leaves the database as it is, the records with it: [What uninstall leaves](#what-uninstall-leaves)                               |
+| `poplin uninstall`                 | removes the database and every record                                               | leaves the database as it is, the records with it: [With a bucket or a database of your own](../../upkeep/remove.md#with-a-bucket-or-a-database-of-your-own)                               |
 
 ## What you need
 
@@ -117,29 +117,6 @@ The forms are the providers' pages' of December 2026; each provider's own page d
 
 ### The token
 
-Make the token for that one database, with full access. The install proves the token [before anything is made](#before-anything-is-made): a write the server refuses with its not-authorized or forbidden status, after the tables were read, is told as `the token can read the database but not write it`, and the token is written nowhere.
+Make the token for that one database, with full access. The look proves the token [before anything is made](#before-anything-is-made): a write the server refuses with its not-authorized or forbidden status, after the tables were read, is told as `the token can read the database but not write it`, and the token is written nowhere.
 
 Whoever holds the token holds every record of the install: its users, its settings, its sites' list, and its activity; the files are in the bucket, which the token does not reach.
-
-## What it costs
-
-| What                           | D1                                                                                                                    | A database of your own                                                                                                              |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| storing the records            | 500 MB a database and 5 GB an account free: [Limits](../../upkeep/cost/limits.md)                                        | your provider's plan: Turso's free plan holds 5 GB over its databases, by [its pricing page](https://turso.tech/pricing)           |
-| rows read and written          | 5,000,000 read and 100,000 written a day free; past that, D1 refuses the rest of the day, and [the install pauses](../../dashboard/usage.md) | Turso's free plan: 500 million read and 10 million written a month, by the same page, past which the database takes no more until the month turns or the plan changes; overage is a paid plan's option. A server of yours counts nothing |
-| what poplin counts             | its own count of the rows, against those amounts, on Usage                                                            | no count, and no line of them on Usage: your provider's page has the figures                                                       |
-| calls to the server            | none: the database is a binding inside Cloudflare                                                                     | every batch is one of the 50 calls to another service the Workers free plan allows one request or one scheduled run                |
-
-## What uninstall leaves
-
-```text
-lost for good:   every site's files and every kept version, in the R2 bucket the install made; a bucket of your own keeps them
-stays:           the database, and every record in it: the settings, the users, the activity log, and the list of sites; your token, at your provider
-```
-
-| The run                                     | Its row `Database` says, after `unchanged` and your host                                                                                                   |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| removes the Worker                          | `your own database is left as it is; the install's records are its tables: drop them yourself, or delete the database`                                     |
-| its dry run                                 | `your own database will be left as it is; once the run is through, remove the install's records yourself: drop its tables, or delete the database`         |
-| leaves the Worker standing, as a blocked one does | `your own database is left as it is, the install's records with it`; its dry run says `will be left`                                                  |
-| keeps the data, with `--keep-data`          | `your own database is left as it is, the install's records with it`, in the run and in its dry run alike                                                   |

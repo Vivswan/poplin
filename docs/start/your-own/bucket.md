@@ -30,15 +30,15 @@ you get:    https://poplin.example.com    your dashboard, as before
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | where the files sit                                       | an R2 bucket the install makes, `poplin-sites`                                                                       | your bucket, every file under the folder `poplin/`                                                                                            |
 | R2                                                        | switched on in [step 1 of Install](../install.md#1-switch-on-zero-trust-and-r2); Workers R2 Storage: Edit on the token | not used: [the install drops both](README.md#the-two-side-by-side)                                                                           |
-| a visitor's page                                          | read by the Worker from R2, inside Cloudflare                                                                        | fetched by the Worker from your bucket: one more hop, and bytes your provider may bill: [What it costs](#what-it-costs)                        |
+| a visitor's page                                          | read by the Worker from R2, inside Cloudflare                                                                        | fetched by the Worker from your bucket: one more hop, and bytes your provider may bill: [What it costs](../../upkeep/cost/what-can-cost-money.md#what-each-provider-bills)                        |
 | a publish's files                                         | straight to the bucket, by a ticket the install signs with its upload key, past [the first minutes of a new one](../../about/security.md#the-upload-key) | straight to the bucket where it [writes a name once](#straight-to-the-bucket-or-through-the-install); else through the install                   |
 | a key outside Cloudflare                                  | none                                                                                                                 | the storage key you made, [a Worker secret and nowhere else](README.md#the-options-and-the-secret)                                            |
-| the caps, `max_total_size` and `max_storage_writes_per_day` | protect R2's free amounts                                                                                          | protect against a bill, at the same defaults, for what poplin stores and asks: [What it costs](#what-it-costs)                              |
+| the caps, `max_total_size` and `max_storage_writes_per_day` | protect R2's free amounts                                                                                          | protect against a bill, at the same defaults, for what poplin stores and asks: [What each provider bills](../../upkeep/cost/what-can-cost-money.md#what-each-provider-bills)                              |
 | calls to the bucket in one invocation of the Worker: a request, a scheduled run, or a round of a job | up to 250 a request and 290 a run, of the 1,000 Cloudflare allows to its own services              | at most 40, of the 50 the free plan allows to another service; 30 in a request beside a database of your own, which keeps 10 of the 40: [Limits](../../upkeep/cost/limits.md#cloudflares-limit-and-poplins-own) |
 | Usage                                                     | Cloudflare's figures for the bucket                                                                                  | no figures of the bucket: Storage, all sites counts the stored bytes from the records                                                         |
 | Settings                                                  | a row `Bucket` under Storage, saying `the bucket bound to the install`                                               | the same row, naming your bucket, its endpoint, the folder, and how uploads go: [The bucket](../../dashboard/settings.md#the-bucket)             |
 | Domain                                                    | a row `Upload key`                                                                                                   | a row `Storage key` and a row `Bucket` in its place                                                                                          |
-| `poplin uninstall`                                        | removes the bucket and every file                                                                                    | leaves every file where it is, and names the folder: [What uninstall leaves](#what-uninstall-leaves)                                          |
+| `poplin uninstall`                                        | removes the bucket and every file                                                                                    | leaves every file where it is, and names the folder: [With a bucket or a database of your own](../../upkeep/remove.md#with-a-bucket-or-a-database-of-your-own)                                          |
 
 ## What you need
 
@@ -50,7 +50,7 @@ you get:    https://poplin.example.com    your dashboard, as before
 | no rule on the bucket that expires objects under the folder | poplin sets none, and a rule of yours would delete live files                                                                               |
 | old versions removed by a rule on the bucket, or versioning off where the provider allows it | poplin writes each file once and deletes it once. A bucket that keeps versions keeps and bills every file poplin deleted. At Backblaze B2 versioning is always on, and a lifecycle rule is the way. A rule on old versions is fine; one on live objects is not |
 | an empty folder of the bucket                       | `poplin/`, or the one you give `--prefix`, with nothing else in it: an unused name, not a folder made in a console, which puts an object there. One that holds objects is taken only [on your word](README.md#what-an-earlier-install-left); [A folder that holds files](#a-folder-that-holds-files) has what the install then does |
-| a key to that bucket                                | with read, write, delete, list, and head on it, and on no other bucket: [The key](#the-key) has each provider's words. The probe at install checks the bucket you named; what else the key reaches is your provider's policy. An id and a secret, with no place for a session token |
+| a key to that bucket                                | with read, write, delete, list, and head on it, and on no other bucket: [The key](#the-key) has each provider's words. The look and the probe at install check the bucket you named; what else the key reaches is your provider's policy. An id and a secret, with no place for a session token |
 | the bucket's name, endpoint, and region             | three facts the command needs on its line, or in its variables: it asks for none, and without them `--storage s3` stops with `--storage s3 needs` and the missing ones. [Your provider](#your-provider) has them. Its addressing is a fourth, where `path` does not fit |
 
 ## The command
@@ -156,57 +156,3 @@ Through the install, each file is one request to the Worker: [A publish spends r
 | Wasabi               | the probe decides: [its reference](https://docs.wasabi.com/apidocs/operations-on-objects) lists no `If-None-Match` on a put                                                                                                            |
 | RustFS               | straight: poplin's own checks run against RustFS 1.1.0, which refuses a second put under a ticket with 412 and other bytes under a ticket with 400                                                                                   |
 | MinIO                | the probe decides: [its release of 2024-05-07](https://github.com/minio/minio/releases/tag/RELEASE.2024-05-07T06-41-25Z) took `*` as an ETag in `If-None-Match`, and [its change of 2022](https://github.com/minio/minio/pull/15433) the checksum |
-
-## What it costs
-
-| What                           | R2                                                                                            | A bucket of your own                                                                                                                   |
-| ------------------------------ | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| storing the files              | 10 GB a month free, then Cloudflare bills: [What can cost money](../../upkeep/cost/what-can-cost-money.md) | your provider's price for what is stored                                                                                     |
-| a visitor's page               | the bytes cost nothing, and each read counts against the account's monthly allowance          | the bytes the Worker fetches, billed as the table below says                                                                           |
-| writes and listings            | 1,000,000 a month free                                                                        | your provider's price per request, where it has one                                                                                    |
-| a publish through the install  | each file is one of the Workers plan's requests of the day, where the install holds no upload key, or a new one in its first minutes | the same, where the bucket writes a name twice                                                                                    |
-| what poplin counts             | its own count, against the free amounts                                                       | its own count. It cannot see your provider's bill, and the budget alert at Cloudflare counts Cloudflare's charges alone                |
-
-Who bills the bytes a visitor's page costs, by each provider's pricing page in December 2026; the number is on that page, and the page decides:
-
-| Provider              | Bills per byte served                                                                                                                      | Bills per request                                                                                   | Its pricing page                                                 |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| AWS S3                | yes, as data transfer out to the internet, past a free amount a month                                                                      | yes                                                                                                 | [S3 pricing](https://aws.amazon.com/s3/pricing/)                 |
-| Backblaze B2          | no for bytes that go to Cloudflare and the other partners its page lists; to other destinations no up to a multiple of what you store in a month, and yes past that | no: its [transaction pricing](https://www.backblaze.com/cloud-storage/transaction-pricing) page makes every request poplin sends free | [B2 pricing](https://www.backblaze.com/cloud-storage/pricing)    |
-| Wasabi                | no, under a fair-use policy that bounds a month's downloads by what you store. Its page names a least bill a month, and bills a least storage time for each object, deleted sooner or not | no                                                                      | [Wasabi pricing](https://wasabi.com/pricing)                     |
-| a server of your own  | no: the bytes cost what your network costs                                                                                                 | no                                                                                                  | none                                                             |
-| R2                    | no                                                                                                                                         | yes, past a free amount a month                                                                     | [R2 pricing](https://developers.cloudflare.com/r2/pricing/)      |
-
-**The caps keep their defaults.** `max_total_size` bounds what is stored, `max_storage_writes_per_day` what is written and listed in a day, and `requests_per_day` what visitors ask. On R2 they keep an install inside the free amounts.
-
-Here they protect against a bill for what poplin stores and asks, and cap nothing the provider keeps of its own, such as the old versions of [What you need](#what-you-need). [Limits](../../upkeep/cost/limits.md#what-is-capped-or-protected) has each, and [Settings](../../dashboard/settings.md#change-a-setting) raises one.
-
-## What uninstall leaves
-
-```text
-lost for good:   with D1, the settings, the users, the activity log, and the records of which file is which site's
-stays:           every file, under the folder in your bucket; your key, at your provider
-stays too:       with a database of your own, every one of those records: the database is left as it is
-```
-
-Its row `Bucket` says `my-bucket at s3.us-east-1.amazonaws.com, under poplin/: your own bucket is left as it is; the install's files are its folders under that one`, names those folders, and ends `remove those folders yourself; an adopted folder may hold others' folders of the same shape, which are not the install's`.
-
-Your bucket, host, and folder stand in place of the example's.
-
-The command reads the install's folders from the database, [with the token where the database is your own](README.md#with-both), and removes the kept key before the Worker, and the D1 database last, once the Worker is gone.
-
-Your files stay in any case; an inventory that cannot be read holds the Worker and the database; a key whose deletion failed after its binding went is yours to delete at Cloudflare.
-
-Remove them only once [a copy is saved](README.md#afterwards), with your provider's tool.
-
-In an adopted folder, objects of yours sit beside poplin's. There, remove the install's own folders alone: the removal's row names them, read from the database before anything goes. They are its sites' folders, its unfinished uploads' folders, and the folders of deleted sites still awaiting cleanup; the rest is yours, and what you cannot place stays.
-
-Where the database exists but those folders cannot be read from it, the removal keeps the database as the record, and is not done. With `--keep-data` the row still names them, the last run that can: write them down.
-
-In a folder that was empty at install, and that nobody wrote into since, everything under it is poplin's: one line removes it all, with your bucket and folder in place of `my-bucket` and `poplin/`. Where you cannot be sure of that, remove the recorded folders alone. At AWS:
-
-```sh
-aws s3 rm s3://my-bucket/poplin/ --recursive
-```
-
-A bucket that keeps versions, as one at Backblaze B2 always does, keeps each file's old versions after the files go: remove those too, as your provider's page says.
