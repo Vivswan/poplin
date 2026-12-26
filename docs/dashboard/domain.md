@@ -78,7 +78,7 @@ Three rows named `Login method` are how a user logs in, one row each:
 | `One-time PIN` | Cloudflare mails a code to the email a user types                               |
 | `Passkeys`     | a user who proved the email once by the code saves a passkey, and logs in with it alone from then on |
 
-All three are your Cloudflare account's own, so its other applications may use them. Repair leaves one the account has, and makes `One-time PIN` or `Passkeys` where the account lacks it. Every account comes with `Cloudflare`, so Repair makes none. An uninstall leaves all three.
+All three are the account's own, as [step 4 of Install](../start/install.md#4-read-what-it-made) says, so its other applications may use them, and an uninstall leaves them. Repair leaves one the account has, and makes `One-time PIN` or `Passkeys` where the account lacks it; every account comes with `Cloudflare`, so Repair makes none.
 
 | The row says | Means                                                                                     | Do                           |
 | ------------ | ----------------------------------------------------------------------------------------- | ---------------------------- |
@@ -120,7 +120,7 @@ On an install with [a database of your own](../start/your-own/database.md) there
 | `Database token` | `blocked`, with `DATABASE_TOKEN: set POPLIN_DATABASE_TOKEN, and run the repair again`: the Worker holds no token                       |
 | `Database token` | `failed`, with `DATABASE_TOKEN: not written, as the Worker variables' row says`: the repair could not write it                         |
 
-Those two are `poplin doctor --repair`'s as well: a Worker without its token does not start, and the screen shows the two rows `unchanged`. The repair tries a token it is given on the server before it writes it, and its dry run's row says `DATABASE_TOKEN: written once the server answers a batch with the token`: [I cannot log in](../fix/cannot-log-in.md) has the rows a token can fail with.
+Those two are `poplin doctor --repair`'s as well: a Worker without its token does not start, and the screen shows the two rows `unchanged`. The repair proves a token on the server before it writes it: [The database token](../about/security.md#the-database-token) has the steps and the dry run's words, and [I cannot log in](../fix/cannot-log-in.md) the rows a token can fail with.
 
 The row `Workflow` is what runs the install's background jobs: the copy of a site of more than 112 files on R2, and of more than 14 on a bucket of your own: [What one action costs](../upkeep/cost/what-one-action-costs.md) has both. Repair makes it where the account has none. Until then the page that began such a copy finishes it in the requests that follow, while it stays open: [Sites](sites.md) says how.
 
@@ -137,7 +137,7 @@ On an install [without a domain](../start/without-a-domain.md) the screen is the
 | Access application and Access policy, a second time | the paths a program reaches without the login: Detail names them "poplin open paths" |
 | Worker variable    | what the Worker reads at its start                                     |
 | Key                | [the key poplin keeps](../about/security.md#the-kept-key)              |
-| Upload key         | [the key that sends files straight to the bucket](../about/security.md#the-upload-key); with a bucket of your own, `Storage key` and `Bucket` in its place |
+| Upload key         | [the key that sends files straight to the bucket](../about/security.md#the-upload-key); with a bucket of your own, `Storage key` and `Bucket` [in its place](#repair-asks-for-an-account-token) |
 | Worker logs        | whether Cloudflare keeps the Worker's lines, as [the setting](activity.md#switch-the-logs-off) says: `enabled` or `disabled` |
 | D1 database        | the database of the install; with a database of your own, `Database`, with your server's host, and `Database token` in its place |
 | Budget alert       | [the email when charges reach 1 dollar](#optional-an-email-when-charges-reach-1-dollar): `skipped` until the key or a Repair made it |
@@ -228,8 +228,8 @@ Cloudflare emails your first user, or the users [`alert_users`](settings.md#who-
 | When                                   | The install                                                         |
 | -------------------------------------- | ------------------------------------------------------------------- |
 | a user is added or removed, or `alert_users` changes | makes the alert where the account has none, and sends it to the chosen users |
-| the first clean-up run a minute or more after poplin last wrote the list, the runs being 15 minutes apart | reads the alert again, and sends it to the chosen users where it goes to someone else |
-| the first clean-up run of each UTC day | the same                                                            |
+| the first run of [the sweep](../about/how-it-is-built.md#the-sweep) a minute or more after poplin last wrote the list | reads the alert again, and sends it to the chosen users where it goes to someone else |
+| the sweep's run that begins a UTC day | the same: a missing alert is made within a day, or sooner when a user is added or removed |
 | it holds no key, or one Cloudflare no longer takes | makes none: press Repair, which makes a key             |
 
 The fourth optional permission on the account token lets Repair make the alert at once. It is the one optional permission of an install without a domain. Add it the same way, in the three steps above.
@@ -239,6 +239,8 @@ The fourth optional permission on the account token lets Repair make the alert a
 | Account   | Notifications | Edit      | makes the alert, and sends it to the chosen users    | makes no alert, and leaves one that is there. Its row says `skipped` |
 
 The alert is named `poplin: usage charges reached 1 dollar`, under Notifications in Cloudflare. It counts the whole account's charges, and it stops nothing. [Limits and cost](../upkeep/cost/what-can-cost-money.md) says what can cost money.
+
+You can also make an alert by hand at Cloudflare: Manage Account, then Billing, then Billable Usage, then Create budget alert.
 
 A key that may not make the alert shows in a check: the row `Budget alert` says `failed`, with the permission and `Press Repair.`
 

@@ -9,7 +9,7 @@ What an install puts in your Cloudflare account; `npx poplin install cloudflare`
 
 | In your Cloudflare account | Does                                                           | Its rows                                  |
 | -------------------------- | -------------------------------------------------------------- | ----------------------------------------- |
-| one Worker                 | serves every site, the dashboard, the login, and the API       | `Worker`, `Cron trigger`, `Worker variable`  |
+| one Worker                 | serves every site, the dashboard, the login, and the API, and runs [the sweep](#the-sweep) | `Worker`, `Cron trigger`, `Worker variable`  |
 | one bucket                 | holds every site's files: an R2 bucket the install makes, or [a bucket of your own](../start/your-own/bucket.md) at your provider, which the install reaches and leaves as it is | `R2 bucket`; for a bucket of your own, the rows that say it was reached and how uploads go |
 | one database               | holds the list of sites, the users, and the settings: D1, which the install makes, or [a database of your own](../start/your-own/database.md) | `D1 database`, or `Database` with your server's host |
 | two Access applications    | the login screen in front of the dashboard and private sites, and the open path of the API | `Access application`, `Access policy`                      |
@@ -27,3 +27,19 @@ the Worker      the first upload of those files: the same upload an update makes
 ```
 
 An install [without a domain](../start/without-a-domain.md) has no DNS record, no route, and no rule. The command makes two small Workers in their place, the forwarders: each gives the sites of one kind a hostname and hands every request to the Worker.
+
+## The sweep
+
+The sweep is the Worker's background run. Cloudflare starts it every 15 minutes, on the schedule `*/15 * * * *` of the row `Cron trigger`. Other pages also call it the clean-up, a scheduled run, the 15-minute timer, or by that row's name.
+
+| When                                                                         | A run                                                                                                                                                                                                              |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| every run                                                                    | takes steps of the walk, as many as its call budget allows: expired sites go to the trash, sites past their days in the trash go for good with their files, and the files removed sites left behind go             |
+| when the walk reaches the uploads                                            | removes uploads begun over 25 hours ago: one nobody finished goes with its files; a finished one's record goes with the versions its publish dropped, and its live files stay                                     |
+| every run                                                                    | carries to Cloudflare, where the install holds [its key](security.md#the-kept-key), a change of the users that waits there; one of the guard rules, or of who gets the alerts, once the last try is a minute old   |
+| the first run with `update_check` on and no check recorded that UTC day      | asks the website which version is the newest, and starts the update `auto_update` allows: [Update](../upkeep/update.md#optional-update-by-itself)                                                                 |
+| the run that begins a UTC day, and each run within half an hour of an update | puts the login back and keeps the alerts, with the key; after an update it writes the guard rules anew as well                                                                                                     |
+| the run that begins a UTC day                                                | states the logs setting at Cloudflare, with the key: [Switch the logs off](../dashboard/activity.md#switch-the-logs-off)                                                                                           |
+| the run that ends a walk                                                     | removes the logins of machines that ran out, the problems past their days, and the Activity entries and ended tokens past theirs: [Activity](../dashboard/activity.md), [Tokens](../dashboard/access.md#tokens), [Problems](../fix/problems.md) |
+
+A run is sized by the pool of calls [Limits](../upkeep/cost/limits.md#cloudflares-limit-and-poplins-own) states, so a large removal takes more runs, each going on where the one before stopped. A run that fails writes `poplin: the sweep failed` into [the Worker's log](../dashboard/activity.md#the-workers-log-at-cloudflare), and notes `sweep_failed` under [Problems](../fix/problems.md) where the database can still take the note.

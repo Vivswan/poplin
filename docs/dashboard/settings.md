@@ -53,7 +53,7 @@ The line after Save says when the change takes effect:
 
 A saved `search_engines_allowed` or `outside_pages` also changes its rule at Cloudflare by itself, with [the key poplin keeps](../about/security.md#the-kept-key); `block_bots` changes there at the next Repair on [Domain](domain.md), and so do all three on an install that holds no key.
 
-After a save, each clean-up run that comes a minute or more after poplin last tried the rules reads them again and writes one that differs from its setting, until a run finds both as their settings ask. The runs are 15 minutes apart.
+After a save, each run of [the sweep](../about/how-it-is-built.md#the-sweep) that comes a minute or more after poplin last tried the rules reads them again and writes one that differs from its setting, until a run finds both as their settings ask.
 
 A saved `provider_logs` changes the Worker's logs at Cloudflare by itself, with the same key, on an install of either kind: [Switch the logs off](activity.md#switch-the-logs-off).
 
@@ -92,7 +92,7 @@ Storage starts with Bucket, a row that is no setting: where every site's files a
 | `my-bucket at s3.us-east-1.amazonaws.com, under poplin/, uploads straight to it`      | keeps them in [a bucket of your own](../start/your-own/bucket.md), and a publish's files go straight to it                                                                 |
 | `my-bucket at s3.us-east-1.amazonaws.com, under poplin/, uploads through the install` | the same bucket; a publish's files go through the install, since the bucket [writes a name twice](../start/your-own/bucket.md#straight-to-the-bucket-or-through-the-install) |
 
-The four facts of the line, the bucket, its endpoint, the folder, and the way uploads go, are chosen at install. No setting changes them; a repair with a new key probes the bucket again, and saves the way uploads go.
+The four facts of the line, the bucket, its endpoint, the folder, and the way uploads go, are chosen at install. No setting changes them; a repair with [a new key](../about/security.md#the-storage-key) probes the bucket again, and saves the way uploads go.
 
 ## The database
 
@@ -103,7 +103,7 @@ Bucket is followed by Database, a row that is no setting either: where the insta
 | `the database bound to the install`                   | keeps the records in the D1 database its Worker binds: the one it made, unless you bound another   |
 | `the libSQL database at my-database-example.turso.io` | keeps them in a libSQL database of your own, such as sqld or Turso, named by the host of its address |
 
-The database is chosen at install, and no setting changes it. On a libSQL database, a repair with `POPLIN_DATABASE_TOKEN` set stores that token in place of the Worker's; a token typed at a repair's question reads the records and replaces nothing.
+The database is chosen at install, and no setting changes it. On a libSQL database a repair with `POPLIN_DATABASE_TOKEN` set replaces the Worker's token, and one typed at a repair's question replaces nothing: [The database token](../about/security.md#the-database-token).
 
 ## The version
 

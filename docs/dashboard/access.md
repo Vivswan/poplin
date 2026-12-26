@@ -21,7 +21,7 @@ The line that follows says how the change went:
 | ------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------- |
 | `Added.`, then `Send them` and the dashboard's address  | has the change: the new user can log in at that address | send them the address: poplin and Cloudflare mail nobody |
 | `Removed.`                                              | has the change                                   | nothing                                               |
-| `... is tried again by itself.`                         | gave no answer, for the list or for the budget alert | nothing: poplin tries again within 15 minutes         |
+| `... is tried again by itself.`                         | gave no answer, for the list or for the budget alert | nothing: [the sweep](../about/how-it-is-built.md#the-sweep) tries again at its next run, within 15 minutes         |
 | `... is brought up to date by itself.`                  | is one change behind: the users changed again meanwhile | nothing                                             |
 | `... Open Domain and press Repair.`                     | is as it was or only partly changed: the install holds no key, Cloudflare refused the key, or the list is missing | on Domain, press Repair, paste an account token as in [step 3](../start/install.md#3-make-the-account-token), and press Repair again |
 
@@ -80,7 +80,7 @@ The code is copied only for a person at the terminal:
 
 An install begins two logins a minute from one address, and eight a minute for all addresses together. In a minute that is full, `poplin login` is told how long to wait, waits, and asks again.
 
-The page that approves a login starts at the role Publisher, whatever the machine asked for. A publisher changes its own sites only. Choose Admin there for a machine that changes settings or sees every site.
+The page that approves a login starts at the role Publisher, whatever the machine asked for. A publisher changes its own sites only: [Tokens](#tokens) has what each role reaches. Choose Admin there for a machine that changes settings or sees every site.
 
 The same page says when the token expires, and the pencil beside that sets another moment. Until you choose one, the expiry follows the role: an Admin token expires after 30 days, a Publisher token never.
 
@@ -109,9 +109,12 @@ A token that has expired is ended as a revoked one is: Change expiry is for a to
 
 A revoked token never logs in again, and nothing brings it back: `poplin login` makes a new one. `Logged out` is a token that `poplin logout` gave back. `Its user was removed` is a token that ended with the user who approved it. [Security](../about/security.md#hardening) says what the install stores of a token.
 
-`--publisher` is for a machine or a script that should only publish, such as a build server or a shared machine.
+`--publisher` is for a machine or a script that should only publish, such as a build server or a shared machine. `poplin login --publisher` saves a publisher's login: the install lets no login in with a wider role than it asked for.
 
-| A publisher's login | What                                                                                                                            |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| can                 | publish, and for the sites it published: list, show, update, change who can open, roll back, re-link, copy, delete, and restore |
-| cannot              | reach a site another login published, or the install's settings, users, backups, and updates                                    |
+| A login as        | What                                                                                                                                                  |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Admin             | reaches every site, the settings, the users, the tokens, and the updates: `npx poplin config`, `export`, `import`, and `update` need an admin's login |
+| Publisher, can    | publish, and for the sites it published: list, show, update, change who can open, roll back, re-link, copy, delete, and restore                       |
+| Publisher, cannot | reach a site another login published, or the install's settings, users, backups, and updates                                                          |
+
+An agent on the machine uses the saved login, so as an admin it reaches a site an earlier login published, and as a publisher it does not: after a new `poplin login` it no longer reaches the sites of the login before.

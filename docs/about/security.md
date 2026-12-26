@@ -68,9 +68,9 @@ What a private site costs:
 | Switch for search engines | Set on | Off, the default | On |
 | --- | --- | --- | --- |
 | `search_engines` | one public site | its files carry `X-Robots-Tag: noindex` | they do not |
-| `search_engines_allowed` | the install | every site's files carry `X-Robots-Tag: noindex`; the bots rule at Cloudflare's edge stops the crawlers Cloudflare has verified, and lets through an assistant that opens one page for a person and a chat app that fetches a shared link for its preview | the rule lets the crawlers of search engines pass |
+| `search_engines_allowed` | the install | every site's files carry `X-Robots-Tag: noindex`, and the bots rule at Cloudflare's edge stops the crawlers Cloudflare has verified: [Domain](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) has which bots pass it | the rule lets the crawlers of search engines pass |
 
-A public site is without `noindex` only when both are on. The bots rule is one of the [optional edge rules](#optional-edge-rules).
+A public site is without `noindex` only when both are on. The bots rule is one of the [optional edge rules](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers).
 
 ## Who holds which credential
 
@@ -89,12 +89,7 @@ A public site is without `noindex` only when both are on. The bots rule is one o
 | the Worker, to Cloudflare's API | one kept key, an API token named "poplin kept key" that the account owns | `poplin install` makes it in its run, and puts it on the Worker as an encrypted secret. A Repair makes a new one where the install holds none, or one Cloudflare no longer takes; [The kept key](#the-kept-key) says what it may do |
 | the Worker, to update itself | the kept key | the Worker fetches the release's built files, checks each against the digests poplin's website publishes, and uploads them in place of its own code: [Update](../upkeep/update.md#with-the-kept-key) |
 
-A token the Worker issues is never a Cloudflare API key. It has one of two scopes:
-
-| Scope | Given to | May |
-| --- | --- | --- |
-| publisher | a machine or a script that should only publish, such as a build server or a shared machine: a user logs it in with `poplin login` and leaves Can change at Publisher on the page that approves it. `poplin login --publisher` saves no other kind, whatever that page chose | publish, and manage its own sites |
-| admin | a user, whose email is on the list of allowed users; a user's login at the dashboard carries the same rights  | everything: every site, the settings, the tokens |
+A token the Worker issues is never a Cloudflare API key. It has one of two roles, Publisher or Admin: [Tokens](../dashboard/access.md#tokens) says what each reaches. A user's login at the dashboard carries an admin's rights.
 
 Three things take a user's login at the dashboard and are refused to every token, an admin token too: approving a machine's login, issuing an admin token, and changing when a token expires. A token that could do one of them would outlive its own expiry.
 
@@ -147,11 +142,11 @@ an install run with --storage s3  ->  you give the key at two questions  ->  a s
                                             Repair replaces it, from two variables of that one run
 ```
 
-On an install with [a bucket of your own](../start/your-own/bucket.md), the key you made at your provider stands where the upload key stands on R2. There is no upload key then, and no row of it on Domain: a row `Storage key` and a row `Bucket` stand in its place.
+On an install with [a bucket of your own](../start/your-own/bucket.md), the key you made at your provider stands where the upload key stands on R2, and [Domain](../dashboard/domain.md#repair-asks-for-an-account-token) has the two rows that stand in the upload key's place.
 
 | Question | Answer |
 | --- | --- |
-| What it is | an id and a secret, which the Worker keeps as a secret, with no place for a session token. A temporary credential, as AWS STS issues, signs wrong, and the bucket refuses it at the install's probe |
+| What it is | an id and a secret, which the Worker keeps as a secret, with no place for a session token: [The key](../start/your-own/bucket.md#the-key) says what the bucket refuses for that |
 | Where it lives | on the Worker, as an encrypted secret, `STORAGE_KEY`: its id and its secret together. Not on the machine that ran the install, and not in the database, a backup, or an export. The bucket's name, endpoint, region, addressing, and folder, and whether uploads go straight to it, are a plain variable of the Worker, `STORAGE`, beside it |
 | What it reaches | whatever you gave it at your provider. Poplin needs read, write, delete, list, and head on the one bucket, and asks for nothing else: [The key](../start/your-own/bucket.md#the-key) has each provider's words for that alone |
 | What it may not do | poplin makes no key, and uses this one on no other bucket. What the key itself may do is the policy you gave it |
@@ -159,7 +154,7 @@ On an install with [a bucket of your own](../start/your-own/bucket.md), the key 
 | How to end it | delete or disable the key at your provider. A visitor's page and a publish then fail, until the install has a new one |
 | How to get a new one | make a new key at your provider, then run `npx poplin doctor --repair` with `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` set for that one run: it writes one object with the new key, checks it with a head request, removes it, and only then replaces `STORAGE_KEY`; a dry run checks that the new key lists the bucket, writes nothing, and says `STORAGE_KEY: written once the bucket takes a write, a read, and a delete with the key`. Where its probe meets an object poplin cannot read, the repair names it: move or delete it, then run the same line again; the folder itself never changes. A repair without the two variables leaves the key alone, and `poplin install` on an installed account never changes it |
 
-Whoever holds the key could read and change every file under the folder from outside the Worker, private sites included; with a key that reaches the whole bucket, everything else in it too. The bucket's own access setting is yours as well: a bucket that is public at your provider shows the files of private sites at the provider's address, whatever the login in front of the Worker says.
+Whoever holds the key could read and change every file under the folder from outside the Worker, private sites included; with a key that reaches the whole bucket, everything else in it too. The bucket's own access setting is yours as well: a bucket that is public at your provider shows the files there too, whatever the login in front of the Worker says: [What you need](../start/your-own/bucket.md#what-you-need).
 
 ## The database token
 
@@ -172,7 +167,7 @@ On an install with [a database of your own](../start/your-own/database.md), the 
 
 | Question | Answer |
 | --- | --- |
-| What it is | a token your provider issued for the one database, with full access. One the server refuses a write to with its not-authorized or forbidden status, a read-only one as sqld issues them, is refused at the install's probe as `the token can read the database but not write it`, and so is one a repair would write |
+| What it is | a token your provider issued for the one database, with full access. A read-only one, as sqld issues them, is refused at the install's look, and so is one a repair would write: [The token](../start/your-own/database.md#the-token) has the refusal's words |
 | Where it lives | on the Worker, as an encrypted secret, `DATABASE_TOKEN`. Not on the machine that ran the install, and not in the database, a backup, or an export. The server's address is a plain variable of the Worker, `DATABASE`, beside it |
 | How it travels | as the bearer of every request the Worker sends the server, over https alone: an `http://` address is refused at the install, since it would send the token in clear |
 | What it reaches | whatever your provider gave it: every table of the one database, poplin's own and any other. Poplin writes its own tables and no other |
@@ -199,10 +194,10 @@ you give one account token  ->  poplin install makes "poplin kept key" at Cloudf
 | Where it lives | on the Worker, as an encrypted secret. Not in the database, a backup, or an export. No screen and no answer of poplin shows it, and Cloudflare never shows it again |
 | What it reaches | your one account and your one domain; the account alone on an install without a domain |
 | What it may do | read the account's usage figures, the team's name, and the account's login methods; change Access applications and their policies, notifications, and the domain's WAF rules; replace the code and the settings of a Worker; read the domain, its settings, DNS records, Worker routes, redirect rules, and bot settings |
-| What it does by itself | once a day, and within half an hour of an update, it puts the login back: the two Access applications, their policies, and the Worker's `ACCESS` variable, where one is missing or differs. It names the three login methods on the application, and makes none: an account with no method that mails a code is noted as the problem `login_not_repaired`. Activity says what it wrote. Within half an hour of an update it also writes the domain's [guard rules](#optional-edge-rules) anew, so a rule a version adds stands without a Repair. It also makes the [budget alert](../dashboard/domain.md#optional-an-email-when-charges-reach-1-dollar), and under a domain the [certificate alert](../dashboard/domain.md#an-email-about-certificates), where the account has none |
+| What it does by itself | once a day, and within half an hour of an update, it puts the login back: the two Access applications, their policies, and the Worker's `ACCESS` variable, where one is missing or differs. It names the three login methods on the application, and makes none: an account with no method that mails a code is noted as the problem `login_not_repaired`. Activity says what it wrote. Within half an hour of an update it also writes the domain's [guard rules](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) anew, so a rule a version adds stands without a Repair. It also makes the [budget alert](../dashboard/domain.md#optional-an-email-when-charges-reach-1-dollar), and under a domain the [certificate alert](../dashboard/domain.md#an-email-about-certificates), where the account has none |
 | What it may not do | make or change a login method; change a DNS record, a Worker route, a redirect rule, or a bot setting; make or delete a bucket or a database; make another key |
 | How to end it | delete the token "poplin kept key" at Cloudflare, under the account's Settings, then Account settings, Access management, Account API tokens. Sites, logins, and publishing go on |
-| Who can remove it | the token that made it, one that may list every account token, or a hand at that page: a token whose listing lacks a key the Worker records, one it did not make or one already deleted, cannot remove it. An uninstall run with such a token keeps the Worker and says the key is `not listed to this token`: rerun with the token that made the key, or delete the token at Cloudflare and remove its binding on the Worker's Bindings page, then rerun |
+| Who can remove it | the token that made it, one that may list every account token, or a hand at that page: a token whose listing lacks a key the Worker records, one it did not make or one already deleted, cannot remove it, and an uninstall run with it keeps the Worker: [Look first](../upkeep/remove.md#3-look-first) has the two ways out |
 | How to get a new one | once the token is deleted, press Repair on the Domain screen with an account token: it makes a new key and deletes every other token of that name |
 
 Cloudflare limits the key to the account and the domain, not to poplin's own objects: it reaches every Access application of the account and every WAF rule of the domain.
@@ -218,7 +213,7 @@ What guards each address:
 | Address | Guarded by |
 | --- | --- |
 | the dashboard: every address of its hostname but `/api` | Cloudflare Access, before the Worker runs; then the Worker checks Access's token and the email on every request |
-| the API, `/api`, which the CLI and `poplin mcp` call | the token the Worker issued, checked on every call but the two a login goes through; Access lets everyone through to it, so a machine needs no browser after its login. Under a domain, the optional [API rule](#optional-edge-rules) turns away a call with no `Authorization` header at Cloudflare's edge, but for the two login routes: such a call meets Cloudflare's 403 page, not poplin's `not_logged_in` answer |
+| the API, `/api`, which the CLI and `poplin mcp` call | the token the Worker issued, checked on every call but the two a login goes through; Access lets everyone through to it, so a machine needs no browser after its login. Under a domain, the optional [API rule](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) turns away a call with no `Authorization` header at Cloudflare's edge, but for the two login routes: such a call meets Cloudflare's 403 page, not poplin's `not_logged_in` answer |
 | a private site, `-p-poplin` | Cloudflare Access, before the Worker runs; then the Worker checks Access's token and the email |
 | an unlisted site; a public site | nothing |
 | a Worker with no place to answer at yet: the moments between its first upload and the values `poplin install` writes | nothing to guard: it answers every address with two plain lines that name the command, opens no database and no bucket, and takes no token |
@@ -255,7 +250,7 @@ An install [without a domain](../start/without-a-domain.md) answers at three hos
 | a public name | a path on the hostname of the open sites: `poplin-sites.your-name.workers.dev/docs/` |
 | DNS and certificates | hold hostnames alone. A site's name and id are in the path, which neither holds |
 | the `workers.dev` address | is the dashboard's own |
-| the account token | six permissions to install, five with a bucket or a database of your own, four with both, and five to repair, four from the Domain screen's Repair on an install with a database of your own, all of the account |
+| the account token | fewer permissions, of the account alone: [The account token](../start/without-a-domain.md#the-account-token) counts an install's, and [The token it needs](../fix/cannot-log-in.md#the-token-it-needs) a repair's, the Domain screen's among them |
 | the kept key | the account's permissions alone: it reads and writes nothing of a domain |
 | rules at Cloudflare's edge | none. Every request reaches the Worker, and its limits per visitor and per site count it |
 | `block_bots` | does nothing. `search_engines_allowed` and `outside_pages` work through the Worker |
@@ -315,22 +310,8 @@ Poplin's icon is answered only for a site the address may open. Every address ab
 
 ## Optional edge rules
 
-The account token of an install under a domain needs ten permissions to install, nine with a bucket or a database of your own, eight with both, and nine to repair from the command; the Domain screen's Repair asks eight on an install with a database of your own.
+The account token's required permissions are counted elsewhere: an install's by [The account token](../start/install.md#3-make-the-account-token), and a repair's, the Domain screen's Repair among them, by [The token it needs](../fix/cannot-log-in.md#the-token-it-needs).
 
-Four more are optional: with three, the install or a Repair makes rules at Cloudflare's edge, and with one it makes the budget alert and the certificate alert at once. [Domain](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) says how to add them.
+Four more are optional: with three, the install or a Repair makes rules at Cloudflare's edge, and with one it makes the budget alert and the certificate alert at once. [Domain](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) has each permission's boxes, what each rule stops, and the two saved settings that make three of the rules with the kept key.
 
-| Permission | With it, Repair makes | Without it |
-| --- | --- | --- |
-| Zone WAF: Edit | the bots rule, the outside pages rule, the API rule, and the rate rule | Repair makes none of the four. Requests no rule stops reach the Worker. It refuses a page of another domain while `outside_pages` is `blocked` and a call to the API with no live token, and sends `noindex` as the two switches say |
-| Single Redirect: Edit | the redirect of plain http | the Worker sends the same redirect |
-| Bot Management: Edit | the block of AI crawlers that `block_bots` asks for | `block_bots` is stored and nothing applies it |
-
-Three of the rules need no added permission. On an install with a domain that holds [its key](#the-kept-key), saving `search_engines_allowed` or `outside_pages` makes all three match the settings, with the key, and the install does the same by itself within half an hour of an update:
-
-| Rule | After the save |
-| --- | --- |
-| the bots rule | there; an assistant that opens one page for a person and a chat app's fetch for a link preview pass it, and the crawlers of search engines pass it while `search_engines_allowed` is on |
-| the outside pages rule | there while `outside_pages` is `blocked`, and removed while it is `allowed` |
-| the API rule | there; a call to `/api` of the dashboard's hostname with no `Authorization` header meets Cloudflare's 403 page before the Worker, but for `/api/logins` and `/api/logins/token`. The edge reads only that the header is there, since the Worker reads the scheme and the token in any case, on every other call that reaches it |
-
-A rule the domain lacks is made, and one its plan has no room for is left out. [Domain](../dashboard/domain.md#optional-block-junk-traffic-and-crawlers) says which install holds a key.
+Without the WAF rules the Worker still sends `noindex` as [the two switches](#the-three-access-states) say.
