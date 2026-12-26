@@ -69,7 +69,7 @@ One command makes the install: `npx poplin install cloudflare`. It looks for an 
 
 ```text
 a  ask four things         a domain or none; the email of the first user; R2, or a bucket of their own; D1, or a database of their own
-b  the browser             the user switches on what no command can
+b  the browser             the user switches on Zero Trust and R2, in the dashboard
 c  the account token       the user makes it; it never passes through the chat, and nor does the key of a bucket of their own, nor the token of a database of their own
 d  the dry run             reads everything, changes nothing, and says what blocks a run
 e  the run                 makes the install, and prints the dashboard's URL

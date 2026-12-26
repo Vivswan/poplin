@@ -27,7 +27,7 @@ you get:    the login mended, and with --add-user one more email that can log in
 | the browser asks for your email, and no code arrives                  | the email is no user of the install, or its mailbox is gone | [the steps](#the-steps), with `--add-user`. With a mailbox that still works, check the spelling and the spam folder first |
 | the login page has no box for your email: it offers only `Sign in with: Cloudflare` | the Cloudflare account has no login method that mails a code, so only its own members get in | [the steps](#the-steps), without `--add-user`: the run makes the two login methods the page lacks |
 | the browser shows no login page: `The login is not set up yet.`, or an error | the login page in front of the dashboard is missing or broken | [the steps](#the-steps), without `--add-user`                  |
-| the install said `Until then nobody can log in` when it was made      | Zero Trust was off, so the login page was never made    | switch Zero Trust on, as [step 1 of Install](../start/install.md#1-switch-on-what-no-command-can) has it. Then [the steps](#the-steps) |
+| the install said `Until then nobody can log in` when it was made      | Zero Trust was off, so the login page was never made    | switch Zero Trust on, as [step 1 of Install](../start/install.md#1-switch-on-zero-trust-and-r2) has it. Then [the steps](#the-steps) |
 
 Another user of the install who still gets in can add your email on the dashboard instead: [Add a user](../dashboard/access.md#add-a-user).
 

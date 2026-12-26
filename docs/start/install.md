@@ -68,7 +68,7 @@ This choice is made once as well, and the same way over.
 
 **A domain that is not on Cloudflare yet** is added on Cloudflare's home page. Cloudflare shows two nameservers; paste them in the Nameservers setting at the shop where you bought the domain. The domain turns Active up to a day later.
 
-## 1. Switch on what no command can
+## 1. Switch on Zero Trust and R2
 
 Open `https://dash.cloudflare.com` in your browser and log in. Poplin's install cannot switch these on.
 
@@ -78,6 +78,8 @@ Open `https://dash.cloudflare.com` in your browser and log in. Poplin's install 
 | Storage & databases, then R2, then Overview | finish the checkout it shows       | the storage for your sites' files    |
 
 The team name can be any word: it only names your login page. Zero Trust and R2 each ask for the payment method. Each is done when Cloudflare shows its overview instead of the sign-up.
+
+**Cloudflare's own command, `cf`**, can switch on both once the account has a verified email and a payment method on file. Poplin's install does not run it, and this guide keeps the dashboard, where the payment method is added.
 
 **With a bucket of your own**, the R2 row is not needed: an install with `--storage s3` uses R2 nowhere, and its token needs no Workers R2 Storage: Edit. **With a database of your own**, nothing of step 1 changes, and the token needs no D1: Edit.
 
@@ -165,7 +167,7 @@ Type a name of your own: letters, digits, and hyphens, with no hyphen first or l
 
 The command makes the subdomain first of what it makes: Cloudflare runs no Worker on a timer in an account without one. Under a domain no address of yours holds the name. [Without a domain](without-a-domain.md) it is the `your-name` of every address.
 
-Before it the run proves [a database of your own](your-own/database.md#before-anything-is-made) takes a write and probes [a bucket of your own](your-own/bucket.md#before-anything-is-made), each once the release's code is checked against it; a bucket whose key may list and not write stops the run with no subdomain made. The schema steps of your own database come after the subdomain.
+Before it the run proves [a database of your own](your-own/database.md#before-anything-is-made) takes a write and probes [a bucket of your own](your-own/README.md#the-look-the-release-then-the-probe), each once the release's code is checked against it; a bucket whose key may list and not write stops the run with no subdomain made. The schema steps of your own database come after the subdomain.
 
 An option answers a question before it is asked: with `--domain example.com` on the line, the first is not asked. To see what a run would make before it makes anything, read [the dry run](#check-first-the-dry-run) first.
 

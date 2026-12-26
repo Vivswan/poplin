@@ -40,7 +40,7 @@ The five steps of [Install](install.md), each with what differs here:
 
 | Step of Install                  | Here                                                                  |
 | -------------------------------- | --------------------------------------------------------------------- |
-| 1. Switch on what no command can | both rows of its table; with [a bucket of your own](your-own/bucket.md), the Zero Trust row alone |
+| 1. Switch on Zero Trust and R2   | both rows of its table; with [a bucket of your own](your-own/bucket.md), the Zero Trust row alone |
 | 2. Run the command               | press Enter at the first question, or add `--no-domain`. On a new account, [the name you give its subdomain](#the-command) is in every address |
 | 3. Make the account token        | [the other link, and six permissions, five with a bucket or a database of your own, four with both](#the-account-token) |
 | 4. Read what it made             | [forwarders in place of records and routes](#what-it-prints)         |
