@@ -24,7 +24,7 @@ The question about the browser has neither: a run that is given the token does n
 | the records in a database of your own | `--database libsql`, with `--database-url` and the server's address | `POPLIN_DATABASE` and `POPLIN_DATABASE_URL`: [With your own database](your-own/database.md#the-command) |
 | the token to that database, for a script alone | none                        | `POPLIN_DATABASE_TOKEN`                                  |
 
-No option carries the token itself, and none the storage key or the database token: a person gives the key at two questions, `Storage key id:` and `Storage key secret (hidden):`, and the database token at one, `Database token (hidden):`.
+No option carries the token itself, and none the storage key or the database token, which are questions or variables alone: [The two, side by side](your-own/README.md#the-two-side-by-side) names them.
 
 | Who runs the command | The token is given                                                                        |
 | -------------------- | ----------------------------------------------------------------------------------------- |
@@ -51,7 +51,7 @@ An account that has a subdomain keeps it: leave the option out there.
 | ------------- | ---------------------------------------------------------------------------------------- |
 | `--yes`       | asks nothing. A missing answer stops the run before any change, and is named             |
 | `--json`      | prints one JSON value, and nothing else on standard output                               |
-| `--adopt`     | uses a bucket or a database named like poplin's that no install holds, with what it holds. Where the database holds users, they log in, and [`--user` is not used](../upkeep/remove.md#keep-the-data). With a bucket of your own, also a folder that already holds objects, once a walk of it finds every name readable. The install then writes beside those objects and removes only what it wrote: [A folder that holds files](your-own/bucket.md#a-folder-that-holds-files). With a database of your own, also one that holds an earlier install's records, which the run brings to this version's schema: [A database that holds records](your-own/database.md#a-database-that-holds-records) |
+| `--adopt`     | uses a bucket or a database named like poplin's that no install holds, with what it holds. Where the database holds users, they log in, and [`--user` is not used](../upkeep/remove.md#keep-the-data). With a bucket of your own, also [a folder that holds files](your-own/bucket.md#a-folder-that-holds-files); with a database of your own, also [one that holds an earlier install's records](your-own/database.md#a-database-that-holds-records) |
 | `--log-in`    | logs this machine in when the install is made; `--no-log-in` does not, and does not ask |
 | `--no-wait`   | does not wait for the new install to answer                                              |
 
