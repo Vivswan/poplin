@@ -25,10 +25,7 @@ const ROWS: readonly BudgetRow[] = [...ENTRY_ROWS, ...CONSOLE_ROWS, ...PUBLISH_R
 /** What a row's name ends with when it is measured on a bucket and a database of the person's own. */
 const OWN = ", on a bucket and a database of your own";
 
-/**
- * Every row measured again on a bucket and a database of the person's own, but for the ones `OWN_LEFT_OUT` names: under the budget `OWN_BUDGETS` names where its cost differs there, else its own; known to be over a
- * ceiling only where `OWN_KNOWN` says why; and with no action of the guide, which states the costs on R2.
- */
+/** Every row again on a bucket and a database of the person's own, but for `OWN_LEFT_OUT`: under `OWN_BUDGETS` where its cost differs there, known over a ceiling where `OWN_KNOWN` says why, with no action of the guide, which states the costs on R2. */
 const OWN_ROWS: readonly BudgetRow[] = ROWS.filter((row) => !(row.name in OWN_LEFT_OUT)).map((row) => ({ ...row, name: `${row.name}${OWN}`, budget: OWN_BUDGETS[row.name] ?? row.budget, known: OWN_KNOWN[row.name], guide: undefined }));
 
 /** Every row with where it is measured: each of the table on the bucket and the database poplin made, and each again on a bucket and a database of the person's own. */

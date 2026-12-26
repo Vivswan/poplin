@@ -61,13 +61,13 @@ const SPENT = {
   write: "D1_ERROR: Your account has exceeded D1's free tier daily row write limit.",
 } as const;
 
-/** The project's website with no file that names the newest version, so no test asks the real one. */
 /** The statuses that send a client on to another address. */
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 /** How many times the runtime follows before it gives up: workerd refuses the twenty-first redirect. */
 const MOST_HOPS = 20;
 
+/** The project's website with no file that names the newest version, so no test asks the real one. */
 export const NO_WEBSITE: Outside["latest"] = { fetch: async () => new Response("Not found\n", { status: 404 }) };
 
 /** One Worker instance. */
