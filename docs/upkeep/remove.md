@@ -53,7 +53,9 @@ npx poplin logout
 
 It prints `Logged out of` and the install's URL. On the machine of step 1, run it after the export.
 
-**On a machine you reach only after the removal**, the same line says `Cannot reach the install`, and its hint says `The stored login is deleted`. The removal's own last lines say the same. That is enough where the database went too: the tokens were in it. A database kept with `--keep-data` still holds them, so log out before such a removal.
+**On a machine you reach only after the removal**, the same line says `Cannot reach the install`, and its hint says `The stored login is deleted`. The removal's own last lines say the same. That is enough where the database went too: the tokens were in it.
+
+A database kept with `--keep-data` still holds them, so log out before such a removal.
 
 | Piece                                 | It is there                                           | Remove it                                                                   |
 | ------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -84,7 +86,7 @@ It asks whether to open the token's form, lists the steps on it, then asks for t
 
 An own-bucket removal needs the R2 right only to take a leftover `poplin-sites` bucket; a token without it is refused nothing else, and a denied listing reads as no bucket of poplin's.
 
-**Step 4 asks for the token again.** Cloudflare shows a new token once: leave its page open until step 4 is done. If the page is gone, choose Roll in the token's menu, under My Profile, then API Tokens: it shows a new text.
+**Step 4 asks for the token again:** leave Cloudflare's page with it open until step 4 is done, as [step 3 of Install](../start/install.md#3-make-the-account-token) says.
 
 **Use a token of the person who made the install, or its keys.** A token whose right is to list its own tokens sees only the ones it made: Cloudflare's pages give that right to members below Administrator. Such a token sees none of the install's keys it did not make.
 
@@ -92,7 +94,7 @@ A run whose listing lacks a key the Worker records keeps the Worker, whose row s
 
 That key's row says `not listed to this token: a token whose right is to list its own sees only the tokens it made`, with the account's API tokens page. That is a key another token made, or a token already deleted whose binding remains.
 
-Its row names two ways out: run it again with the token that made the keys; or delete the key's token at Cloudflare and remove its binding on the Worker's Bindings page, then run it again.
+Its row names two ways out: run it again with the token that made the keys; or delete the key's token at Cloudflare, where it still exists, and remove its binding on the Worker's Bindings page, then run it again.
 
 A key the Worker no longer records, the kept key or the upload key, is another case, and so is an upload key left with the Worker and the bucket gone, or with the account's buckets unlisted, where a listed kept key is taken.
 
@@ -140,7 +142,7 @@ Under a domain, five rows stand in place of `Forwarder`: `Worker route`, `DNS re
 
 A `Certificate alert` row follows `Budget alert`, for an install that has that alert. A `Bot settings` row says what stays there. A run under a domain removes 18 resource types at most.
 
-The `Login method` row is of both kinds. The three login methods are your Cloudflare account's own, and another application of the account may use them, so an uninstall leaves them. To remove them, open Zero Trust at Cloudflare.
+The `Login method` row is of both kinds: the three login methods are [the account's, not the install's](../start/install.md#4-read-what-it-made), and another application of the account may use them, so an uninstall leaves them. To remove them, open Zero Trust at Cloudflare.
 
 A rule set is Cloudflare's holder for rules of one kind. One that poplin made goes once no rule but poplin's is in it. One of the domain's own, which poplin only added a rule to, stays and has no row.
 
@@ -224,7 +226,7 @@ Read the rows that say `unchanged`:
 | the budget alert, and under a domain the certificate alert and the redirect, guard, and rate rules | when the token lacks the optional permission the row names. The command then cannot see whether the install has them | look for them [by hand](#by-hand-at-cloudflare), and delete what is there; or add the permission, and run the command again |
 | a rule set of poplin's name             | under a domain, when it holds a rule that is not poplin's: its row says so | nothing: the rule in it is yours. [The list by hand](#by-hand-at-cloudflare) names the three |
 | the two bot switches                    | under a domain                                               | [switch off what you do not want](#by-hand-at-cloudflare)             |
-| a key the listing lacks, and with it the Worker | when the token lists only its own and did not make that key, or the key was deleted by hand and its binding remains; a key the listing shows goes in the same run | run it again with the token that made it; or delete it on the account's API tokens page, which the row prints, where it still exists, remove its binding on the Worker's Bindings page, then run it again |
+| a key the listing lacks, and with it the Worker | when the token lists only its own and did not make that key, or the key was deleted by hand and its binding remains; a key the listing shows goes in the same run | one of the two ways out [Look first](#3-look-first) names |
 | the account's `workers.dev` subdomain   | always, also where the install made it                       | nothing: it is your account's own, and its other Workers may answer under it |
 | the files, with a bucket of your own, and the records, with a database of your own | always. With `--keep-data` they are the kept data: leave them, and the key or the token | [With a bucket or a database of your own](#with-a-bucket-or-a-database-of-your-own) has the rows, and what to do once you have a copy |
 | what you switched on in [step 1 of Install](../start/install.md#1-switch-on-zero-trust-and-r2) | always: the Zero Trust team with its Free plan, the payment method, and R2 where the install used it | nothing: they are not poplin's. They are yours, to keep or to cancel at Cloudflare |
@@ -302,7 +304,7 @@ A run that left a kind undone ends `Next: rerun this command with --keep-data`, 
 
 | Then                                   | Do                                                                              |
 | -------------------------------------- | ------------------------------------------------------------------------------- |
-| take the data up in a new install of the same kind | `npx poplin install cloudflare`: it finds the data, and asks `Reuse these resources and their data?`. With a bucket of your own, the same storage options go on the line again, since the suggested line carries none, and the folder that holds the files is offered at the same question, or taken with `--adopt` ahead of it: the install writes beside what is there and removes only what it wrote. The key goes in its two variables or at its two questions. With a database of your own, the same database options go on the line again, and the records are offered at the question, or taken with `--adopt`: [A database that holds records](../start/your-own/database.md#a-database-that-holds-records). The token goes in its variable or at its question |
+| take the data up in a new install of the same kind | `npx poplin install cloudflare`: it finds the data, and asks `Reuse these resources and their data?`. With a bucket or a database of your own, the piece's options go on the line again, since the suggested line carries none; your folder or records are offered as [What an earlier install left](../start/your-own/README.md#what-an-earlier-install-left) has it, and the secret as [The two, side by side](../start/your-own/README.md#the-two-side-by-side) has it |
 | remove the data too                    | the same `uninstall` line without `--keep-data`: it asks you to type the name of what it deletes. `poplin-sites` where the bucket or its upload key goes: the question names what goes with it, and none of it goes without the word. `poplin` where the leftover database alone goes. The files of a bucket of your own stay until you remove them yourself |
 
 The new install takes its users and its settings from the kept database:
@@ -339,7 +341,7 @@ A dry run with `--keep-data` lists the same. The kept bucket, with R2, and the d
 | rows saying the database stays as the record, with a bucket of your own | the database exists, and the install's own folders could not be read from it; the run is not done | run it again. With `--keep-data` the database stays as kept data, its folders read all the same |
 | `Missing database token`, then `Fix: set POPLIN_DATABASE_TOKEN`, with a bucket and a database both of your own | a run that asks nothing, with `--yes` or `--token-stdin`, has no token in its environment, and the install's folders are in your database | set the variable for that run; nothing was removed |
 | the folders' row ending `the server refused the token`, or another of [the server's fixed words](../start/your-own/database.md#before-anything-is-made), with a bucket and a database both of your own | the token the run was given could not read the install's folders from your database | run it again, with a token that reads the database: at the question, or in `POPLIN_DATABASE_TOKEN` |
-| a key's row saying `not listed to this token`, with the account's API tokens page | this token lists only its own and did not make the install's keys, or a key was deleted by hand and its binding remains; the Worker is kept | as the row says: run it again with the token that made the keys; or delete each key's token at that page and remove its binding on the Worker's Bindings page, then run it again |
+| a key's row saying `not listed to this token`, with the account's API tokens page | this token lists only its own and did not make the install's keys, or a key was deleted by hand and its binding remains; the Worker is kept | as the row says, one of the two ways out [Look first](#3-look-first) names |
 | `--dry-run and --confirm are mutually exclusive`             | the two options were on one line                     | take one of them off                                                          |
 
 ## From a script
@@ -355,7 +357,7 @@ Where the dry run says the run prompts for nothing, as when the Worker is gone a
 | in the variable `POPLIN_INSTALL_TOKEN`  | the secret store of the CI, which sets the variable |
 | on standard input, with `--token-stdin` | a program that writes the token and nothing else    |
 
-Do not type an `export` line with the token into a terminal: the shell keeps the line, and the token in it, in its history.
+Do not type an `export` line with the token into a terminal: [Every answer as an option](../start/options.md) says why.
 
 ```sh
 npx poplin uninstall cloudflare --no-domain --confirm poplin.your-name.workers.dev --yes --json
@@ -365,8 +367,8 @@ npx poplin uninstall cloudflare --no-domain --confirm poplin.your-name.workers.d
 | --------- | ----------------------------------------------------------------------------- |
 | 0         | removed; or a dry run that is ready                                           |
 | 1         | nothing was removed, or not all of it                                         |
-| 2         | the line is written wrong, or an answer is missing in a run that asks nothing |
-| 5         | Cloudflare gave no answer                                                     |
+| 2         | the line is written wrong, or an answer is missing in a run that asks nothing, as [Every answer as an option](../start/options.md) has it for the install |
+| 5         | Cloudflare gave no answer: the first of the install's cases there                |
 
 ## By hand, at Cloudflare
 

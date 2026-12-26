@@ -38,7 +38,7 @@ Each provider's pricing page of December 2026 decides; the number is on that pag
 | Backblaze B2                | what is stored. The bytes: not to Cloudflare and the other partners its page lists; to other destinations, not up to a multiple of what you store in a month, and past that yes. No request: its [transaction pricing](https://www.backblaze.com/cloud-storage/transaction-pricing) page makes every request poplin sends free on a pay-as-you-go account, its daily allowance being on event notifications alone, which poplin uses none of: [B2 pricing](https://www.backblaze.com/cloud-storage/pricing) | the same                                                                                                            |
 | Wasabi                      | what is stored, with a least bill a month and a least storage time for each object, deleted sooner or not; no byte, under a fair-use policy that bounds a month's downloads by what you store; no request: [Wasabi pricing](https://wasabi.com/pricing)                                                                                                                     | the same                                                                                                            |
 | an S3 server of your own    | nothing: the bytes cost what your network costs                                                                                                                                                                                                                                                                                                                            | the same                                                                                                            |
-| D1                          | nothing: a free plan with a limit, 500 MB a database and 5 GB an account, 5,000,000 rows read and 100,000 written a day; past the day's rows D1 refuses the rest of the day, and [the install pauses](../../dashboard/usage.md)                                                                                                                                            | its own count of the rows, against those amounts: [Usage](../../dashboard/usage.md)                                 |
+| D1                          | nothing: a free plan with a limit on a database's size and on a day's rows, which [Cloudflare's limit and poplin's own](limits.md#cloudflares-limit-and-poplins-own) has; past the day's rows D1 refuses the rest of the day, and [the install pauses](../../dashboard/usage.md#used-beside-the-limit) | its own count of the rows, against those amounts: [Usage](../../dashboard/usage.md)                                 |
 | Turso                       | by its plan: the free plan holds 5 GB over its databases, and 500 million rows read and 10 million written a month, past which the database takes no more until the month turns or the plan changes; overage is a paid plan's option: [Turso pricing](https://turso.tech/pricing)                                                                                           | none: no count of the rows, and no line of them on [Usage](../../dashboard/usage.md); your provider's page has them |
 | a libSQL server of your own | nothing: it counts nothing                                                                                                                                                                                                                                                                                                                                                 | none: no count of the rows, and no line of them on [Usage](../../dashboard/usage.md)                                |
 
@@ -48,24 +48,10 @@ Each provider's pricing page of December 2026 decides; the number is on that pag
 
 With a database of your own, no setting of poplin bounds its rows, and poplin counts none of them; the budget alert below counts Cloudflare's charges alone here too.
 
-## The warning
+## The budget alert
 
-The warning is a budget alert in your Cloudflare account. It pauses nothing.
+The budget alert is Cloudflare's email when the account's usage charges for the billing period reach 1 US dollar. The install makes it by itself with the key it keeps, no permission added: within a day, or sooner when a user is added or removed, or `alert_users` changes who gets it.
 
-```text
-when     the account's usage charges for the billing period reach 1 US dollar
-who      Cloudflare emails the users alert_users chooses: your first user by default
-made by  the install, with the key it keeps: when the users or alert_users change, and once a day
-sooner   Repair, with an account token that also holds Notifications: Edit
-```
+It pauses nothing. [Domain](../../dashboard/domain.md#optional-an-email-when-charges-reach-1-dollar) has who gets it and the permission a Repair needs to make it at once; [Who gets the alerts](../../dashboard/settings.md#who-gets-the-alerts) has `alert_users` and what a chosen user must confirm.
 
-[`alert_users`](../../dashboard/settings.md#who-gets-the-alerts) picks other users. One who is not a member of your Cloudflare account confirms one mail from Cloudflare first.
-
-An install of either kind, under a domain or without one, holds [its key](../../about/security.md#the-kept-key) from the run that made it, and makes the alert with it. No permission is added for that.
-
-| The token of a Repair | The alert |
-| --- | --- |
-| holds Notifications: Edit | is made by that Repair |
-| does not | is made by the key within a day, or sooner when a user is added or removed |
-
-An install with no key, or with one Cloudflare no longer takes, makes none until a Repair makes a new key. [Domain](../../dashboard/domain.md#optional-an-email-when-charges-reach-1-dollar) has the permission's three boxes. You can also make an alert by hand: Manage Account, then Billing, then Billable Usage, then Create budget alert.
+You can also make an alert by hand: Manage Account, then Billing, then Billable Usage, then Create budget alert.
