@@ -86,7 +86,7 @@ Updated the install from 0.3.0 to 0.3.1
 
 The token you installed with may be deleted by now. Repair's dialog has the button that opens Cloudflare's form for a new one, and [Domain](../dashboard/domain.md#repair-asks-for-an-account-token) has the steps. `npx poplin doctor --repair` is the same repair from a terminal, and shows the way to the form.
 
-A release that changes the database is taken when you start it, never by itself. Once it ran, an older poplin cannot read the database, so the install cannot [go back](#go-back) from it.
+A release that changes the database is taken when you start it, never [by itself](#optional-update-by-itself). Once it ran, an older poplin cannot read the database, so the install cannot [go back](#go-back) from it.
 
 [The kept key](../about/security.md#the-kept-key) says what the key can reach, and [Hardening](../about/security.md#hardening) what an update still trusts.
 
@@ -160,9 +160,9 @@ An install that runs a newer release than the newest the command reads is never 
 
 With `--update` it stops the same way where the newest release is one the command you ran cannot put in place, and names `npx poplin@latest doctor --repair --update`.
 
-On an install whose records are in [a database of your own](../start/your-own/database.md), `--update` to a release whose Worker keeps its records in the database poplin makes alone sends nothing, dry run or run. The Worker's row says `blocked`, `poplin, runs 0.1.5: the newest release 0.1.6 keeps its records in the database poplin makes alone: a database of your own needs a newer release`, and the rest is mended.
+On an install with [a bucket or a database of your own](../start/your-own/README.md), `--update` to a release whose Worker lacks the piece sends nothing, dry run or run: [With the kept key](#with-the-kept-key) says why, and [With both](../start/your-own/README.md#with-both) which piece speaks first.
 
-On an install whose files are in [a bucket of your own](../start/your-own/bucket.md), the same holds for a release whose Worker keeps its files in the bucket poplin makes alone: `poplin, runs 0.1.5: the newest release 0.1.6 keeps its files in the bucket poplin makes alone: a bucket of your own needs a newer release`. With both pieces of your own, the database's words come first.
+The Worker's row says `blocked`, `poplin, runs 0.1.5: the newest release 0.1.6 keeps its records in the database poplin makes alone: a database of your own needs a newer release`, or, of the bucket, `poplin, runs 0.1.5: the newest release 0.1.6 keeps its files in the bucket poplin makes alone: a bucket of your own needs a newer release`, and the rest is mended.
 
 A repair without `--update` reads the install's records to mend the login. Where the install is behind and its records are of an older poplin than the command you ran, it stops before it changes anything, and names two ways on:
 
@@ -297,7 +297,6 @@ npx poplin config auto_update on
 | Question                 | Answer                                                                                                 |
 | ------------------------ | ------------------------------------------------------------------------------------------------------ |
 | When it looks            | once a UTC day, right after it asked which version is the newest: a start comes 3 to 4 days after the version was first seen |
-| A release that changes the database | waits for you: press Update now in the dashboard, or run `poplin update`                    |
 | A release that could not be fetched or checked | tried again the next UTC day: nothing was sent to Cloudflare                     |
 | An upload Cloudflare refused        | tried again the next UTC day, once a day at most                                            |
 | An upload with no answer from Cloudflare | not started again by itself, since it may be in: run `poplin update`                   |

@@ -7,13 +7,7 @@ order: 30
 
 Each action as the tests measure it on R2, on a Worker that is already running: a full page of the list, the longest file, a site that keeps every version it may. The queries and the storage calls are the most the action makes. The rows read are those of the measured case.
 
-```text
-Cloudflare's free plan     one request: 1,000 calls to the database and the storage together
-                           one day: 5,000,000 rows read, 100,000 rows written
-                           one request or one run: 50 calls to anything else, a database or a bucket of your own among them
-poplin's own line          one request: 40 database queries
-                           one request or one run: 40 calls to anything else; a request keeps 10 of them for a database of your own and 30 for a bucket of your own
-```
+What Cloudflare's free plan and poplin's own line allow a request, a run, and a day is on [Cloudflare's limit and poplin's own](limits.md#cloudflares-limit-and-poplins-own).
 
 | Action | Requests | Database queries | Rows read | Rows written | Storage reads | Storage writes and listings |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -34,11 +28,11 @@ poplin's own line          one request: 40 database queries
 - **A site's panel** reads its site each time it opens: one request, with no listing of the storage.
 - **A site's files**, in its panel, are read a page of up to 200 rows at a time: one request with one listing of the storage for each folder that is first opened, and for each Show more. A panel that opens with Files left open opens the top folder, unless that folder is kept from before. [Sites](../../dashboard/sites.md) says when a folder is read.
 - **A publish** is three requests: its start, its one file, its finish. One of more than 100 files adds a request for every 100 files, which reads 2 rows and writes none.
-- **With the upload key**, past [the first minutes of a new one](../../about/security.md#the-upload-key), or a bucket of your own that takes an upload's files straight, a file is no request to the install: a publish of 5 files is 2 requests in place of 7, and one of 500 files is 7 in place of 507; `poplin publish` adds one request before them, for the install's layout.
+- **With the upload key**, past [the first minutes of a new one](../../about/security.md#the-upload-key), or a bucket of your own that takes an upload's files straight, a file is no request to the install: [A publish spends requests too](limits.md#what-is-capped-or-protected) has the count.
 - **The bucket's writes stay the same** either way, and the read before each write goes.
-- **On a bucket of your own** the table does not hold. Each call to the bucket is a request to another service, and [Cloudflare's free plan allows 50 of those per invocation](https://developers.cloudflare.com/workers/platform/limits/#subrequests), beside the 1,000 to its own services.
-- **So the install keeps each request and each run**, the sweep's or a step of a job's, inside that, at 40 calls to the bucket at most, and a large copy takes more rounds of its job, a large removal more runs of the sweep. The bytes a read returns are egress at your provider.
-- **A database of your own draws on [the same 50](limits.md#cloudflares-limit-and-poplins-own)**: each query is one request. Beside a bucket of your own, a request keeps 10 calls for the database and 30 for the bucket, and the clean-up sizes each step by what the 40 have left after its queries, bucket calls, and requests to Cloudflare; beside the bucket poplin made, only the queries and those requests share the 40.
+- **On a bucket of your own** the table does not hold: each call to the bucket is one of the 50 the free plan allows a request or a run, poplin's line 40: [Cloudflare's limit and poplin's own](limits.md#cloudflares-limit-and-poplins-own).
+- **A database of your own draws on the same 50**: each query is one of them, and with both a request keeps 10 calls for the database and 30 for the bucket.
+- **The bytes a read of your bucket returns** are egress at your provider.
 - **A copy** of up to 112 files is one request, on R2. A larger one goes on in rounds, each with a read and a write for every file it copies and a listing for every 1,000 files of the site.
 - **On a bucket of your own the first request copies fewer**: 14 files of a site of up to a thousand, 15 up to two thousand, 11 at ten thousand, and the job takes the rest; beside a database of your own, 9, 10, and 6. A copy of 15 files, one request on R2, takes one instance of the Workflow there.
 - **A search** reads every site it passes over, so one that finds few reads more rows on an install with more sites. A sort reads the page it shows, however many sites there are.
@@ -60,13 +54,14 @@ each instance of the job        one round: up to 113 files on R2, 15 on a bucket
 the last instance               makes the site: 6 database queries
 a round that fails for good     an attempt can cost a few more queries than a clean round, and the give-up a few more: the database queries alone. With its storage calls a round is held to 290 calls, poplin's own line;
                                 whether a step's six attempts count against one invocation's 1,000 or each against its own is what the retry probe of the live checks asks (packages/providers/cloudflare/live/README.md);
-                                on a bucket of your own a round is held to 40 calls to the bucket, under the 50 the free plan allows one invocation to another service, and the same question holds for its attempts;
-                                beside a database of your own it is held to 30, the database keeping 10 of the 50 for its queries
+                                on a bucket or a database of your own a round is held to one request's calls to the piece, as above, and the same question holds for its attempts
 a Worker that starts            2 database queries more for that round
 a copy of 5,000 files           1 request and 46 instances, 91 steps, on R2
-a copy of 10,000 files          1 request and 92 instances, 183 steps, on R2
-Cloudflare's free plan          3,000 steps a day, and 100,000 requests a day shared with Worker requests; poplin gives a job 1,668 instances at the most, one shared cap; a copy of ten thousand files takes 1,667 instances, 3,333 steps, more than a free day holds, on a bucket and a database of your own, 910 on a bucket of your own alone, and 92 on R2
+a copy of 10,000 files          1 request and 92 instances, 183 steps, on R2; 910 instances on a bucket of your own; 1,667 instances and 3,333 steps on a bucket and a database of your own, more than a free day holds
+a job's cap                     poplin gives a job 1,668 instances at the most, one shared cap
 ```
+
+What a free day holds, in Workflow steps and in requests, is on [Cloudflare's limit and poplin's own](limits.md#cloudflares-limit-and-poplins-own).
 
 The page or the command that began the copy only asks whether it is a site yet: a poll costs a few queries, the one that returns the finished site a few more, and nothing of the storage. Closing the page leaves the copy running. Cancel ends the job.
 
