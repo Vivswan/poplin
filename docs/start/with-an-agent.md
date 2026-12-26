@@ -75,8 +75,8 @@ Step 3 makes the install, in parts a to e. With an install that is there already
 | ------------------------------------------------- | ---------------------------------------------------- |
 | open a second terminal, as the lines below say    | a new window, beside the agent's                     |
 | paste the agent's line there, and press Enter     | the command starts. With a bucket of your own, it asks for the key first; with a database of your own, for the token |
-| with a bucket of your own, type its key at `Storage key id:` and `Storage key secret (hidden):` | the second is not shown: [With your own bucket](your-own/bucket.md#the-command) has the two questions |
-| with a database of your own, type its token at `Database token (hidden):` | it is not shown: [With your own database](your-own/database.md#the-command) has the question |
+| with a bucket of your own, type its key at `Storage key id:` and `Storage key secret (hidden):` | the second is not shown: [With your own bucket or database](your-own/README.md#the-two-side-by-side) has the two questions |
+| with a database of your own, type its token at `Database token (hidden):` | it is not shown: [With your own bucket or database](your-own/README.md#the-two-side-by-side) has the question |
 | press Enter at `Open the form in your browser?` for the form, or `n` with a token | the command asks `Account token (hidden):`           |
 | paste the token at that question, and press Enter | a row of small marks shows, never the letters        |
 | on a new account, type a name at `workers.dev subdomain`, in both runs | the account has no subdomain yet: the dry run lists it, and the install makes it. [Step 2 of Install](install.md#2-run-the-command) has the question |

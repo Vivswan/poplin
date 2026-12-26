@@ -7,6 +7,8 @@ order: 10
 
 What differs when the sites' files live in a bucket you already own, at AWS S3, Backblaze B2, Wasabi, or an S3 server of your own, in place of the R2 bucket the install makes. The steps are those of [Install](../install.md), with `--storage s3` and the bucket's name, endpoint, and region. [Your agent can run them with you](../with-an-agent.md) too.
 
+[With your own bucket or database](README.md) has the rules a bucket and a database of your own share, once: how the key is given and kept, what the install probes and holds before anything lasting, what an earlier install left, and what comes after. This page has what is the bucket's own.
+
 ```text
 you have:   a Cloudflare account, and a bucket at AWS S3, Backblaze B2, Wasabi, or a server of your own, with a key to it
 
@@ -20,19 +22,19 @@ you get:    https://poplin.example.com    your dashboard, as before
 
 `my-bucket` stands for your bucket's name, `example.com` for your own domain, and `AKIAEXAMPLE` for the id of your key. On an install [without a domain](../without-a-domain.md), `--no-domain` stands in place of `--domain example.com`.
 
-**Everything but the files stays at Cloudflare.** The Worker, the database, the login, and every address are as [Install](../install.md) makes them, unless the records go to [a database of your own](database.md) too. Only the bucket is yours, and poplin changes nothing of it: no setting, no rule, no folder but its own.
+**Everything but the files stays at Cloudflare.** The Worker, the database, the login, and every address are as [Install](../install.md) makes them, unless the records go to [a database of your own](database.md) too: [With both](README.md#with-both). Only the bucket is yours, and poplin changes nothing of it: no setting, no rule, no folder but its own.
 
 ## What differs from an install with R2
 
 | Thing                                                     | With R2, as Install makes it                                                                                         | With a bucket of your own                                                                                                                     |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | where the files sit                                       | an R2 bucket the install makes, `poplin-sites`                                                                       | your bucket, every file under the folder `poplin/`                                                                                            |
-| R2                                                        | switched on in [step 1 of Install](../install.md#1-switch-on-what-no-command-can); Workers R2 Storage: Edit on the token | not used: that row of step 1 and that permission are not needed                                                                               |
+| R2                                                        | switched on in [step 1 of Install](../install.md#1-switch-on-what-no-command-can); Workers R2 Storage: Edit on the token | not used: [the install drops both](README.md#the-two-side-by-side)                                                                           |
 | a visitor's page                                          | read by the Worker from R2, inside Cloudflare                                                                        | fetched by the Worker from your bucket: one more hop, and bytes your provider may bill: [What it costs](#what-it-costs)                        |
 | a publish's files                                         | straight to the bucket, by a ticket the install signs with its upload key, past [the first minutes of a new one](../../about/security.md#the-upload-key) | straight to the bucket where it [writes a name once](#straight-to-the-bucket-or-through-the-install); else through the install                   |
-| a key outside Cloudflare                                  | none                                                                                                                 | the storage key you made, kept as a Worker secret and nowhere else                                                                            |
+| a key outside Cloudflare                                  | none                                                                                                                 | the storage key you made, [a Worker secret and nowhere else](README.md#the-options-and-the-secret)                                            |
 | the caps, `max_total_size` and `max_storage_writes_per_day` | protect R2's free amounts                                                                                          | protect against a bill, at the same defaults, for what poplin stores and asks: [What it costs](#what-it-costs)                              |
-| calls to the bucket in one invocation of the Worker: a request, a scheduled run, or a round of a job | up to 250 a request and 290 a run, of the 1,000 Cloudflare allows to its own services              | at most 40, of the 50 the free plan allows to another service: [Limits](../../upkeep/cost/limits.md#cloudflares-limit-and-poplins-own)           |
+| calls to the bucket in one invocation of the Worker: a request, a scheduled run, or a round of a job | up to 250 a request and 290 a run, of the 1,000 Cloudflare allows to its own services              | at most 40, of the 50 the free plan allows to another service; 30 in a request beside a database of your own, which keeps 10 of the 40: [Limits](../../upkeep/cost/limits.md#cloudflares-limit-and-poplins-own) |
 | Usage                                                     | Cloudflare's figures for the bucket                                                                                  | no figures of the bucket: Storage, all sites counts the stored bytes from the records                                                         |
 | Settings                                                  | a row `Bucket` under Storage, saying `the bucket bound to the install`                                               | the same row, naming your bucket, its endpoint, the folder, and how uploads go: [The bucket](../../dashboard/settings.md#the-bucket)             |
 | Domain                                                    | a row `Upload key`                                                                                                   | a row `Storage key` and a row `Bucket` in its place                                                                                          |
@@ -47,13 +49,13 @@ you get:    https://poplin.example.com    your dashboard, as before
 | a bucket that allows no anonymous read              | poplin serves a private site through the login. A bucket that is public at your provider shows the site's files at the provider's address too       |
 | no rule on the bucket that expires objects under the folder | poplin sets none, and a rule of yours would delete live files                                                                               |
 | old versions removed by a rule on the bucket, or versioning off where the provider allows it | poplin writes each file once and deletes it once. A bucket that keeps versions keeps and bills every file poplin deleted. At Backblaze B2 versioning is always on, and a lifecycle rule is the way. A rule on old versions is fine; one on live objects is not |
-| an empty folder of the bucket                       | `poplin/`, or the one you give `--prefix`, with nothing else in it: an unused name, not a folder made in a console, which puts an object there. A folder that holds objects is taken only on your word, at a question or with `--adopt`. [A folder that holds files](#a-folder-that-holds-files) has what that means |
+| an empty folder of the bucket                       | `poplin/`, or the one you give `--prefix`, with nothing else in it: an unused name, not a folder made in a console, which puts an object there. One that holds objects is taken only [on your word](README.md#what-an-earlier-install-left); [A folder that holds files](#a-folder-that-holds-files) has what the install then does |
 | a key to that bucket                                | with read, write, delete, list, and head on it, and on no other bucket: [The key](#the-key) has each provider's words. The probe at install checks the bucket you named; what else the key reaches is your provider's policy. An id and a secret, with no place for a session token |
 | the bucket's name, endpoint, and region             | three facts the command needs on its line, or in its variables: it asks for none, and without them `--storage s3` stops with `--storage s3 needs` and the missing ones. [Your provider](#your-provider) has them. Its addressing is a fourth, where `path` does not fit |
 
 ## The command
 
-Each fact is an option and a variable. The key is two questions, or two variables: never an option.
+Each fact is an option and a variable. The key is two questions, or two variables, never an option: [The options and the secret](README.md#the-options-and-the-secret) has how it is given and kept.
 
 | Answer                    | Option                                           | Variable                                              | Value                                                                                           |
 | ------------------------- | ------------------------------------------------ | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -65,37 +67,9 @@ Each fact is an option and a variable. The key is two questions, or two variable
 | the folder in the bucket  | `--prefix poplin`                                | `POPLIN_PREFIX`                                       | `poplin` by default. Every file sits under it. Letters, digits, dots, dashes, underscores, and slashes, 512 bytes at most with the slash at its end, which the command adds; a blank or another character is refused |
 | the key                   | none                                             | `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` | the two parts of the key, for a script alone                                                  |
 
-The other answers, the domain, the first user, and the account token, are given as [Every answer as an option](../install.md#every-answer-as-an-option) has them. The storage options belong to `poplin install` alone: a repair and a removal read the bucket from the install.
-
-| Who runs the command | The key is given                                                                                                               |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| a person             | at the two questions, `Storage key id:` and `Storage key secret (hidden):`. What you type at the second is not shown, and nothing keeps it on this machine |
-| a script or a CI job | in the two variables, which the secret store of the CI sets                                                                   |
-
-**Do not type an `export` line with the key into a terminal.** The shell may keep every line you type in its history, and the secret with it. The variables are for a program that nobody types into.
-
-The key goes onto the Worker as an encrypted secret, `STORAGE_KEY`, beside the kept key and in the upload key's place. It is not written to this machine, the database, a backup, or an export. [The storage key](../../about/security.md#the-storage-key) says what it reaches and how to replace it.
-
-### Before anything is made
-
-The Worker's code must serve a bucket of your own. The look checks the bucket you gave, as [A folder that holds files](#a-folder-that-holds-files) has it, after the database where you have one of your own too.
-
-Then, before any lasting change, the command holds the release the Worker will run to the bucket, and one that does not serve it stops the run on the row `Bucket`, `blocked`, with your bucket and why.
-
-The release is the newest the website lists on a new install. On a run that goes on from a Worker an earlier run left, it is the release that Worker states, read from the website's list and from that release's own manifest, which the website's digest vouches for.
-
-| The Worker would run                                                                         | The install says, after the bucket                                                                                                                                                                                          | Do                                                                                                   |
-| -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| the newest release, whose Worker keeps its files in R2 alone: a poplin ahead of the website   | `the newest release 0.1.5 keeps its files in the bucket poplin makes alone: a bucket of your own needs a newer release`                                                                                                     | wait for the release that serves one, then run `npx poplin@latest install cloudflare` with your line |
-| the standing Worker's release, whose Worker keeps its files in R2 alone, which the website does not list, or whose manifest is not the one the website published; or a Worker that states no release | `the standing Worker's release 0.1.5 keeps its files in the bucket poplin makes alone`, `the standing Worker's release 0.1.5 is one the website does not list`, `the standing Worker's release 0.1.5 has a manifest that is not the one the website published`, or `the standing Worker states no release, so what its code keeps is unknown`, then the way past it: `remove the Worker at Cloudflare, then run the install again`; with [a database of your own](database.md#before-anything-is-made) beside the bucket, where the newest release keeps a database at another schema than this poplin's, `remove the Worker at Cloudflare, then run the install with the poplin of release` and its version; where the newest release keeps its files in R2 alone too, `a bucket of your own needs a newer release`; and where the newest release does not read that database, `the newest release keeps its records in the database poplin makes alone: a database of your own needs a newer release` | as the words say. `needs a newer release`: keep the Worker as it stands until a release serves the bucket, and reads the database where you have one; then, since the install never replaces a standing Worker's code, remove `poplin` on the account's Workers page and run `npx poplin@latest install cloudflare` with your line. `remove the Worker`: remove `poplin` on that page, then run the same line, or the line with the poplin of the release named |
-| the standing Worker's release, whose manifest this poplin does not read                       | `the standing Worker's release 0.4.0 has a manifest this poplin does not read: run the install with the poplin of that release`                                                                                            | `npx poplin@0.4.0 install cloudflare`, with your line's options                                      |
-| the standing Worker's release, whose page at the website gives no answer                      | nothing: the run ends as it does when the website gives no answer for the newest release, `Cloudflare or the project website gave no valid response`                                                                       | run the same line again in a minute                                                                  |
-
-The versions stand in for yours. With a database of your own beside the bucket, the database's row comes first, and a release that lacks both stops on it.
-
 ### A folder that holds files
 
-A folder that already holds objects is taken only on your word. In a terminal the install asks, as it asks for a kept bucket or database in [Keep the data](../../upkeep/remove.md#keep-the-data); `--adopt` on the line says yes ahead of it, and a run that asks nothing, a dry run among them, stops without it. Else pick an empty folder with `--prefix`.
+A folder that already holds objects is taken only on your word, [at the question or with `--adopt`](README.md#what-an-earlier-install-left). Else pick an empty folder with `--prefix`.
 
 An empty folder is no choice where records of an earlier install were left behind: then the line says to `rerun with --adopt to take the records and the folder together`, since an empty folder elsewhere would part the database from its files.
 
@@ -215,17 +189,15 @@ stays:           every file, under the folder in your bucket; your key, at your 
 stays too:       with a database of your own, every one of those records: the database is left as it is
 ```
 
-`npx poplin uninstall cloudflare --domain example.com` removes the Worker, the D1 database, and the login as [Remove](../../upkeep/remove.md) has it, and touches the bucket not at all; [a database of your own](database.md#what-uninstall-leaves) is left as it is too.
-
 Its row `Bucket` says `my-bucket at s3.us-east-1.amazonaws.com, under poplin/: your own bucket is left as it is; the install's files are its folders under that one`, names those folders, and ends `remove those folders yourself; an adopted folder may hold others' folders of the same shape, which are not the install's`.
 
 Your bucket, host, and folder stand in place of the example's.
 
-The command reads the install's folders from the database and removes the kept key before the Worker, and removes the D1 database last, once the Worker is gone. A database of your own it reads with its token, and leaves.
+The command reads the install's folders from the database, [with the token where the database is your own](README.md#with-both), and removes the kept key before the Worker, and the D1 database last, once the Worker is gone.
 
 Your files stay in any case; an inventory that cannot be read holds the Worker and the database; a key whose deletion failed after its binding went is yours to delete at Cloudflare.
 
-The files alone make no site: which file belongs to which site and version is in the database. So save a copy first, as [step 1 of Remove](../../upkeep/remove.md#1-save-a-copy) has it, and only then remove the files, with your provider's tool.
+Remove them only once [a copy is saved](README.md#afterwards), with your provider's tool.
 
 In an adopted folder, objects of yours sit beside poplin's. There, remove the install's own folders alone: the removal's row names them, read from the database before anything goes. They are its sites' folders, its unfinished uploads' folders, and the folders of deleted sites still awaiting cleanup; the rest is yours, and what you cannot place stays.
 
@@ -237,20 +209,4 @@ In a folder that was empty at install, and that nobody wrote into since, everyth
 aws s3 rm s3://my-bucket/poplin/ --recursive
 ```
 
-Then delete the key at your provider. A bucket that keeps versions, as one at Backblaze B2 always does, keeps each file's old versions after that: remove those too, as your provider's page says.
-
-A new install over the same folder, with the files still in it, asks the reuse question, or takes `--adopt` on the line; a run that asks nothing needs the flag: [A folder that holds files](#a-folder-that-holds-files).
-
-## Moving an install
-
-Poplin has no command that moves an install's files between R2 and a bucket of your own: the store is chosen at install, as the kind is. The way to the other store is [Move an install](../../upkeep/back-up.md#move-an-install): back up, install anew with the other store, and import.
-
-R2 and your bucket both speak S3, so a tool such as rclone copies one to the other. A copy of the files alone makes no site: the records are in the database.
-
-## Afterwards
-
-| To                                 | Run                                                                                                                                               | Page                                                  |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| give the install a new key         | `npx poplin doctor --repair`, with `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` set for that run: it proves the new key on the bucket first. Without them a repair leaves the key alone, and `poplin install` never changes it | [The storage key](../../about/security.md#the-storage-key) |
-| get back in when nobody can log in | `npx poplin doctor --repair`: it reads the bucket from the install, and takes no storage option                                                   | [I cannot log in](../../fix/cannot-log-in.md)            |
-| take the install down              | `npx poplin uninstall cloudflare --domain example.com`: the files stay                                                                            | [Remove](../../upkeep/remove.md)                         |
+A bucket that keeps versions, as one at Backblaze B2 always does, keeps each file's old versions after the files go: remove those too, as your provider's page says.
