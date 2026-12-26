@@ -38,9 +38,7 @@ Another user of the install who still gets in can add your email on the dashboar
 | the Cloudflare account   | the one the install is in. You must be able to log in at `https://dash.cloudflare.com`                 |
 | a terminal, and Node.js 24 | the start of [step 2 of Install](../start/install.md#2-run-the-command), up to `node --version`      |
 | the kind of your install | your dashboard's address ends in `workers.dev`: no domain. Else it is `poplin.` and then your domain   |
-| an account token         | the command shows the way to the form that makes one, and asks for it. A token you kept from the install works too |
-
-An **account token** is a long password that lets a program change your Cloudflare account.
+| an account token         | the command shows the way to the form that makes one, and asks for it. A token you kept from the install works too: [step 2 of Install](../start/install.md#2-run-the-command) says what one is |
 
 ## The steps
 
@@ -86,9 +84,9 @@ An **account token** is a long password that lets a program change your Cloudfla
 
    With `--domain example.com` or `--no-domain` on the line, the first question is not asked.
 
-2. **Make the account token.** Open the form, in the browser the command started or by the address it printed, and do the steps it printed. The table of your kind shows them too: [under a domain](../start/install.md#3-make-the-account-token), or [without a domain](../start/without-a-domain.md#the-account-token).
+2. **Make the account token.** Open the form, in the browser the command started or by the address it printed, and do the steps it printed. [Step 3 of Install](../start/install.md#3-make-the-account-token) has the steps too; [Without a domain](../start/without-a-domain.md#the-account-token) has what differs there.
 
-   The form of a repair has one row fewer than that table's on an install with R2: a repair needs no Workers R2 Storage: Edit. With a bucket of your own the counts are the same. The form names the token "poplin install", and an older token of that name can stay.
+   A repair's form has its own rows: [The token it needs](#the-token-it-needs) counts them. The form names the token "poplin install", and an older token of that name can stay.
 
 3. **Paste the token at the question, and press Enter.** Its letters do not show. Nothing keeps it: not the command, and not your terminal's history.
 
@@ -123,18 +121,12 @@ Every piece of the install has a row. Five matter here:
 | Row                  | It is                                                         |
 | -------------------- | ------------------------------------------------------------- |
 | `Worker`             | the version the install runs, and which release is out where it is behind: a repair takes none. `updated` where the line had `--update`, and the repair [brought it to the newest release](../upkeep/update.md#a-release-the-install-cannot-take) |
-| `Login method`       | how that page lets a user in, a row each: `Cloudflare`, for a member of the Cloudflare account; `One-time PIN`, a code Cloudflare mails; and `Passkeys`. They are the Cloudflare account's own: a run makes either of the last two where the account lacks it, and no uninstall removes them |
+| `Login method`       | how that page lets a user in, a row each: `Cloudflare`, for a member of the Cloudflare account; `One-time PIN`, a code Cloudflare mails; and `Passkeys`. They are the Cloudflare account's own, which no uninstall removes: [step 4 of Install](../start/install.md#4-read-what-it-made) |
 | `Access application` | Cloudflare's login page in front of your dashboard, which offers those three methods and no other |
 | `Access policy`      | the list of emails that page lets in: the users of the install |
 | `User`               | the email `--add-user` named                                  |
 
-| A row starts with    | Means                                                                 |
-| -------------------- | --------------------------------------------------------------------- |
-| `unchanged`          | the piece was as it should be                                         |
-| `created`, `updated` | the piece was missing or differed, and is mended                      |
-| `skipped`            | an optional piece the token cannot reach: it stays as it is. Nothing is wrong. Saying `not attempted`, the run did not reach it |
-| `blocked`            | it cannot be mended until you act: [When it stops](#when-it-stops)    |
-| `failed`             | Cloudflare refused the piece                                          |
+A row's first word is the install's: [step 4 of Install](../start/install.md#4-read-what-it-made) has the common ones. A repair's `skipped` row saying `needs` is an optional piece the token cannot reach, one saying `not attempted` was not reached, and a `blocked` row waits on you: [When it stops](#when-it-stops).
 
 | The last lines say                                    | Means                                         | Do                                                           |
 | ----------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------ |
@@ -146,21 +138,13 @@ The login is mended to the users the install has stored. No site and no setting 
 
 A repair takes no newer release, whatever `auto_update` says: where one is out, the row `Worker` says so. To take it in the same run, add `--update`: [Update](../upkeep/update.md#a-release-the-install-cannot-take).
 
-**To look first**, add `--dry-run`: it lists the same rows as `would create` and `unchanged`, and changes nothing. Its last line starts `A run would` and counts what a run would create or update, or says `The install needs no repair`. It starts `A run would be incomplete` where a run would be stopped.
+**To look first**, add `--dry-run`: it lists the same rows as `would create` and `unchanged`, and changes nothing. Its last line starts `A run would` and counts what a run would create or update, or says `The install needs no repair`; it starts `A run would be incomplete` where a run would be stopped, and exits as the run would, as far as a read can see: [the dry run](../start/install.md#check-first-the-dry-run).
 
-On an install with a bucket of your own, a dry run with `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` set lists the bucket with the new key, which must list it, writes nothing, and prints `STORAGE_KEY: written once the bucket takes a write, a read, and a delete with the key`.
+On an install with a bucket of your own, a repair with `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` set for that one run proves the new key on the bucket first, then replaces the Worker's: [The storage key](../about/security.md#the-storage-key) has the probe, the dry run's words, and the object it may name.
 
-The run itself writes one object with the new key, checks it with a head request, and removes it, before it replaces the old one: [The storage key](../about/security.md#the-storage-key).
-
-Where the run's probe meets an object poplin cannot read, it names it: move or delete that object, then run the same line again. A repair takes no `--prefix`: the folder is the install's.
-
-On an install with a database of your own, a repair needs the database's token: the Worker's secret cannot be read back. With `POPLIN_DATABASE_TOKEN` set for the run, it tries that token on the server first, one read of the tables and one write rolled back, reads the records with it, and replaces `DATABASE_TOKEN` with it.
-
-Without the variable it asks `Database token (hidden):`, reads the records with what you type, and writes it nowhere.
+On an install with a database of your own, a repair needs the database's token, since the Worker's secret cannot be read back: at its question, or in `POPLIN_DATABASE_TOKEN`. With the variable set, it proves the new token on the server first, then replaces the Worker's: [The database token](../about/security.md#the-database-token) has the probe and the dry run's words.
 
 The row `Database token` says `DATABASE_TOKEN`: `created` where the Worker held none and the variable gave one, `updated` where the variable's replaced the Worker's, and `unchanged` where the Worker holds its secret and the question's token read the records. A Worker that holds none, with the token from the question alone, says `blocked`, with `DATABASE_TOKEN: set POPLIN_DATABASE_TOKEN, and run the repair again`.
-
-A dry run with the variable says `DATABASE_TOKEN: written once the server answers a batch with the token`: [The database token](../about/security.md#the-database-token).
 
 ## The row of the new user
 
@@ -185,13 +169,14 @@ The dashboard's Activity lists the new user as `Added a user:` and the email, by
 
 ## The token it needs
 
-| The run                | Needs                                                                                              |
-| ---------------------- | -------------------------------------------------------------------------------------------------- |
-| under a domain         | 9 permissions, on the account and the domain: an install's 10 without Workers R2 Storage: Edit, or the 9 of an install with a bucket of your own. An install with a database of your own and R2 has the same 9, D1: Edit exchanged for Workers R2 Storage: Edit; one with both stores of your own, 8 |
-| without a domain       | 5 permissions, on the account: an install's 6 without Workers R2 Storage: Edit, or the 5 of an install with a bucket of your own. An install with a database of your own and R2 has the same 5, D1: Edit exchanged for Workers R2 Storage: Edit; one with both stores of your own, 4 |
-| `--add-user`, on both  | the same token. Of its permissions, Access: Apps and Policies: Edit is the one that lets a person in. A token kept from an install with a database of your own lacks D1: Edit, and repairs it all the same |
+| The run                        | Needs                                                                                              |
+| ------------------------------ | -------------------------------------------------------------------------------------------------- |
+| the command, under a domain    | 9 permissions, on the account and the domain, whichever stores the install has: a repair makes no bucket, so it asks for no Workers R2 Storage: Edit, and its form keeps the D1: Edit row on an install with a database of your own |
+| the command, without a domain  | 5 permissions, on the account alone, by the same rule                                              |
+| the Domain screen's Repair     | the same 9 or 5; on an install with a database of your own 8 or 4, its form without the D1: Edit row. The address a `blocked` row prints for a permission the token lacks, once a run has read the Worker, opens that form too |
+| `--add-user`, on both          | the same token. Of its permissions, Access: Apps and Policies: Edit is the one that lets a person in |
 
-The form opens with every one of them chosen. A token you kept from the install works too, whichever stores the install has: the table has each count. The optional permissions are not needed.
+The form opens with every one of them chosen. A token you kept from the install works too, whichever stores the install has: one kept from an install with a database of your own and R2 has Workers R2 Storage: Edit in place of D1: Edit, one with both stores of your own has neither, and each repairs it all the same. The optional permissions are not needed.
 
 `npx poplin doctor --repair --help` lists the permissions of a repair's token. The run shows the way to the form before its question for the token.
 
@@ -247,5 +232,4 @@ Do not type an `export` line with the token into a terminal: the shell keeps the
 | --------- | ----------------------------------------------------------------------------- |
 | 0         | nothing is left undone; or a dry run that says a run would leave nothing undone |
 | 1         | something is left undone; or a dry run that says a run would be stopped       |
-| 2         | the line is written wrong, or an answer is missing in a run that asks nothing |
-| 5         | Cloudflare gave no answer                                                     |
+| 2, 5      | the line is written wrong, or no answer came: [Every answer as an option](../start/options.md) has each |
