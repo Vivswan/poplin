@@ -83,76 +83,53 @@ Before part a, ask what the user has. Say which of these is missing, and stop un
 | an email inbox they can read    | the login's code goes there       |
 | a payment method on the account | part b asks for one               |
 
-Say when the payment method can be charged, in the words of [What can cost money](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/cost/what-can-cost-money.md).
+Say when the payment method can be charged, in the words of [What can cost money](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/cost/what-can-cost-money.md): R2 past what a month takes for free, a provider of their own by its own terms, or a plan the account's owner buys at Cloudflare. Poplin's caps bound what poplin itself stores and asks, and nothing else: they stop no bill of Cloudflare's.
 
 ### a. Ask four things
 
-Ask which of the two kinds the user wants, and keep the answer. Show the table, and say the last row in a sentence of your own.
+Ask which of the two kinds the user wants, and keep the answer. Fetch [Choose: a domain, or none](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#choose-a-domain-or-none) and show the user its table.
 
-| Thing                    | Under the user's domain                                 | Without a domain                                             |
-| ------------------------ | ------------------------------------------------------- | ------------------------------------------------------------ |
-| the user needs           | a domain that Cloudflare's home page lists as Active    | nothing more                                                 |
-| the option               | `--domain example.com`                                  | `--no-domain`                                                |
-| the dashboard            | `https://poplin.example.com`                            | `https://poplin.your-name.workers.dev`                       |
-| a site's address         | a hostname: `report--k3f9x2ab71qz-p-poplin.example.com` | a path: `poplin-private.your-name.workers.dev/report--k3f9x2ab71qz/` |
-| a link that starts with `/` | works                                                | the publish is refused: links are written from their own page |
-| blocking AI crawlers     | a setting of the install                                | that one setting does nothing                                |
-| two sites in one browser | kept apart                                              | sites of a kind share one browser origin: a script of one can read another, so only trusted pages belong there |
+Before the user chooses, say its consequence aloud: without a domain, a page of one site can read the user's other sites of its kind, so only trusted pages belong there.
 
-When the user asks which to take: a domain, if they have one at Cloudflare; without one otherwise. The kind is chosen once. Poplin has no command and no screen that changes it on an install that is made. To have the other kind later, the user backs up, installs anew, and imports: [moving the install](#when-the-user-asks-to-move-the-install).
+When the user asks which to take: a domain, if they have one at Cloudflare; without one otherwise, as that page's line Which to choose says. The kind is chosen once; to have the other kind later, the user backs up, installs anew, and imports: [moving the install](#when-the-user-asks-to-move-the-install).
 
 Then ask for the email of the first user: one whose inbox the user can read. It goes after `--user`.
 
-Then ask where the sites' files live: R2, or a bucket the user already owns. Show the table, and say the last two rows in a sentence of your own.
+Then ask where the sites' files live: R2, or a bucket the user already owns. Fetch [Choose: R2, or a bucket of your own](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#choose-r2-or-a-bucket-of-your-own) and show the user its table; its step 1 is part b here.
 
-| Thing                    | R2                                        | A bucket of their own                                                                                                                                   |
-| ------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the user needs           | nothing more: part b switches R2 on       | a bucket at AWS S3, Backblaze B2, Wasabi, or an S3 server of theirs, and a key to it with read, write, delete, list, and head on that one bucket, and an empty folder in it: `poplin/`, or one they pick with `--prefix` |
-| the options              | none                                      | `--storage s3 --bucket my-bucket --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1`; `--addressing host` where the provider wants the bucket's name before the host, and `--prefix` for another folder than `poplin`: an empty one, or `--adopt` to take one with objects over, on the user's word |
-| the key                  | none you make: the install makes its own upload key | an id and a secret, at two questions of the command or in two variables: part c. A temporary credential with a session token signs wrong, and the bucket refuses it at the probe |
-| a visitor's page         | served from R2: no bill for the bytes, and each read counts against the account's monthly allowance | fetched from their bucket by the Worker: one more hop, and bytes the provider may bill                            |
-| the caps of the install  | keep it inside R2's free amounts          | protect against a bill, at the same defaults, for what poplin stores and asks; old versions a bucket keeps are not capped: the page's What you need |
-| `poplin uninstall`       | removes the bucket                        | leaves every file in it                                                                                                                                 |
+Before the user chooses, say aloud what differs: with R2, `poplin uninstall` removes the bucket poplin made; with a bucket of their own, it leaves every file where it is.
 
-When the user asks which to take: R2, unless they already keep data in a bucket, or a rule names where their files must live. The store is chosen once, like the kind.
+The install's caps protect against a bill, at the same defaults, for what poplin stores and asks; what the provider keeps of its own, such as old versions it is told to keep, they do not cap: [What differs from an install with R2](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/bucket.md#what-differs-from-an-install-with-r2).
 
-[With your own bucket](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/bucket.md) has each provider's endpoint, region, and addressing, and the words for the key's rights. Send the user there for the bucket and the key, and to [What each provider bills](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/cost/what-can-cost-money.md#what-each-provider-bills) for the bill. Ask them for the bucket's name, endpoint, and region, and its addressing where it is not `path`; never for the key.
+When the user asks which to take: R2, unless they already keep data in a bucket, or a rule names where their files must live, as that page's line Which to choose says. The store is chosen once, like the kind.
 
-Then ask where the install's records live: D1, or a libSQL database the user already has. Show the table, and say the last two rows in a sentence of your own.
+[With your own bucket](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/bucket.md) has each provider's endpoint, region, and addressing, and the words for the key's rights. Send the user there for the bucket and the key, and ask them for the bucket's name, endpoint, and region; never for the key.
 
-| Thing                    | D1                                                           | A database of their own                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| the user needs           | nothing more: the install makes it                           | an empty database at Turso or on a libSQL server of theirs, its `https://` address, and a token with full access to it: one that reads alone is refused |
-| the options              | none                                                         | `--database libsql --database-url https://my-database-example.turso.io`; a `libsql://` address of Turso's is read as `https://`           |
-| the token                | none                                                         | one question of the command, or one variable: part c. The install proves it on the server, one read and one write rolled back, before it takes it |
-| a record read or written | inside Cloudflare, by the Worker's binding                   | over https, by the Worker's request to the server: one more hop on every request that reads the records                                   |
-| the rows a day           | counted by poplin against D1's free amounts                  | not counted: the provider's page has the count, and its quota decides                                                                     |
-| `poplin uninstall`       | removes the database                                         | leaves the database as it is, the records with it                                                                                        |
+Three more options go on the line where they apply, as [The command](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/bucket.md#the-command) has them: `--addressing host` where the provider wants the bucket's name before the host, `--prefix` for another folder than `poplin`, and `--adopt` for a folder that already holds files, on the user's word.
 
-When the user asks which to take: D1, unless they already keep data at Turso or on a libSQL server, or a rule names where their records must live. The store is chosen once, like the kind.
+Then ask where the install's records live: D1, or a libSQL database the user already has. Fetch [Choose: D1, or a database of your own](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#choose-d1-or-a-database-of-your-own) and show the user its table.
 
-[With your own database](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md) has each provider's address and token, and what the look refuses. Send the user there for the database and the token, and to [What each provider bills](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/cost/what-can-cost-money.md#what-each-provider-bills) for the bill. Ask them for the address; never for the token.
+Before the user chooses, say aloud what differs: with D1, `poplin uninstall` removes the database poplin made; with a database of their own, it leaves the database as it is, the records with it.
+
+The rows a day are not counted: Turso's page has the count, and on Turso the plan governs whether the install keeps answering: past the free plan's month the database takes no more until the month turns, and a paid plan bills the overage instead; a server of their own counts nothing: [What differs from an install with D1](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md#what-differs-from-an-install-with-d1).
+
+When the user asks which to take: D1, unless they already keep data at Turso or on a libSQL server, or a rule names where their records must live, as that page's line Which to choose says. The store is chosen once, like the kind.
+
+[With your own database](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md) has each provider's address and token, and what the look refuses. Send the user there for the database and the token. Ask them for the address; never for the token.
 
 ### b. The browser: what no command switches on
 
-Ask the user to open <https://dash.cloudflare.com> and log in.
+Ask the user to open <https://dash.cloudflare.com> and log in. Fetch [step 1 of Install](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#1-switch-on-zero-trust-and-r2) and show the user its table of two rows; the step has the team name and the payment method, and says the account's subdomain is no step of theirs: the command asks for its name, at part d's question.
 
-| Open                                        | Do                                 |
-| ------------------------------------------- | ---------------------------------- |
-| Zero Trust, in the left menu                | pick a team name and the Free plan |
-| Storage & databases, then R2, then Overview | finish the checkout it shows       |
+With a bucket of their own, the R2 row is not needed: [The two, side by side](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/README.md#the-two-side-by-side) names the permission it drops.
 
-The team name can be any word. Zero Trust and R2 each ask for the payment method. Each is done when Cloudflare shows its overview instead of the sign-up. The dry run of part d tells you when one is still off.
-
-With a bucket of their own, the R2 row is not needed: the install uses no R2, and the token needs no Workers R2 Storage: Edit.
-
-The account's subdomain at `workers.dev` is no step of the user's: a new account has none, and the install makes it. The dry run of part d tells you when it needs a name.
+The dry run of part d tells you when one is still off, and when the account needs a name for its subdomain.
 
 ### c. The account token, the storage key, and the database token
 
 **Never take the account token in the chat.** It changes the user's Cloudflare account. The user gives it to the command, which sends it to Cloudflare and stores it nowhere.
 
-After the install, three things take a token again: the Domain screen of the user's own dashboard, for a Repair and for a Check on an install that holds no key, `npx poplin doctor --repair`, and `npx poplin uninstall cloudflare`. Nothing else does: send the user to no other page with it.
+After the install, three things take a token again: the Domain screen's Repair, and its Check where the install holds no key; `npx poplin doctor --repair`; and `npx poplin uninstall cloudflare`: [step 4 of Install](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#4-read-what-it-made). Send the user to no other page with it.
 
 If the user pastes it to you all the same, do not repeat it. Ask them to open My Profile, then API Tokens, at Cloudflare, to choose Roll in that token's menu, and to use the new text.
 
@@ -161,23 +138,13 @@ If the user pastes it to you all the same, do not repeat it. Ask them to open My
 | on the user's machine, in a chat           | at its question `Account token (hidden):`, typed by the user | the user, in a terminal of their own |
 | in a script or a CI job, with nobody to ask | in `POPLIN_INSTALL_TOKEN`, which the job's secret store set    | you                      |
 
-Never ask the user to set that variable for you. A line that sets it, such as an export line, stays in their shell's history with the token in it. The first run of part d tells you which row you are in.
+Never ask the user to set that variable for you: [Every answer as an option](https://github.com/Vivswan/poplin/blob/main/docs/start/options.md) says why. The first run of part d tells you which row you are in.
 
-**The storage key of a bucket of their own follows the same rule: never in the chat.** The command asks for it at two questions, `Storage key id:` and `Storage key secret (hidden):`, and keeps it nowhere on the machine: it goes onto the Worker as a secret. In a script, the key is in `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET`, from the job's secret store.
+**The storage key of a bucket of their own, and the token of a database of their own, follow the same rule: never in the chat.** The command asks for each at its questions, or a script sets its variables, `POPLIN_STORAGE_KEY_ID` and `POPLIN_STORAGE_KEY_SECRET` for the key and `POPLIN_DATABASE_TOKEN` for the token, and keeps neither on the machine: [The two, side by side](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/README.md#the-two-side-by-side) names the questions.
 
-Never ask the user to set those two for you either. If the user pastes the secret to you all the same, do not repeat it: ask them to make a new key at their provider and remove that one.
+Never ask the user to set those for you either. If the user pastes one to you all the same, do not repeat it: ask them to make a new key and remove the old one, or to revoke the token and make a new one. At Turso the revocation takes every token of the database, so it comes first.
 
-The key is an id and a secret, with no place for a session token. A temporary credential, as AWS STS issues, signs wrong: the bucket refuses it at the install's probe, which reports that the bucket refused the key.
-
-A new key goes in by `npx poplin doctor --repair` with the two variables set for that run: it proves the key on the bucket, by one object written, checked with a head request, and removed, before it replaces the old one. The install command on an installed account never changes the key.
-
-**The token of a database of their own follows the same rule: never in the chat.** The command asks for it at one question, `Database token (hidden):`, and keeps it nowhere on the machine: it goes onto the Worker as a secret. In a script, the token is in `POPLIN_DATABASE_TOKEN`, from the job's secret store.
-
-Never ask the user to set that variable for you either. If the user pastes the token to you all the same, do not repeat it: ask them to revoke it and make a new one. At Turso the revocation takes every token of the database, so it comes first, and the new token after it.
-
-The token must write: the install reads the database's tables with it and makes a scratch table inside a transaction it rolls back, and one the server refuses the write to with its not-authorized or forbidden status, a read-only one as sqld issues them, is refused as `the token can read the database but not write it`.
-
-A new token goes in by `npx poplin doctor --repair` with the variable set for that run, proven the same way before it replaces the old one. A repair without the variable asks for the token, reads the records with it, and writes it nowhere.
+The key is an id and a secret, with no place for a session token: [The key](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/bucket.md#the-key). The token must write: [The token](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/database.md#the-token). A new key or token goes in by `npx poplin doctor --repair` with those variables set for that run, and a repair without them replaces nothing: [The storage key](https://github.com/Vivswan/poplin/blob/main/docs/about/security.md#the-storage-key) and [The database token](https://github.com/Vivswan/poplin/blob/main/docs/about/security.md#the-database-token) say how the repair proves it first.
 
 The run the user starts in a terminal of their own shows the way to Cloudflare's token form, before its question for the token. It asks `Open the form in your browser?`.
 
@@ -189,18 +156,9 @@ This prints the permissions the token needs, and no link:
 npx poplin install cloudflare --help
 ```
 
-The form opens with every permission chosen.
+The form opens with every permission chosen. Fetch [step 3 of Install](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#3-make-the-account-token) and show the user its table of the form: the form the command printed is the one, and parts d and e both ask for the token, so the page stays open until the install is made.
 
-| On the form       | The user                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------ |
-| the rows          | leaves them: ten under a domain, six without one. With a bucket of their own, one fewer: the form the command printed has no Workers R2 Storage: Edit; with a database of their own, one fewer again, with no D1: Edit; so the user opens that one, never a saved link |
-| Account Resources | chooses Include, then their account                                                  |
-| Zone Resources    | under a domain alone: chooses Include, then Specific zone, then their domain         |
-| every other field | leaves it as it is                                                                   |
-| the bottom        | presses Continue to summary                                                          |
-| the summary       | holds it beside the list the command printed: the same permissions, in the same groups |
-| the bottom        | presses Create Token                                                                 |
-| the next page     | copies the token: it is shown once. They leave that page open until the install is made: parts d and e each ask for the token. The page of a storage key the provider shows once stays open the same way |
+Without a domain: no Zone Resources row, one group in the summary, and six rows, five with a bucket or a database of their own, four with both: [The account token](https://github.com/Vivswan/poplin/blob/main/docs/start/without-a-domain.md#the-account-token).
 
 The optional permissions are no part of that form. With `--all-permissions` on the line, the command lists each as one more step, `Add more`. If the form opens empty, the [install guide](https://github.com/Vivswan/poplin/blob/main/docs/fix/an-install-step-fails.md#the-token-form-opens-empty) has the rows to add by hand.
 
@@ -257,15 +215,7 @@ That command carries no `--storage` and no `--database`, since no Worker remains
 
 Where a repair found an install started for another place, `command` holds that place's option: use it in place of yours.
 
-The same consent covers a folder of the user's own bucket that already holds objects: `leftover` names it, and a run that asks nothing, a dry run among them, stops without `--adopt`. The user picks between an empty folder with `--prefix` and the takeover; where records were left behind, the line says to take the records and the folder together with `--adopt`, and an empty folder elsewhere is no choice.
-
-The look walks a folder that holds anything before it asks, and refuses outright, `--adopt` or not, one with a name poplin cannot read.
-
-The same consent covers a database of the user's own that holds an earlier install's records: `leftover` names it, and `--adopt` takes them, which the run brings to this version's schema; its users then log in. A database holding any other table, or a view, is refused outright, and so is a token that reads alone: the user gives an empty database, or a token with full access.
-
-A resumed install cannot change its folder. Where its walk meets a name it cannot read, it names the object: the user moves or deletes it, and the same line runs again.
-
-Taken over, the folder is shared: the install writes beside the objects there, and removes only what it wrote, under its sites' folders. An object placed inside a site's folder goes with that site; the rest stays, and uninstall leaves it.
+The same consent covers a folder or records of the user's own: [What an earlier install left](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/README.md#what-an-earlier-install-left).
 
 | `next.step` | Run next                                                        |
 | ----------- | --------------------------------------------------------------- |
@@ -281,19 +231,17 @@ Taken over, the folder is shared: the install writes beside the objects there, a
 | `missing_answer`, and its list holds the word subdomain | 2        | the account has no `workers.dev` subdomain yet: the install makes it, and needs its name | ask the user for a name, as below; then add `--subdomain` and the name to this line: its ready `next.command` carries it into part e |
 | `ready` is true                                        | 0         | no read found anything that blocks a run       | part e                                                |
 | `ready` is false, and `blocked` has entries            | 1         | the user must act first                        | the table of blocks below, then this part again       |
-| `ready` is false, `blocked` is empty, and no `problem` | 1         | a read failed, and its row says why            | run it again in a minute                              |
+| `ready` is false, `blocked` is empty, and no `problem` | 1         | a row says failed, and why                     | do what the row asks; a call Cloudflare refused or did not answer: run the same line again: [Part way](https://github.com/Vivswan/poplin/blob/main/docs/fix/an-install-step-fails.md#part-way) has each row |
 | `already_installed`                                    | 1         | the account holds an install; nothing changed  | keep the address under `found`. `next.step` is `login` for an install that is as it should be: step 4. It is `repair` for the rest: part f, as `next.command` writes it |
-| `leftover`                                             | 1         | an earlier install left a bucket or a database; or the folder of the user's own bucket holds objects; or the user's own database holds an earlier install's records | ask the user whether to use it; if yes, add `--adopt`. Where its database holds users, they log in: a row `First user` that was left out says `--user` was not used |
+| `leftover`                                             | 1         | an earlier install left a bucket or a database; or the folder of the user's own bucket holds objects; or the user's own database holds an earlier install's records | ask the user whether to use it; if yes, add `--adopt` |
 | any other `problem`                                    | 1, 2, 5   | a stop                                         | [`refusals.md`](refusals.md)                          |
 
-**The name of the subdomain** is the user's to choose: letters, digits, and hyphens, with no hyphen first or last, and 36 characters at most. Say what it is for before you ask:
+**The name of the subdomain** is the user's to choose, by [the rule of step 2](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#2-run-the-command): letters, digits, and hyphens, with no hyphen first or last, and 36 characters at most. Ask them for it, and say first what it is for. An account that has a subdomain keeps it: its lines need no `--subdomain`.
 
 | The install      | The name is                                                                                     |
 | ---------------- | ----------------------------------------------------------------------------------------------- |
 | under a domain   | in no address of the install. Cloudflare runs no Worker on a timer in an account without one    |
 | without a domain | the `your-name` of every address: `https://poplin.your-name.workers.dev`                        |
-
-An account that has a subdomain keeps it: its lines need no `--subdomain`. Where the name is taken, nothing is made: the user's own run asks for another, and a run with `--yes` stops with [`answer_refused`](refusals.md).
 
 Each entry of `blocked` has the address to open, and says what blocks:
 
@@ -313,15 +261,9 @@ Each entry of `blocked` has the address to open, and says what blocks:
 npx poplin install cloudflare --domain example.com --user you@example.com --dry-run
 ```
 
-Say how to open that terminal: a new window, beside the one you run in.
+Say how to open that terminal: a new window, beside the one you run in. Fetch [You run steps 3d and 3e](https://github.com/Vivswan/poplin/blob/main/docs/start/with-an-agent.md#you-run-steps-3d-and-3e) and show the user its lines for Mac, Windows, and Linux.
 
-```text
-Mac:      press Command and Space, type Terminal, press Enter; then press Command and N for a new window
-Windows:  press the Windows key, type Command Prompt, press Enter
-Linux:    open a new window of the program named Terminal
-```
-
-With a bucket of their own, it asks `Storage key id:` and `Storage key secret (hidden):` first, in this dry run and in the run of part e: the provider's key page stays open through both. With a database of their own, it asks `Database token (hidden):` the same way.
+With a bucket of their own, it asks `Storage key id:` and `Storage key secret (hidden):` first, and with a database of their own `Database token (hidden):`, in this dry run and in the run of part e: [The two, side by side](https://github.com/Vivswan/poplin/blob/main/docs/start/your-own/README.md#the-two-side-by-side) has both. A key page the provider shows once stays open through both.
 
 It asks `Open the form in your browser?`, where Enter hands the token form to the browser, and then `Account token (hidden):`. Where no browser starts, it prints the form's address.
 
@@ -329,18 +271,15 @@ The user pastes the token at `Account token (hidden):` and presses Enter: a row 
 
 On an account that has no subdomain yet, it then asks `workers.dev subdomain`, and says in brackets what the name is for. The user types the name they chose, in this dry run and in the run of part e.
 
-**The token is asked for twice**, by this dry run and by the run of part e, and Cloudflare shows it once. What the user copies for you takes its place on their clipboard. Say so before the dry run:
+**The token is asked for twice**, by this dry run and by the run of part e, and what the user copies for you takes its place on their clipboard: say so before the dry run. For part e they copy the token from Cloudflare's page again, or press Roll in its menu where the page is gone: [You run steps 3d and 3e](https://github.com/Vivswan/poplin/blob/main/docs/start/with-an-agent.md#you-run-steps-3d-and-3e) and [step 3 of Install](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#3-make-the-account-token).
 
-| The token                     | The user                                                                                  |
-| ----------------------------- | ----------------------------------------------------------------------------------------- |
-| is still on Cloudflare's page | leaves that page open until the install is made, and copies the token from it again for part e |
-| is gone                       | opens My Profile, then API Tokens, at Cloudflare, and chooses Roll in the token's menu: it shows a new text |
+Its last line says whether a run would go through; [the dry run](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#check-first-the-dry-run) has what each means, and its exit code:
 
-| Its last line starts with   | Next                                                |
-| --------------------------- | --------------------------------------------------- |
-| `A run would`, and a count  | part e                                              |
-| `A run would be incomplete` | the lines above it say what to switch on, and where |
-| anything else               | look the line up in the [install guide](https://github.com/Vivswan/poplin/blob/main/docs/fix/an-install-step-fails.md) |
+| Its last line starts with   | Next                                                                                  |
+| --------------------------- | ------------------------------------------------------------------------------------- |
+| `A run would`, and a count  | part e                                                                                |
+| `A run would be incomplete` | not part e. Lines above it that say what to switch on, and where: the user acts on them first, then runs this dry run again. A row that says failed, and why, with nothing to switch on: do what the row asks; a call Cloudflare refused or did not answer: run this dry run again: [Part way](https://github.com/Vivswan/poplin/blob/main/docs/fix/an-install-step-fails.md#part-way) has the rows |
+| anything else               | look the line up in the [install guide](https://github.com/Vivswan/poplin/blob/main/docs/fix/an-install-step-fails.md)           |
 
 ### e. The run
 
@@ -357,9 +296,7 @@ npx poplin install cloudflare --domain example.com --storage r2 --database d1 --
 | `ready` is true, and `answers` is false | 1         | the install is made, and its new address does not answer yet: wait a few minutes, then step 4. If it still does not answer: the repair of part f |
 | `ready` is false, and no `problem`      | 1         | not all was made: tell the user each entry of `blocked`, each row that did not come to make, change, or leave, and each entry of `steps`. There may be no rows. Then part f, by the run's `next.step` |
 
-Where `next.step` is `repair` and its `command` holds `--add-user`, the install kept the users its database holds, and the email of `--user` is none of them. Tell the user who logs in, as the row `First user` names them.
-
-Run that `command` as it is written, in place of step 4 and of the repair of part f: it holds the install's place, mends what is undone, and lets the email in. Without `--add-user` the email stays out.
+Where `next.step` is `repair` and its `command` holds `--add-user`, the run kept a database's users and did not use `--user`. Tell the user who can log in, as the row `First user` names them: [Keep the data](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/remove.md#keep-the-data) has the rule. Run that `command` as it is written, in place of step 4 and of the repair of part f.
 
 On Windows, `next.add` may be `--add-user <email>` instead: the email holds a character a Windows shell gives a meaning, so the `command` leaves it out. The user adds the option and the email to the line by hand.
 
@@ -378,9 +315,9 @@ Tell the user to answer yes: that is the login of step 4, in their own terminal.
 
 After the login, the last lines of their run name `npx skills add Vivswan/poplin`, under `Next: give your agent poplin`. That line installs this skill for the agents the user picks at its question, so it is theirs to run, in their own terminal. Go on with the check of step 4 either way.
 
-A run that kept a database's users and did not use the email of `--user` asks no such question. Its last line is `Add` the email `as a user:` and a repair with `--add-user`: the user runs that line.
+A run that kept a database's users and did not use the email of `--user` asks no such question: its last line is the repair with `--add-user`, as above, and the user runs that line.
 
-The command stores the token nowhere. Afterwards the user either keeps it where they keep passwords, or deletes it at Cloudflare, under My Profile, then API Tokens: the install keeps working.
+The token is stored nowhere; the user keeps or deletes it: [step 4 of Install](https://github.com/Vivswan/poplin/blob/main/docs/start/install.md#4-read-what-it-made).
 
 ### f. When a run left something undone
 
@@ -431,14 +368,14 @@ On a new install Cloudflare's login comes first: it asks for the user's email an
 | sees the page refuse the code         | pastes the whole code again, as you gave it            |
 | sees the page refuse the code again   | presses Deny: that page is of some other login         |
 
-The page asks what the login can change, and it starts at Publisher. Its Expires starts at what the last column says, and the user can set another moment there. Tell the user both rows before they press Approve. The choice is theirs: you use the login they approve.
+The page asks what the login can change, and it starts at Publisher. Tell the user both roles before they press Approve, and what the guide says: Admin on the user's own machine; Publisher for a machine or a script that should only publish, such as a build server or a shared machine. The choice is theirs: you use the login they approve.
 
-| Can change     | The guide says it is for                  | You then reach                                                        | The login lasts        |
-| -------------- | ----------------------------------------- | --------------------------------------------------------------------- | ---------------------- |
-| Admin          | the user's own machine                   | every site of the install, and its settings                           | 30 days                |
-| Publisher      | a machine that should only publish       | the sites that one login published, and no other                      | until the user revokes it |
+| Can change | You then reach                                    | The login lasts           |
+| ---------- | ------------------------------------------------- | ------------------------- |
+| Admin      | every site of the install, and its settings       | 30 days                   |
+| Publisher  | the sites that one login published, and no other  | until the user revokes it |
 
-As a publisher, a site another login published is refused, with `not_found` or `not_allowed`. After a new login, that holds for every site you published before it. That is why the guide says Admin on the user's own machine.
+[Tokens](https://github.com/Vivswan/poplin/blob/main/docs/dashboard/access.md#tokens) has what each reaches, and [This machine](https://github.com/Vivswan/poplin/blob/main/docs/dashboard/access.md#this-machine) the expiries, and the pencil that sets another moment. As a publisher, a site another login published is refused with `not_found` or `not_allowed`, as [When poplin refuses](https://github.com/Vivswan/poplin/blob/main/docs/fix/poplin-refuses.md) lists them; after a new login, that holds for every site you published before it.
 
 If you read output as JSON, add `--json`: the first line then carries the URL and the code.
 
@@ -526,18 +463,14 @@ Do not offer `--keep-data` and `--adopt` for it: they make the same kind again o
 
 You log this machine out of nothing and in to nothing for a move: step 4 is the user's own answer, in their own terminal.
 
-Tell the user what changes before step 1, and wait for their yes. Under another domain, or of the other kind, every site gets a new address and each link they shared stops. In one account the old install goes before the new one is made, so the zip is then the only copy.
+Tell the user what changes before step 1, and wait for their yes: [Move an install](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/back-up.md#move-an-install) has every row.
 
-| The line                   | Carries                                                            | Without it                                        |
-| -------------------------- | ------------------------------------------------------------------ | ------------------------------------------------- |
-| `--all-versions`, step 1   | every kept version of each site                                    | the live version alone: the others are lost       |
-| `--settings`, step 5       | every setting but the users and who gets the alerts                | the new install keeps its own settings            |
-| `--settings --users`       | the list of users too                                              | the users are the new install's first login       |
-
-No line carries a token, a key of the install, or the activity log: each machine logs in again, and the log starts anew.
-
-The storage key of a bucket of their own, and the token of a database of their own, are the user's to give the new install again.
-
-Off a domain, a site with a root link, or with a public name in the form of an id, is not put back. Mend those on the old install before step 1. [Move an install](https://github.com/Vivswan/poplin/blob/main/docs/upkeep/back-up.md#move-an-install) has every row.
+- Under another domain, or of the other kind, every site gets a new address, and each link they shared stops.
+- In one account the old install goes before the new one is made: the zip is then the only copy.
+- `--all-versions` on step 1 carries every kept version of each site; without it, the live version alone, and the others are lost.
+- `--settings` on step 5 carries every setting but the users and who gets the alerts; without it the new install keeps its own settings.
+- `--settings --users` carries the list of users too, and who gets the alerts with it; without it the users are the new install's first login. The import is refused with `no_working_user` where no user of the old list is a user of the new install, which on a fresh install means its first email.
+- No line carries a token, a key of the install, or the activity log: each machine logs in again, the log starts anew, and the storage key of a bucket of their own, or the token of a database of their own, is the user's to give again.
+- Off a domain, a site with a root link, or with a public name in the form of an id, is not put back: mend those on the old install before step 1.
 
 Nothing is published by the setup. When the user later asks you to publish, [`../SKILL.md`](../SKILL.md) holds the rules. The two that matter most: a new site is private until the user asks otherwise, and you keep the label a publish returns so the next publish updates the same site.
