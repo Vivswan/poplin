@@ -3,13 +3,7 @@
 
 import { expect, type Page } from "@playwright/test";
 
-import { FIRST_LOAD_MS, FITS_FROM, test, toSection } from "../../visit";
-
-/** The screens the tables are walked on: the widest, and the narrowest a table fits. */
-const SCREENS = [
-  { width: 1440, height: 900 },
-  { width: 1024, height: 768 },
-] as const;
+import { FIRST_LOAD_MS, FITS_FROM, test, toSection, WIDE_SCREENS } from "../../visit";
 
 /** A text shaped like a code that is the code of no login, since a code has no vowel in it, and what the server says of it. */
 const WRONG = { code: "OOOO-OOOO", refusal: "That is not this login's code." } as const;
@@ -34,7 +28,7 @@ async function restedStarts(page: Page): Promise<readonly number[]> {
   return last;
 }
 
-for (const size of SCREENS) {
+for (const size of WIDE_SCREENS) {
   test.describe(`on a screen ${size.width} px wide, the list of tokens`, () => {
     test.use({ viewport: size });
 

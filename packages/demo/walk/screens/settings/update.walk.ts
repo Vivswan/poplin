@@ -3,7 +3,7 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, FIRST_LOAD_MS, onPage, reset, test, toSection } from "../../visit";
+import { arrive, FIRST_LOAD_MS, onPage, PHONE, reset, test, toSection, WIDE } from "../../visit";
 
 /** What a screen with the sections at its side has room for: the row's name, the version, and what the row holds at its right on one line, with the next row under it. */
 const ONE_LINE = {
@@ -18,10 +18,10 @@ const ONE_LINE = {
  * Each with what stands on the line of the row's name there, after the version, and with what stands under that line. On a phone what the row holds is under the line.
  */
 const SCREENS = [
-  { size: { width: 1440, height: 900 }, ...ONE_LINE },
+  { size: WIDE, ...ONE_LINE },
   { size: { width: 820, height: 1100 }, ...ONE_LINE },
   {
-    size: { width: 390, height: 844 },
+    size: PHONE,
     says: "the version stands beside the name of its row, and the notes of the newer release and Update now under them",
     beside: () => [],
     under: (page: Page) => [notes(page), start(page)],

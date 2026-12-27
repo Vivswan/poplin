@@ -3,19 +3,13 @@
 
 import { expect, type Locator } from "@playwright/test";
 
-import { arrive, FIRST_LOAD_MS, FOLDS, foldOf, onPage, openFold, openPanel, siteName, test, toSection } from "../../../visit";
+import { arrive, FIRST_LOAD_MS, FITS_FROM, FOLDS, foldOf, onPage, openFold, openPanel, PHONE, siteName, test, toSection } from "../../../visit";
 
 /** The screens the walk is taken on: the narrowest the Sites table fits, and one between it and the widest. */
-const SCREENS = [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-] as const;
+const SCREENS = [FITS_FROM, { width: 1280, height: 800 }] as const;
 
 /** The screens the folds are walked on: a phone, where the panel takes the list's place, and one it lies over the list on. */
-const FOLD_SCREENS = [
-  { width: 390, height: 844 },
-  { width: 1280, height: 800 },
-] as const;
+const FOLD_SCREENS = [PHONE, { width: 1280, height: 800 }] as const;
 
 /** The sample sites the walk opens and looks for, by their titles; `long` has a link too long for one line of a phone's panel. */
 const SAMPLE = { opened: "Pricing", beside: "Team handbook", long: "Q3 sales report" } as const;
@@ -126,7 +120,7 @@ for (const { opens, dialog, field, sends } of NAMED) {
 }
 
 test.describe("on a phone, in a site's panel", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: PHONE });
 
   // Drift: a browser goes on in the next line after any dash between letters, so the link would break after "-p-" again and leave the last word of the address alone under it.
   test("a link too long for one line goes on in the next after a dash, with the letter of who can open the site and what follows it whole", async ({ page, browserName }) => {

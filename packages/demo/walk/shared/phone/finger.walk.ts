@@ -2,7 +2,7 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, openFold, openPanel, SECTIONS_BUTTON, test, toSection } from "../../visit";
+import { arrive, openFold, openPanel, PHONE, SECTIONS_BUTTON, test, toSection } from "../../visit";
 
 /** The least a control measures on a phone, each way, in pixels. */
 const FINGER = 40;
@@ -62,7 +62,7 @@ async function measured(control: Locator): Promise<readonly [string, number, num
 
 test.describe("on a phone, with a pointer that is not a finger", () => {
   // A narrow window is a phone by its width alone: a control must not wait for a touch screen to be large enough.
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: PHONE });
 
   for (const screen of SCREENS) {
     // Drift: a button that opens something carries that part's name in the page, and the rule for a phone's sizes would miss it again: 28 px icons and 25 px tabs under a finger.

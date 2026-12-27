@@ -3,13 +3,7 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, FIRST_LOAD_MS, ownClipboard, PHONE, rows, SAMPLE, said, screenHeading, test, tickSite, toSection, VIEWPORTS } from "../../visit";
-
-/** The screens the walk is taken on: the widest, and the narrowest the table fits. */
-const SCREENS = [
-  { width: 1440, height: 900 },
-  { width: 1024, height: 768 },
-] as const;
+import { arrive, FIRST_LOAD_MS, FITS_FROM, ownClipboard, PHONE, rows, SAMPLE, said, screenHeading, test, tickSite, toSection, VIEWPORTS, WIDE, WIDE_SCREENS } from "../../visit";
 
 /** The two installs of the demo, by how each is reached, with the kinds of icon a row of its table ends in: the sample install shows the host's own figures, and the one that holds nothing keeps no key, so its own lines lead to the host's pages. */
 const INSTALLS = [
@@ -72,7 +66,7 @@ async function wholeNames(names: Locator): Promise<{ readonly all: number; reado
 
 // Drift: the table would keep the widths it measured with its bars after the window is made too narrow for them, and scroll sideways in a room a fresh load fits.
 test("a window made narrower, from 1440 px to 1024 px, still holds the whole Usage table, and its bars are gone", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize(WIDE);
   await openUsage(page, false);
   const bars = page.getByRole("table", { name: "Usage", exact: true }).getByRole("progressbar");
   await expect(bars.first()).toBeVisible();
@@ -80,13 +74,13 @@ test("a window made narrower, from 1440 px to 1024 px, still holds the whole Usa
   await page.evaluate(() => document.fonts.ready);
   await expect.poll(() => fit(page)).toEqual({ over: 0, cut: [] });
 
-  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.setViewportSize(FITS_FROM);
 
   await expect(bars).toHaveCount(0);
   await expect.poll(() => fit(page)).toEqual({ over: 0, cut: [] });
 });
 
-for (const size of SCREENS) {
+for (const size of WIDE_SCREENS) {
   test.describe(`on a screen ${size.width} px wide, in the Usage table`, () => {
     test.use({ viewport: size });
 
@@ -143,7 +137,7 @@ test("with the reader's clock three days on, a day's line names the UTC day of i
 });
 
 test.describe("on a phone, in the list of Usage", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: PHONE });
 
   // Drift: a line's limit would stand beside its number again, so each number ends where its own limit starts, and the numbers of the list end at as many edges as the limits have lengths.
   test("every number ends at one right edge, and every limit ends under it", async ({ page }) => {
@@ -166,7 +160,7 @@ test.describe("on a phone, in the list of Usage", () => {
   });
 });
 
-for (const screen of [SCREENS[0], { width: 390, height: 844 }]) {
+for (const screen of [WIDE, PHONE]) {
   test.describe(`on a screen ${screen.width} px wide, the opened list of Compare sites`, () => {
     test.use({ viewport: screen });
 

@@ -2,13 +2,10 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, test } from "../../../visit";
+import { arrive, FITS_FROM, PHONE, test } from "../../../visit";
 
 /** The screens the walk is taken on: a phone, where the panel takes the list's place, and the narrowest screen it lies over the list on. */
-const SCREENS = [
-  { width: 390, height: 844 },
-  { width: 1024, height: 768 },
-] as const;
+const SCREENS = [PHONE, FITS_FROM] as const;
 
 /** The sample site whose panel is opened, by its title. */
 const SITE = "Pricing";

@@ -44,6 +44,12 @@ export const FITS_FROM = { width: 1024, height: 768 };
 /** The narrow one of them alone: a phone. */
 export const PHONE = { width: VIEWPORTS[1].width, height: VIEWPORTS[1].height };
 
+/** The wide one of them alone. */
+export const WIDE = { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height };
+
+/** The two screens that show tables: the widest the walk takes, and the narrowest the Sites table fits. */
+export const WIDE_SCREENS = [WIDE, FITS_FROM] as const;
+
 /** What the sample data holds that the walk opens: an unlisted site by its title, a site by its title for the graph, a person who is not the visitor, a token, and a login that waits. */
 export const SAMPLE = { site: "Pricing", graphed: "Team handbook", person: "jonas@example.com", token: "design-laptop", login: "build-server" } as const;
 

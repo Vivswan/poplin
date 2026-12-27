@@ -5,19 +5,13 @@ import { readFile } from "node:fs/promises";
 
 import { expect, type Locator } from "@playwright/test";
 
-import { arrive, openPanel, PHONE, panel, question, rows, SAMPLE, said, screenHeading, test, toSection } from "../../visit";
-
-/** The screens the walk is taken on: the widest, with room to spare beside the columns, and the narrowest the table fits. */
-const SCREENS = [
-  { width: 1440, height: 900 },
-  { width: 1024, height: 768 },
-] as const;
+import { arrive, openPanel, PHONE, panel, question, rows, SAMPLE, said, screenHeading, test, toSection, WIDE_SCREENS } from "../../visit";
 
 /** How long a press that is only tried waits for a tool to be in reach, in milliseconds: a tool under another one never is. */
 const REACH_MS = 3000;
 
 /** The screens the words over the list are looked for on: those of the table, the narrowest whose row of tools holds the mark of one site, and a phone. */
-const AT_REST = [...SCREENS, { width: 1280, height: 800 }, { width: 390, height: 844 }] as const;
+const AT_REST = [...WIDE_SCREENS, { width: 1280, height: 800 }, PHONE] as const;
 
 /** The sample site with the longest title, which the mark of one site is widest for. */
 const LONGEST = "Notes from the offsite";
@@ -35,7 +29,7 @@ async function expectInReach(tools: readonly Locator[]): Promise<void> {
   }
 }
 
-for (const size of SCREENS) {
+for (const size of WIDE_SCREENS) {
   test.describe(`on a screen ${size.width} px wide, in the Activity table`, () => {
     test.use({ viewport: size });
 
@@ -67,7 +61,7 @@ for (const size of SCREENS) {
 }
 
 test.describe("on a phone, in the Activity list", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: PHONE });
 
   // Drift: what was done would be cut again ("Deleted (moved to the tr...") where the site beside it has a long title: the two stood on one line that only what was done gave room on.
   test("a row says what was done and the site's title whole, the title under what was done where the two have no room side by side", async ({ page }) => {

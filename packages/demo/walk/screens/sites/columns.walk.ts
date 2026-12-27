@@ -3,10 +3,7 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, FITS_FROM, test } from "../../visit";
-
-/** A screen wide enough for the table with every column of its start. */
-const WIDE = { width: 1440, height: 900 } as const;
+import { arrive, FITS_FROM, test, WIDE } from "../../visit";
 
 /** The table of sites. */
 function sites(page: Page): Locator {
