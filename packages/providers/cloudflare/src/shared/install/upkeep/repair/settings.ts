@@ -11,7 +11,7 @@ import type { Database } from "@poplin/core/src/database/database";
 import { AllowanceSpent, type SqlDriver } from "@poplin/core/src/database/driver";
 import { OWN_SCHEMA, openDatabase, readOpening } from "@poplin/core/src/database/open";
 import { SqlDatabase } from "@poplin/core/src/database/sql-database";
-import { isCancel } from "@poplin/core/src/install/installer";
+import { isStopError } from "@poplin/core/src/install/installer";
 import type { SettingValues } from "@poplin/core/src/records/settings";
 import * as v from "valibot";
 import { ApiRefused, apiDriver } from "../../../database/api-driver";
@@ -42,7 +42,7 @@ const NO_USABLE_ANSWER: Untaken = { ok: false, failure: "server", why: "the data
  * @throws the run's stop, which is no failure of the records
  */
 export function untakenOf(records: Records, error: unknown): Untaken {
-  if (isCancel(error)) throw error;
+  if (isStopError(error)) throw error;
 
   return records.refusal(error) ?? NO_USABLE_ANSWER;
 }

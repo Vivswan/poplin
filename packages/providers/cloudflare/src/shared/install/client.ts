@@ -251,7 +251,7 @@ function clientOf(connection: Connection, sending: Sending): BaseCloudflare {
  * @returns the reply's `result`, or the failure of the last try; a refusal by Cloudflare is a value, never an exception
  */
 export async function callCloudflare<Value>(connection: Connection, call: (api: BaseCloudflare) => Promise<Value>, sending: Sending = "again"): Promise<CloudflareResult<Value>> {
-  // A stopped run makes no further call, and a call the stop aborted, the SDK's own abort with the stop on its request, is the stop: the run ends as a cancel, with its rows.
+  // A stopped run makes no further call, and a call the stop aborted, the SDK's own abort with the stop on its request, is the stop: the run ends as a stop, with its rows.
   connection.stopped?.throwIfAborted();
   const api = clientOf(connection, sending);
   const attempt = async (): Promise<CloudflareResult<Value>> => {

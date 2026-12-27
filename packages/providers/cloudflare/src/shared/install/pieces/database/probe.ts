@@ -9,7 +9,7 @@
 // The server's own words are never passed on: a failed statement quotes it, and a refusal may quote the request.
 // Each refusal is told in fixed words, by its status; an answer the driver could not read as a batch's is told as no usable answer.
 // A statement's own failure is core's to name: the records say it is no refusal, and each reader of them tells it in its own fixed words.
-// A stop of the run is passed on as the cancel it is: no words of the server answer it.
+// A stop of the run is passed on as it is: no words of the server answer it.
 // A server that asks for no token takes one all the same (libsql-server's auth strategy Disabled, src/auth/user_auth_strategies/disabled.rs); one of another kind answers 404 at the pipeline's path
 // (libsql-server's fallback handler, src/http/user/mod.rs).
 // A write a token may not run is answered by libsql-server before the batch runs, as a status of the whole request: src/hrana/http/request.rs hands the error up from the stream, and src/error.rs maps
@@ -19,7 +19,7 @@
 import { readBatch, type SqlDriver } from "@poplin/core/src/database/driver";
 import { LibsqlDriver, type LibsqlPlace } from "@poplin/core/src/database/libsql/driver";
 import { isStamped } from "@poplin/core/src/database/open";
-import { isCancel, type Reach } from "@poplin/core/src/install/installer";
+import { isStopError, type Reach } from "@poplin/core/src/install/installer";
 import type { Records, Untaken } from "../../upkeep/repair/settings";
 
 /** The one question that tells whose a database is: the names and kinds of its tables and views. Triggers and indexes go with their tables, poplin's own among a held database's, and are not read. */
@@ -112,7 +112,7 @@ export function noAnswerOf(error: unknown): string | undefined {
  * @throws the run's stop, which is no failure of the server
  */
 function refusalWordsOf(error: unknown): string | undefined {
-  if (isCancel(error)) throw error;
+  if (isStopError(error)) throw error;
 
   const unanswered = noAnswerOf(error);
   if (unanswered !== undefined) return unanswered;
@@ -157,7 +157,7 @@ export function ownRecords(place: LibsqlPlace, reach: Reach): Records {
  *
  * @returns empty; held by an earlier install's records, which the ledger of schema steps says, beside poplin's tables alone; foreign, holding a table that is not poplin's; or unread with why, which stops the look:
  *   an unread database is not an empty one
- * @throws the run's stop: a cancel ends the run as a cancel, not as a database unread
+ * @throws the run's stop: a stop ends the run as a stop, not as a database unread
  */
 export async function tablesOf(place: LibsqlPlace, reach: Reach): Promise<Tables> {
   return tablesWith(driverOf(place, reach));

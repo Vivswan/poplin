@@ -8,7 +8,7 @@
 // The source map goes along when the manifest names one of 16 MiB at most; a release with a larger one, or none, is taken without it.
 // Where the files come from is trusted for nothing, and a manifest this code cannot read as an upload is refused: `needs_hand`.
 
-import { isCancel } from "@poplin/core/src/install/installer";
+import { isStopError } from "@poplin/core/src/install/installer";
 import { bundleFileProblem, readBundle } from "@poplin/core/src/records/release-bundle";
 import { type ReleasePins, releaseDigest } from "@poplin/core/src/records/release";
 import { concatUint8Arrays } from "uint8array-extras";
@@ -124,7 +124,7 @@ async function fetchAsset(reach: Reach, version: string, file: string, most: num
 
     return (await bytesUpTo(answer.body, most)) ?? "longer";
   } catch (error) {
-    if (isCancel(error)) throw error;
+    if (isStopError(error)) throw error;
 
     return "unreachable";
   }
@@ -165,7 +165,7 @@ async function checkedManifest(reach: Reach, version: string, pin: ReleasePins[s
  *
  * @param pin - what the website publishes of that version
  * @returns whether that Worker reads a libSQL database of the person's own, and serves a bucket of theirs, or why the manifest is not taken; nothing but the release's page is asked, and nothing is changed
- * @throws the run's stop: a cancel ends the run as a cancel, not as a release unreachable
+ * @throws the run's stop: a stop ends the run as a stop, not as a release unreachable
  */
 export async function releaseReads(reach: Reach, version: string, pin: ReleasePins[string]): Promise<{ readonly ok: true; readonly libsql: boolean; readonly s3: boolean } | { readonly ok: false; readonly why: Why }> {
   const manifest = await checkedManifest(reach, version, pin);
@@ -178,7 +178,7 @@ export async function releaseReads(reach: Reach, version: string, pin: ReleasePi
  *
  * @param pin - what the website publishes of that version
  * @returns the files, or why they are not taken; nothing but the release's page is asked, and nothing is changed
- * @throws the run's stop: a cancel ends the run as a cancel, not as a release unreachable
+ * @throws the run's stop: a stop ends the run as a stop, not as a release unreachable
  */
 export async function checkedBundle(reach: Reach, version: string, pin: ReleasePins[string]): Promise<Checked> {
   const manifest = await checkedManifest(reach, version, pin);

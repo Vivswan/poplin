@@ -29,7 +29,7 @@ import type { Updating } from "@poplin/core/src/actions/start-update";
 import type { Database, RowsUsed, SettingsAndKey } from "@poplin/core/src/database/database";
 import type { SqlDriver } from "@poplin/core/src/database/driver";
 import { LibsqlDriver } from "@poplin/core/src/database/libsql/driver";
-import { isCancel } from "@poplin/core/src/install/installer";
+import { isStopError } from "@poplin/core/src/install/installer";
 import type { Jobs } from "@poplin/core/src/jobs/jobs";
 import type { PublicName } from "@poplin/core/src/names/names";
 import { openDatabase } from "@poplin/core/src/database/open";
@@ -406,7 +406,7 @@ function tokenFree(driver: LibsqlDriver): SqlDriver {
     budget: driver.budget,
     batch: (statements, options) =>
       driver.batch(statements, options).catch((error: unknown) => {
-        if (isCancel(error)) throw error;
+        if (isStopError(error)) throw error;
 
         const status = statusAnswered(error);
         if (status !== undefined) throw new Error(`the database answered ${status}`);
