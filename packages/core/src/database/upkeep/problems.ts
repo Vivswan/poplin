@@ -2,15 +2,15 @@
 //
 // A kind is written once per hour of the clock, and that rule is in the statement itself: of every instance that notes a kind in one hour, only the first writes a row.
 
-import { and, gte, inArray, lt, sql as fragment } from "drizzle-orm";
+import { and, sql as fragment, gte, inArray, lt } from "drizzle-orm";
 import * as v from "valibot";
 
-import { MOMENT, POSITIVE } from "../records/fields";
-import { endedBy, type Mend, MOST_MESSAGE_LENGTH, MOST_NAME_LENGTH, ONCE_A_DAY, PROBLEM, PROBLEM_DAYS_KEPT, PROBLEM_KINDS, type Problem } from "../records/problem";
-import { dayOf, daysUpTo } from "../records/views";
-import type { Statement, StatementResult } from "./driver";
-import { problems } from "./schema";
-import { BUILD, built } from "./statements";
+import { MOMENT, POSITIVE } from "../../records/fields";
+import { endedBy, type Mend, MOST_MESSAGE_LENGTH, MOST_NAME_LENGTH, ONCE_A_DAY, PROBLEM, PROBLEM_DAYS_KEPT, PROBLEM_KINDS, type Problem } from "../../records/problem";
+import { dayOf, daysUpTo } from "../../records/views";
+import type { Statement, StatementResult } from "../driver";
+import { problems } from "../schema";
+import { BUILD, built } from "../statements";
 
 /** The milliseconds of one hour. */
 const HOUR_MS = 3_600_000;

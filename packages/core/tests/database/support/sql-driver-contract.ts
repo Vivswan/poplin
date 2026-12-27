@@ -5,14 +5,14 @@ import { describe, expect, test } from "bun:test";
 
 import type { Login } from "../../../src/auth/logins";
 import { mintToken } from "../../../src/auth/tokens";
-import { auditSearchAsked } from "../../../src/database/audit-reads";
+import { auditSearchAsked } from "../../../src/database/audit/reads";
 import { AUDIT_WINDOW, type Database } from "../../../src/database/database";
 import { AllowanceSpent, type BatchOptions, readBatch, type SqlDriver, type SqlValue, type Statement, type StatementResult } from "../../../src/database/driver";
-import { HOST_QUERY_BUDGET, type QueryBudget } from "../../../src/records/call-budget";
 import { openDatabase } from "../../../src/database/open";
 import { SqlDatabase } from "../../../src/database/sql-database";
 import { migrate, readStanding, type Step } from "../../../src/migrations/migrate";
 import { STEPS } from "../../../src/migrations/registry";
+import { HOST_QUERY_BUDGET, type QueryBudget } from "../../../src/records/call-budget";
 import type { ManifestFile } from "../../../src/records/upload";
 import type { SiteId } from "../../../src/sites/ids";
 import {
@@ -36,10 +36,10 @@ import {
   publishedVersion,
   REPORT,
   SETTINGS,
+  SHA256,
   storedBack,
   TODAY,
   TOMORROW,
-  SHA256,
 } from "./database-fixtures";
 
 const SCHEMA_VERSION = STEPS.length;

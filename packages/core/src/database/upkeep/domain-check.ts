@@ -15,14 +15,14 @@
 import { and, eq, sql as fragment, gt, type SQL } from "drizzle-orm";
 import * as v from "valibot";
 
-import { type CarriedRules, type CarriedUsers, DOMAIN_CHECK, type DomainCheck, type RememberedCheck } from "../records/domain-check";
-import { MOMENT } from "../records/fields";
-import { RULE_SETTINGS, type RuleSettings } from "../records/settings";
-import type { Signed } from "./database";
-import type { Statement, StatementResult } from "./driver";
-import { signerStands } from "./login-statements";
-import { domainCheck, settings } from "./schema";
-import { BUILD, built, CHANGED } from "./statements";
+import { type CarriedRules, type CarriedUsers, DOMAIN_CHECK, type DomainCheck, type RememberedCheck } from "../../records/domain-check";
+import { MOMENT } from "../../records/fields";
+import { RULE_SETTINGS, type RuleSettings } from "../../records/settings";
+import type { Signed } from "../database";
+import type { Statement, StatementResult } from "../driver";
+import { signerStands } from "../logins/statements";
+import { domainCheck, settings } from "../schema";
+import { BUILD, built, CHANGED } from "../statements";
 
 /** The size of the mark the row holds, waiting or settled: zero where none was ever set. */
 const LAST_MARK = fragment`abs(coalesce(${domainCheck.users_changed_at}, 0))`;

@@ -1,4 +1,5 @@
-// The current schema, declared once: every table, column, check, and index. The queries of `sql-database.ts` take their column names from here, and a new migration step is drafted from the difference between this file and what the steps build.
+// The current schema, declared once: every table, column, check, and index. The statements in each concern's folder beside this file take their column names from here.
+// A new migration step is drafted from the difference between this file and what the steps build.
 //
 // What a declaration cannot say stays in the migration steps alone: STRICT, WITHOUT ROWID, and the triggers.
 
