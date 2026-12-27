@@ -1,12 +1,11 @@
-// The Activity log in its room: what the table's columns show whole and where the room they leave over goes, and what a phone's row shows whole.
-// And the screen at rest and narrowed to one site: which entries it shows stands in sight on a line of its own over the list, with the tools whole over it.
-// And the file of a narrowed log whose newest entries hold nothing of it: it begins with the entries the screen finds further back.
+// The Activity log in its room: what the table's columns and a phone's row show whole, where the room left over goes, and the screen at rest or narrowed to one site, which says which entries it shows on its own line, the tools whole over it.
+// And Only this site, at the end of a phone's row too: it keeps the row's site's entries under a mark that names it, the one from before a new link among them; and the file of a narrowed log begins with the entries the screen finds further back.
 
 import { readFile } from "node:fs/promises";
 
 import { expect, type Locator } from "@playwright/test";
 
-import { arrive, screenHeading, test, toSection } from "./visit";
+import { arrive, openPanel, PHONE, panel, question, rows, SAMPLE, said, screenHeading, test, toSection } from "./visit";
 
 /** The screens the walk is taken on: the widest, with room to spare beside the columns, and the narrowest the table fits. */
 const SCREENS = [
@@ -138,4 +137,56 @@ test("a file of a log narrowed to what its newest 5,000 entries do not hold begi
   expect(shown).toBeGreaterThan(1);
   expect(lines.filter((line) => line.includes("Searched 5,000 entries"))).toEqual([]);
   expect(lines).toHaveLength(shown);
+});
+
+test.describe("on a phone, on Activity", () => {
+  test.use({ viewport: PHONE });
+
+  // Drift: a phone's rows would end with no button again, and typing a site's title would be the one way to that site's entries.
+  test("a row about a site ends with Only this site, which keeps that site's entries under a mark that names it", async ({ page }) => {
+    await arrive(page);
+    await toSection(page, "Activity");
+    const entries = page.getByRole("list", { name: "Activity", exact: true }).getByRole("listitem");
+    const ofSite = page.getByRole("link", { name: SAMPLE.site, exact: true });
+
+    await entries.filter({ has: ofSite }).first().getByRole("button", { name: /^Only /u }).click();
+    await expect(page.getByText(`Only ${SAMPLE.site}`, { exact: true })).toBeVisible();
+    await expect(entries.filter({ hasNot: ofSite })).toHaveCount(0);
+    await expect(entries.filter({ has: ofSite })).not.toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Only /u })).toHaveCount(0);
+  });
+
+  // Drift: one engine would cut the end off a site's name again though the row has room for it: the name's link reaches past the box that cuts it by the link's own edges.
+  test("a site's name in a row with room for it is whole", async ({ page }) => {
+    await arrive(page);
+    await toSection(page, "Activity");
+    const names = page.getByRole("list", { name: "Activity", exact: true }).getByRole("link");
+    await expect(names.first()).toBeVisible();
+    const cut = await names.evaluateAll((links) => links.filter((link) => (link.parentElement?.scrollWidth ?? 0) > (link.parentElement?.clientWidth ?? 0)).map((link) => link.textContent));
+
+    expect([await names.count() > 0, cut]).toEqual([true, []]);
+  });
+});
+
+// Drift: the filter at a row's end would search for a name again: the entries from before a new link or a rename would be gone, and those of another site of that name shown.
+test("on Activity, Only this site keeps the entries of the row's site, the first one from before its new link among them, under a mark that names the site, and the mark's button shows every site again", async ({ page }) => {
+  await arrive(page);
+  await openPanel(page, SAMPLE.site);
+  await panel(page).getByRole("button", { name: "New link", exact: true }).click();
+  await question(page, "Make a new link?").getByRole("button", { name: "Make a new link", exact: true }).click();
+  await expect(said(page, "The site has a new link. The old link stopped working.")).toBeVisible();
+
+  await toSection(page, "Activity");
+  const log = rows(page, true, "Activity").locator("tbody");
+  const mark = page.getByText(`Only ${SAMPLE.site}`, { exact: true });
+  const ofSite = page.getByRole("link", { name: SAMPLE.site, exact: true });
+  await log.getByRole("row").filter({ hasText: "Made a new link", has: ofSite }).getByRole("button", { name: /^Only /u }).click();
+  await expect(mark).toBeVisible();
+  await expect(log.getByRole("row").filter({ hasText: "Made the site" })).toHaveCount(1);
+  await expect(log.getByRole("row").filter({ hasNot: ofSite })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Only /u })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Show every site", exact: true }).click();
+  await expect(mark).toBeHidden();
+  await expect(log.getByRole("row").filter({ hasNot: ofSite })).not.toHaveCount(0);
 });
