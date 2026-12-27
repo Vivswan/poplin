@@ -50,7 +50,7 @@ const FOLDER_SIZE = 8;
 
 const VERSION_STEPS = /(?:^|\/)migrations\/(?:steps\/)?\d+\.\d+\.\d+\.ts$/;
 
-const SIZED = /^(?:tests|packages\/(?:providers\/[^/]+|[^/]+)\/(?:src|tests|scripts|migrations))(?:\/|$)/;
+const SIZED = /^(?:tests|packages\/(?:providers\/[^/]+|[^/]+)\/(?:src|tests|scripts|migrations|walk))(?:\/|$)/;
 
 const CEILINGS: readonly (readonly [folder: string, ceiling: number, holds: string])[] = [
   ["packages/app/src/console", 16, "the console: its entry, what every screen shares, and one folder for each screen"],
@@ -178,7 +178,7 @@ function partCrossings(root: string, choosers: readonly string[]): string[] {
   return found.sort();
 }
 
-/** What the size rule refuses, one line each: a folder of a package's `src`, `tests`, `scripts`, or `migrations`, or of the root's `tests`, over the size or over the ceiling of its row, and a row whose folder is at the size or under it. */
+/** What the size rule refuses, one line each: a folder of a package's `src`, `tests`, `scripts`, `migrations`, or `walk`, or of the root's `tests`, over the size or over the ceiling of its row, and a row whose folder is at the size or under it. */
 function oversized(root: string, ceilings: ReadonlyMap<string, number>): string[] {
   const held = new Map<string, Set<string>>();
 
