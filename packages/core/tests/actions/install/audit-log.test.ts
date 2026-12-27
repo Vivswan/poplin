@@ -6,7 +6,7 @@ import { countAudit, listAudit, listAuditForFile, listAuditForScreen, nextAuditF
 import { changeConfig } from "../../../src/actions/install/config";
 import { signedBy } from "../../../src/actions/access/reach";
 import { updateSite } from "../../../src/actions/sites/set";
-import { AUDIT_WINDOW } from "../../../src/database/database";
+import { AUDIT_WINDOW } from "../../../src/database/audit/database";
 import { ADMIN, made, makeWorld, NOW, OWNER } from "../support/actions-fixture";
 
 describe("countAudit", () => {

@@ -7,7 +7,7 @@ import { issueToken, revokeToken } from "@poplin/core/src/actions/access/manage-
 import { newLink } from "@poplin/core/src/actions/sites/new-link";
 import { updateSite } from "@poplin/core/src/actions/sites/set";
 import type { TokenId } from "@poplin/core/src/auth/tokens";
-import { AUDIT_WINDOW } from "@poplin/core/src/database/database";
+import { AUDIT_WINDOW } from "@poplin/core/src/database/audit/database";
 import { siteLabel } from "@poplin/core/src/sites/labels";
 
 import { openConsole } from "../support/console";

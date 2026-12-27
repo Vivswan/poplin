@@ -5,8 +5,9 @@ import { describe, expect, test } from "bun:test";
 
 import type { Login } from "../../../src/auth/logins";
 import { mintToken } from "../../../src/auth/tokens";
+import { AUDIT_WINDOW } from "../../../src/database/audit/database";
 import { auditSearchAsked } from "../../../src/database/audit/reads";
-import { AUDIT_WINDOW, type Database } from "../../../src/database/database";
+import type { Database } from "../../../src/database/database";
 import { AllowanceSpent, type BatchOptions, readBatch, type SqlDriver, type SqlValue, type Statement, type StatementResult } from "../../../src/database/driver";
 import { openDatabase } from "../../../src/database/open";
 import { SqlDatabase } from "../../../src/database/sql-database";

@@ -4,7 +4,8 @@ import { describe, expect, test } from "bun:test";
 
 import type { Login } from "../../../src/auth/logins";
 import { mintToken } from "../../../src/auth/tokens";
-import type { Database, Signed, SiteNow } from "../../../src/database/database";
+import type { Database, Signed } from "../../../src/database/database";
+import type { SiteNow } from "../../../src/database/sites/database";
 import type { SiteName } from "../../../src/names/names";
 import type { AuditEntry } from "../../../src/records/audit";
 import type { Site } from "../../../src/records/site";

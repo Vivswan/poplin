@@ -11,7 +11,6 @@ import { SWEEP_PLACE, type SweepPlace } from "../../records/sweep-place";
 import { AUTO_START, type AutoStart, UPDATE_CHECK, type UpdateCheck } from "../../records/update";
 import { dayOf, daysUpTo, KEPT_DAYS } from "../../records/views";
 import { auditTrimmed } from "../audit/reads";
-import type { SweepStart } from "../database";
 import { readBatch } from "../driver";
 import { LoginMethods } from "../logins/methods";
 import { endedTokensTrimmed, READ_SETTINGS, settingsIn } from "../logins/statements";
@@ -20,12 +19,13 @@ import { logins, requestCounts, startPieces, sweepPlace, updateCheck } from "../
 import { auditPlain, BUILD, bare, built, qualified } from "../statements";
 import { dropEarlierDays } from "../uploads/statements";
 import { sumsDroppedBefore, viewsSummed } from "../views/statements";
+import type { SweepStart, UpkeepDatabase } from "./database";
 import { domainCheckAsked, domainCheckIn, domainCheckKept, lastMark, rulesCarried, rulesClaimed, usersCarried, usersClaimed, waitingMark } from "./domain-check";
 import { type ProblemNote, problemNoted, problemsAsked, problemsEnded, problemsForgotten, problemsIn } from "./problems";
 import { piecesIn, placeIn, READ_START_PIECES, READ_SWEEP_PLACE, READ_UPDATE_CHECK, updateCheckIn } from "./statements";
 
 /** The methods over the install's upkeep. */
-export class UpkeepMethods extends LoginMethods {
+export class UpkeepMethods extends LoginMethods implements UpkeepDatabase {
   async sweepRunOut(now: number): Promise<number> {
     const day = dayOf(now);
     const firstKept = daysUpTo(day, KEPT_DAYS)[0] ?? day;

@@ -4,7 +4,8 @@ import * as v from "valibot";
 
 import type { Login } from "../../auth/logins";
 import { type Actor, mayReachSite, SWEEPER } from "../../auth/scopes";
-import type { SettingsAndSite, ShownSite, Signed, SitesShown } from "../../database/database";
+import type { Signed } from "../../database/database";
+import type { SettingsAndSite, ShownSite, SitesShown } from "../../database/sites/database";
 import { parsePublicName } from "../../names/names";
 import { LOGIN, TOKEN_ID } from "../../records/fields";
 import type { SettingValues } from "../../records/settings";

@@ -7,7 +7,7 @@ import { signedBy } from "../../../../core/src/actions/access/reach";
 import type { SiteObject } from "../../../../core/src/actions/sites/site-object";
 import { REVIEW_PAGE } from "../../../../core/src/api/routes";
 import { showUserCode } from "../../../../core/src/auth/computer-logins";
-import { AUDIT_WINDOW } from "../../../../core/src/database/database";
+import { AUDIT_WINDOW } from "../../../../core/src/database/audit/database";
 import { parsePublicName } from "../../../../core/src/names/names";
 import { localAddress } from "../addresses/mount";
 import type { World } from "../world/world";

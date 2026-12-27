@@ -3,7 +3,8 @@
 import * as v from "valibot";
 
 import type { Actor } from "../../auth/scopes";
-import type { Database, UploadRoom } from "../../database/database";
+import type { Database } from "../../database/database";
+import type { UploadRoom } from "../../database/uploads/database";
 import { parseSiteName, type SiteName } from "../../names/names";
 import { MOST_FILES_PER_PUBLISH, type SettingValues, sizeBytes } from "../../records/settings";
 import { mintSiteFolder, type SiteAccess, type SiteFolder } from "../../records/site";

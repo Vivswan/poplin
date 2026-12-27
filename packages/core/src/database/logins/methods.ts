@@ -13,7 +13,7 @@ import { visitorKeyToText } from "../../records/secret";
 import { SETTING_CHANGES, SETTING_VALUES, type SettingValues } from "../../records/settings";
 import { endedTokenFromRow, tokenFromRow } from "../../records/token";
 import { dayOf, daysUpTo } from "../../records/views";
-import type { FrameRecords, LoginDecision, LoginRoom, Refused, SettingsAndKey, SettingsAndUpdateCheck, Signed, SignedByPerson, TokenStates, VisitorKey } from "../database";
+import type { Refused, Signed } from "../database";
 import { readBatch, type Statement } from "../driver";
 import { changed, requirePage } from "../methods";
 import { audit, logins, secrets, settings, tokens } from "../schema";
@@ -22,6 +22,17 @@ import { alertUsersReplaced, domainCheckAsked, domainCheckIn, rulesReplaced, use
 import { problemsAsked, problemsIn } from "../upkeep/problems";
 import { READ_UPDATE_CHECK, updateCheckIn } from "../upkeep/statements";
 import { UploadMethods } from "../uploads/methods";
+import type {
+  FrameRecords,
+  LoginDatabase,
+  LoginDecision,
+  LoginRoom,
+  SettingsAndKey,
+  SettingsAndUpdateCheck,
+  SignedByPerson,
+  TokenStates,
+  VisitorKey,
+} from "./database";
 import {
   alertUsersKept,
   auditOfSettings,
@@ -64,7 +75,7 @@ import {
 const TOKENS_A_STATEMENT = 100;
 
 /** The methods over tokens, the logins of computers, the settings, and the visitor key. */
-export class LoginMethods extends UploadMethods {
+export class LoginMethods extends UploadMethods implements LoginDatabase {
   async addToken(token: TokenRecord, signed: Signed): Promise<{ readonly kind: "done" } | Refused<"id_taken" | "signer_gone">> {
     const expires = storedExpiry(token.expires);
     const idIsFree = fragment`NOT EXISTS (SELECT 1 FROM ${tokens} WHERE ${tokens.id} = ${token.id})`;

@@ -5,7 +5,8 @@ import { describe, expect, test } from "bun:test";
 import type { LoginId, PendingLogin } from "../../../src/auth/computer-logins";
 import type { Login } from "../../../src/auth/logins";
 import { mintToken, type TokenId, type TokenRecord } from "../../../src/auth/tokens";
-import type { Signed, SignedByPerson } from "../../../src/database/database";
+import type { Signed } from "../../../src/database/database";
+import type { SignedByPerson } from "../../../src/database/logins/database";
 import type { SettingValues } from "../../../src/records/settings";
 import {
   ADA,

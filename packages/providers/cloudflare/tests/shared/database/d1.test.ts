@@ -12,6 +12,7 @@ import { uploadFile } from "@poplin/core/src/actions/publish/upload-file";
 import type { Login } from "@poplin/core/src/auth/logins";
 import type { Actor } from "@poplin/core/src/auth/scopes";
 import { mintToken, type TokenId } from "@poplin/core/src/auth/tokens";
+import { AUDIT_WINDOW } from "@poplin/core/src/database/audit/database";
 import { openDatabase } from "@poplin/core/src/database/open";
 import { SqlDatabase } from "@poplin/core/src/database/sql-database";
 import { PROBLEM_KINDS } from "@poplin/core/src/records/problem";
@@ -25,7 +26,6 @@ import { dayOf } from "@poplin/core/src/records/views";
 import type { SiteId } from "@poplin/core/src/sites/ids";
 import { describeDatabase } from "@poplin/core/tests/database/support/database-contract";
 import { BY_ADA, begunFiles, begunSite, begunVersion, draft, numberedFiles, pendingLogin, publish, publishedSite, publishedVersion, storedBack } from "@poplin/core/tests/database/support/database-fixtures";
-import { AUDIT_WINDOW } from "@poplin/core/src/database/database";
 import { describeSqlDriver, LONG_LOG, sqlDatabaseOver } from "@poplin/core/tests/database/support/sql-driver-contract";
 
 import type { R2Bindings } from "../worker/support/call-tally";

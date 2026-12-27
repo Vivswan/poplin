@@ -1,7 +1,7 @@
 // Exact counters kept in memory, for tests and local runs. They live as long as the process, and one process shares them with no other.
 // They keep requests alone: a site's views are read from the database, which these never write.
 
-import type { RequestCounts } from "@poplin/core/src/database/database";
+import type { RequestCounts } from "@poplin/core/src/database/views/database";
 
 import type { Counters, DayRoom, DayWindow, MinuteWindow, Taken } from "./limits";
 

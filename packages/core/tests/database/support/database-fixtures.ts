@@ -4,7 +4,9 @@
 import { mintComputerLogin, type PendingLogin } from "../../../src/auth/computer-logins";
 import type { Login } from "../../../src/auth/logins";
 import type { TokenId } from "../../../src/auth/tokens";
-import type { Database, Done, NewSite, NewUpload, Published, Refused, Signed, SitesPage, SitesQuery } from "../../../src/database/database";
+import type { Database, Done, Refused, Signed } from "../../../src/database/database";
+import type { NewSite, SitesPage, SitesQuery } from "../../../src/database/sites/database";
+import type { NewUpload, Published } from "../../../src/database/uploads/database";
 import type { PublicName, SiteName } from "../../../src/names/names";
 import type { AuditAction, AuditEntry } from "../../../src/records/audit";
 import { defaultSettings } from "../../../src/records/settings";

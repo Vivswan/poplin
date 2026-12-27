@@ -23,10 +23,11 @@
 // those was stored reads low by it, until the next answer. A request whose answer or whose write failed stays in `own` until midnight.
 // Each Worker instance trusts what it last read for half a minute, so most requests read no database row.
 
-import type { Database, RequestCounts, RowsUsed } from "@poplin/core/src/database/database";
+import type { Database } from "@poplin/core/src/database/database";
 import type { SiteId } from "@poplin/core/src/sites/ids";
 
 import type { CountedDay, Counters, DayRoom, DayWindow, MinuteWindow, Taken } from "@poplin/app/src/limits/limits";
+import type { RequestCounts, RowsUsed } from "@poplin/core/src/database/views/database";
 
 import type { D1Driver } from "../database/d1";
 

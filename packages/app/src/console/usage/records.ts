@@ -13,7 +13,7 @@
 //
 // The names, the numbers, and the addresses are the host's: this file names no host.
 
-import type { RowsUsed } from "@poplin/core/src/database/database";
+import type { RowsUsed } from "@poplin/core/src/database/views/database";
 
 import type { Keyed } from "../key/records";
 

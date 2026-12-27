@@ -4,12 +4,24 @@ import { sql as fragment } from "drizzle-orm";
 
 import type { Login } from "../../auth/logins";
 import { type AuditEntry, auditFromRow } from "../../records/audit";
-import type { AuditCount, AuditCountQuery, AuditFound, AuditNote, AuditPartQuery, AuditQuery, AuditSearch, NamedAuditEntry, NamedAuditFound, Signed } from "../database";
+import type { Signed } from "../database";
 import { readBatch } from "../driver";
 import { changed } from "../methods";
 import { audit } from "../schema";
 import { AUDIT_COLUMNS, insertFrom, PLAIN_AUDIT_COLUMNS } from "../statements";
 import { UpkeepMethods } from "../upkeep/methods";
+import type {
+  AuditCount,
+  AuditCountQuery,
+  AuditDatabase,
+  AuditFound,
+  AuditNote,
+  AuditPartQuery,
+  AuditQuery,
+  AuditSearch,
+  NamedAuditEntry,
+  NamedAuditFound,
+} from "./database";
 import { auditCountAsked, auditCountIn, auditEndsAsked, auditListAsked, auditPartEndAsked, auditPartEndIn, auditSearchAsked, auditStopIn, everLoggedInAsked, namedAuditIn } from "./reads";
 
 /** The most entries one reading of the audit log holds: a file of the log is read in pages of this many. */
@@ -23,7 +35,7 @@ function requireAuditPage(limit: number): void {
 }
 
 /** The methods over the audit log. */
-export class AuditMethods extends UpkeepMethods {
+export class AuditMethods extends UpkeepMethods implements AuditDatabase {
   async appendAudit(note: AuditNote, signed: Signed): Promise<void> {
     const entry = fragment`VALUES (${signed.at}, ${signed.by}, ${note.action}, ${note.site?.id ?? null}, ${note.site?.name ?? null}, ${JSON.stringify(note.detail)})`;
     await this.driver.batch([insertFrom(audit, AUDIT_COLUMNS, entry)]);

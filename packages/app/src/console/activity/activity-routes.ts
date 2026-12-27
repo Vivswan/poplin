@@ -11,7 +11,7 @@
 import { vValidator } from "@hono/valibot-validator";
 import { AUDIT_COUNT_QUERY, AUDIT_FILE_PAGE, AUDIT_NARROWING, AUDIT_QUERY, countAudit, listAuditForFile, listAuditForScreen, nextAuditFile } from "@poplin/core/src/actions/install/audit-log";
 import type { Install } from "@poplin/core/src/actions/records";
-import { AUDIT_WINDOW } from "@poplin/core/src/database/database";
+import { AUDIT_WINDOW } from "@poplin/core/src/database/audit/database";
 import type { SiteId } from "@poplin/core/src/sites/ids";
 import { siteLabel } from "@poplin/core/src/sites/labels";
 import { type Context, Hono } from "hono";
