@@ -2,11 +2,11 @@
 
 import { expect } from "@playwright/test";
 
-import { arrive, siteNames, test, trash } from "../../visit";
+import { arrive, siteNames, test, trash, WIDE } from "../../visit";
 
 // Drift: a wide screen would stack a line for each result again, each over more of the header and of the controls under it, where a phone has shown the newest alone all along.
 test("two sites deleted one after the other leave one line on a wide screen, the newer one's, with its Undo", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize(WIDE);
   await arrive(page);
   const [first = "", second = ""] = await siteNames(page).allTextContents();
   const lines = page.getByRole("region", { name: /^Notifications/ }).getByRole("listitem");

@@ -2,14 +2,10 @@
 
 import { expect } from "@playwright/test";
 
-import { arrive, test } from "../../visit";
+import { arrive, PHONE, test, WIDE_SCREENS } from "../../visit";
 
 /** The screens the list is walked on: the widest, the narrowest the table fits, and a phone, which draws a row per site in place of the table. */
-const SCREENS = [
-  { width: 1440, height: 900 },
-  { width: 1024, height: 768 },
-  { width: 390, height: 844 },
-] as const;
+const SCREENS = [...WIDE_SCREENS, PHONE] as const;
 
 /** The least room between the end of a link and the first button after it, in pixels. */
 const CLEAR = 8;
@@ -42,7 +38,7 @@ for (const size of SCREENS) {
 }
 
 test.describe("on a phone, a row of the sites", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: PHONE });
 
   // Drift: a phone's list is ordered by when each site was updated, and its rows would say nothing of when again.
   test("says when its site was last updated, at the row's end, over the button that opens the site", async ({ page }) => {

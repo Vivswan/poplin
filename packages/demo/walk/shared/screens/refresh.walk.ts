@@ -2,7 +2,7 @@
 
 import { expect, type Page } from "@playwright/test";
 
-import { arrive, test, toSection } from "../../visit";
+import { arrive, test, toSection, WIDE } from "../../visit";
 
 /** How long the page's clock is moved on, in milliseconds, and how long the words may take to follow it: they are written anew every ten seconds. */
 const [LATER_MS, WORDS_MS] = [3 * 60_000, 15_000] as const;
@@ -30,7 +30,7 @@ async function askedAt(page: Page, button: string): Promise<readonly string[]> {
 }
 
 test.describe("on a wide screen", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
+  test.use({ viewport: WIDE });
 
   // Drift: the button would read nothing; or read the whole screen; or its words would keep saying "just now" of a list read minutes ago.
   test("the button of the list of sites reads the list alone, and its words follow the clock", async ({ page }) => {

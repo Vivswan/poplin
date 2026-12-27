@@ -3,19 +3,13 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, SECTIONS_BUTTON, said, screenHeading, test, toSection } from "../../visit";
+import { arrive, PHONE, SECTIONS_BUTTON, said, screenHeading, test, toSection, WIDE } from "../../visit";
 
 /** The two sample installs a visitor rule is saved on, each with what the line then says: one holds its key and carries the rule by itself, and the rule of the other waits for a repair. */
 const SAVED_ON = [
   { name: "an install that holds its key", settings: "settings", says: "Saved." },
   { name: "an install that holds no key", settings: "empty/settings", says: "Saved. Takes effect at the next Repair." },
 ] as const;
-
-/** The widest screen Settings is walked on. */
-const WIDE = { width: 1440, height: 900 } as const;
-
-/** A common phone. */
-const PHONE = { width: 390, height: 844 } as const;
 
 /** A narrow phone. */
 const NARROW_PHONE = { width: 320, height: 640 } as const;

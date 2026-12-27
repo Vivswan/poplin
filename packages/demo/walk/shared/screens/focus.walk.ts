@@ -2,12 +2,12 @@
 
 import { expect } from "@playwright/test";
 
-import { addPerson, arrive, asksPublicName, cancelDialog, editDialog, lines, openFold, openPanel, PHONE, panel, pressEscape, SAMPLE, screenHeading, TYPED_EMAIL, test, toSection, VIEWPORTS } from "../../visit";
+import { addPerson, arrive, asksPublicName, cancelDialog, editDialog, lines, openFold, openPanel, PHONE, panel, pressEscape, SAMPLE, screenHeading, TYPED_EMAIL, test, toSection, WIDE } from "../../visit";
 
 // Drift: a move to another screen would leave the focus on the page itself again, where no key reaches anything and nothing is said; or every screen's tab would be named alike.
 test("a screen that follows another one gives its title the focus and names the tab, on a wide screen and from a phone's sections; the first Tab stop leads past the sections", async ({ page }) => {
   await arrive(page);
-  for (const size of [VIEWPORTS[0], PHONE]) {
+  for (const size of [WIDE, PHONE]) {
     await page.setViewportSize(size);
     // Settings is left out: while a newer release is out its link leads to the row of the version, where the start of the update takes the focus.
     for (const screen of ["Activity", "Access", "Sites"]) {

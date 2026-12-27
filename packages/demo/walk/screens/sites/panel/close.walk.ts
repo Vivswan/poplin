@@ -2,7 +2,7 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, FITS_FROM, lines, onPage, openFold, openPanel, PHONE, panel, pressEscape, SAMPLE, test, VIEWPORTS } from "../../../visit";
+import { arrive, FITS_FROM, lines, onPage, openFold, openPanel, PHONE, panel, pressEscape, SAMPLE, test, WIDE } from "../../../visit";
 
 /** Press a place of the page beside an open panel that holds no control: the blank under the table's last row, a heading of the table beside its words, the band over the screen, or the blank under the sections. */
 async function pressBeside(page: Page, beside: "under the last row" | "on a heading of the table" | "on the band over the screen" | "on the blank of the sections"): Promise<void> {
@@ -26,7 +26,7 @@ async function pressBeside(page: Page, beside: "under the last row" | "on a head
 }
 
 test.describe("on a screen 1440 px wide, beside a site's panel", () => {
-  test.use({ viewport: VIEWPORTS[0] });
+  test.use({ viewport: WIDE });
 
   // Drift: the panel would stay open again after a press on the blank under the rows, where the list takes the focus before the press ends, or on a heading of the table.
   for (const beside of ["under the last row", "on a heading of the table", "on the band over the screen", "on the blank of the sections"] as const) {
@@ -43,7 +43,7 @@ test.describe("on a screen 1440 px wide, beside a site's panel", () => {
 });
 
 test.describe("on a screen 1440 px wide, under a site's panel", () => {
-  test.use({ viewport: VIEWPORTS[0] });
+  test.use({ viewport: WIDE });
 
   // Drift: an open panel would take a column's room from the table again, which was then laid out anew at every open and close; or a press beside the panel would leave it open; or a press on another row would only close it.
   test("the table keeps its width under the panel, a press on another row moves the panel to that site, and a press beside the panel closes it", async ({ page }) => {
@@ -123,7 +123,7 @@ test.describe("on a screen 1440 px wide, under a site's panel", () => {
 });
 
 test.describe("on a screen 1440 px wide, at a press on the open site's row", () => {
-  test.use({ viewport: VIEWPORTS[0] });
+  test.use({ viewport: WIDE });
 
   // Drift: a press on a row would leave the focus on the area the table scrolls in, where the next key starts at no row; or the panel, closed as the button goes down, would open again as it comes up.
   test("a press on the row of the open site, held as long as a hand holds it, closes the panel and leaves the focus on the row's button", async ({ page }) => {
@@ -139,7 +139,7 @@ test.describe("on a screen 1440 px wide, at a press on the open site's row", () 
 });
 
 test.describe("on a screen 1440 px wide, where a site's panel lies over more than rows", () => {
-  test.use({ viewport: VIEWPORTS[0] });
+  test.use({ viewport: WIDE });
 
   // Drift: the focus would go under the panel again on a control that is in no row: the panel lies over the last heading of the table and the end of its tools as well.
   test("a focus that leaves the first row for a heading under the panel, or reaches a tool of the list under it, closes the panel and stays there", async ({ page }) => {

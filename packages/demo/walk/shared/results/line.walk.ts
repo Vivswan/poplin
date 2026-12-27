@@ -3,16 +3,7 @@
 
 import { expect } from "@playwright/test";
 
-import { arrive, FIRST_LOAD_MS, FITS_FROM, leaveBy, lines, openFold, openPanel, panel, reset, SAMPLE, SECTIONS_BUTTON, said, screenHeading, test, toSection, trash, VIEWPORTS } from "../../visit";
-
-/** The screens the walk is taken on: the widest, and the narrowest the Sites table fits. */
-const SCREENS = [
-  { width: 1440, height: 900 },
-  { width: 1024, height: 768 },
-] as const;
-
-/** A phone's screen. */
-const PHONE = { width: 390, height: 844 } as const;
+import { arrive, FIRST_LOAD_MS, leaveBy, lines, openFold, openPanel, PHONE, panel, reset, SAMPLE, SECTIONS_BUTTON, said, screenHeading, test, toSection, trash, WIDE_SCREENS } from "../../visit";
 
 /** The sample site that goes to the trash and then for good, by its title and its name. */
 const GONE = { title: "Pricing", name: "pricing" } as const;
@@ -26,7 +17,7 @@ const UNDO_STAYS_MS = 20_000;
 /** The sample site that is given a long title, and the title. */
 const SITE = { was: "Pricing", long: "Field notes of the northern team, part nine of the long winter survey and its many appendices" } as const;
 
-for (const size of SCREENS) {
+for (const size of WIDE_SCREENS) {
   test.describe(`on a screen ${size.width} px wide, a result with a button about a site with a long title`, () => {
     test.use({ viewport: size });
 
@@ -144,7 +135,7 @@ test("the Undo of an added user leaves once the user is removed by the row's men
   expect(Date.now() - begun, "how long ago the line was asked for when it was gone: under the time it leaves in by itself").toBeLessThan(UNDO_STAYS_MS);
 });
 
-for (const size of SCREENS) {
+for (const size of WIDE_SCREENS) {
   test.describe(`on a screen ${size.width} px wide, the result of a file that is not the log's last`, () => {
     test.use({ viewport: size });
 
@@ -258,7 +249,7 @@ test("a result with a button lies inside the header, at 1440 and at 1024 px", as
   const saved = lines(page).filter({ hasText: "Press Alt+T to reach Undo." });
   const header = page.locator("header").filter({ has: screenHeading(page, "Sites") });
 
-  for (const size of [VIEWPORTS[0], FITS_FROM]) {
+  for (const size of WIDE_SCREENS) {
     await page.setViewportSize(size);
 
     // The line slides into its place: its place counts once two frames read it alike.

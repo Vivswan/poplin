@@ -2,7 +2,7 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, SECTIONS_BUTTON, test } from "../../visit";
+import { arrive, PHONE, SECTIONS_BUTTON, test } from "../../visit";
 
 /** What the demo says where the product ends the browser's login: the demo has none to end. */
 const SIGNED_OUT = "Demo. Here the product ends this browser's login. The demo has no login, so nothing was ended.";
@@ -53,7 +53,7 @@ test("the email opens a menu over it with Enter, Escape closes it and leaves the
 });
 
 test.describe("on a phone", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test.use({ viewport: PHONE, hasTouch: true });
 
   // Drift: a phone keeps the side menu in a sheet. A menu that opened under the sheet, or outside the screen, would leave a phone with no way out of its login.
   test("the email in the sections opens the same menu over it, and a tap on Sign out leaves the dashboard", async ({ page }) => {

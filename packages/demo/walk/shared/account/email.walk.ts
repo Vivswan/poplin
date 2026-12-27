@@ -2,13 +2,7 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { arrive, test } from "../../visit";
-
-/** The screens the side menu is walked on: the widest, and the narrowest the Sites table fits. */
-const SCREENS = [
-  { width: 1440, height: 900 },
-  { width: 1024, height: 768 },
-] as const;
+import { arrive, PHONE, test, WIDE_SCREENS } from "../../visit";
 
 /** How a blurred email is drawn. A sharp one has no filter. */
 const BLURRED = /^blur\(/u;
@@ -23,7 +17,7 @@ function email(page: Page): Locator {
   return account(page).locator("span").first();
 }
 
-for (const size of SCREENS) {
+for (const size of WIDE_SCREENS) {
   test.describe(`on a screen ${size.width} px wide, the email at the foot of the side menu`, () => {
     test.use({ viewport: size });
 
@@ -51,7 +45,7 @@ for (const size of SCREENS) {
 }
 
 test.describe("on a phone, the email at the foot of the sections", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test.use({ viewport: PHONE, hasTouch: true });
 
   // Drift: a phone has no pointer to rest on the email: blurred with no tap that shows it, it could not be read there at all.
   test("is blurred where it rests, and sharp after a tap on it", async ({ page }) => {
