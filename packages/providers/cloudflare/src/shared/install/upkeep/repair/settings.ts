@@ -11,6 +11,7 @@ import type { Database } from "@poplin/core/src/database/database";
 import { AllowanceSpent, type SqlDriver } from "@poplin/core/src/database/driver";
 import { OWN_SCHEMA, openDatabase, readOpening } from "@poplin/core/src/database/open";
 import { SqlDatabase } from "@poplin/core/src/database/sql-database";
+import { isCancel } from "@poplin/core/src/install/installer";
 import type { SettingValues } from "@poplin/core/src/records/settings";
 import * as v from "valibot";
 import { ApiRefused, apiDriver } from "../../../database/api-driver";
@@ -34,11 +35,6 @@ export interface Records {
 
 /** What a call the records did not take is told as where it was no refusal of theirs: a statement that failed, or an answer that was not a batch's. */
 const NO_USABLE_ANSWER: Untaken = { ok: false, failure: "server", why: "the database gave no usable answer" };
-
-/** Whether an error is the run's stop, which aborted the call: a person's, which no row answers. */
-function isCancel(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
-}
 
 /**
  * What a call the records did not take is, as a value, for a reader of them: the refusal the records say, else no usable answer.

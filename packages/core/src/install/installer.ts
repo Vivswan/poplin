@@ -146,6 +146,11 @@ export interface Reach {
   readonly sleep: (milliseconds: number, why?: string) => Promise<void>;
 }
 
+/** Whether an error is the run's stop, which aborted the request: a person's, which no words of the server answer. */
+export function isCancel(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
 /** Something that stops a piece until a person acts at the provider's own pages: what it is, the line that says so, and the address to open. `right_lacking` names the right the token lacks. */
 export type Blocked =
   | { readonly what: "right_lacking"; readonly right: string; readonly words: string; readonly address: string }
