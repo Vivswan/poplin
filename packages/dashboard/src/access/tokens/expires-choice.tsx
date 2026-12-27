@@ -23,15 +23,18 @@ interface ExpiresChoiceProps {
   /** The role of the token: an admin token that never expires is told what that means. */
   readonly scope: Token["scope"];
 
+  /** `true` while no choice is taken, such as while what was chosen is on its way. */
+  readonly disabled?: boolean;
+
   /** Called with another choice. */
   readonly onChoose: (expires: Expiry) => void;
 }
 
 /** Draw when a token expires, with the button that sets another moment or never. A choice saves nothing by itself: the form around it does. */
-export function ExpiresChoice({ expires, scope, onChoose }: ExpiresChoiceProps): ReactNode {
+export function ExpiresChoice({ expires, scope, disabled = false, onChoose }: ExpiresChoiceProps): ReactNode {
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <ExpiryPicker expires={expires} spans={SPANS} daySays={DAY_SAYS} onChoose={onChoose} />
+      <ExpiryPicker expires={expires} spans={SPANS} daySays={DAY_SAYS} disabled={disabled} onChoose={onChoose} />
       {scope === "admin" && expires === "never" ? <p className="text-[13px] text-muted-foreground">{NEVER_SAYS}</p> : null}
     </div>
   );

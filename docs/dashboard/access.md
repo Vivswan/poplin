@@ -100,6 +100,7 @@ A machine's login is a token. The dashboard lists them under Access, Tokens.
 
 | In the list                    | Shows                                                                      |
 | ------------------------------ | -------------------------------------------------------------------------- |
+| Add a token, above the list    | makes a token here: name it, choose its role and when it expires, and press Add. The token is shown once, with Copy, and never again |
 | a token that works             | its name, its role as `Admin (everything)` or `Publisher (own sites only)`, when it was approved, when it expires |
 | Change expiry, in the menu of its row | sets when a token that works expires: later, sooner, or never, with the same choices as the page that approves a login |
 | Revoke, in the menu of its row | ends it at once                                                            |
@@ -107,7 +108,16 @@ A machine's login is a token. The dashboard lists them under Access, Tokens.
 
 A token that has expired is ended as a revoked one is: Change expiry is for a token that still works. Each change of an expiry is written to Activity, with what it was and what it is: a day, or never.
 
-A revoked token never logs in again, and nothing brings it back: `poplin login` makes a new one. `Logged out` is a token that `poplin logout` gave back. `Its user was removed` is a token that ended with the user who approved it. [Security](../about/security.md#hardening) says what the install stores of a token.
+A revoked token never logs in again, and nothing brings it back: `poplin login` or Add a token makes a new one. `Logged out` is a token that `poplin logout` gave back. `Its user was removed` is a token that ended with the user who approved it. [Security](../about/security.md#hardening) says what the install stores of a token.
+
+Add a token is for a machine that cannot log itself in: a build server, a script, an agent on a machine nobody sits at. The token is pasted where that machine keeps a secret, and the CLI there reads it from the environment:
+
+```text
+POPLIN_SERVER=https://poplin.example.com
+POPLIN_TOKEN=<the token, copied from the dialog>
+```
+
+A token made this way is listed, changed, and revoked like an approved one, and ends with the user who made it. For a machine you sit at, `poplin login` is the shorter way: its token never passes through a clipboard.
 
 `--publisher` is for a machine or a script that should only publish, such as a build server or a shared machine. `poplin login --publisher` saves a publisher's login: the install lets no login in with a wider role than it asked for.
 

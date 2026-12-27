@@ -1,4 +1,4 @@
-// What the Access screen does with each answer to a change of a token's expiry: what the dialog is told, and whether the list reads again.
+// What the Access screen does with each answer to a change of a token's expiry, and to a token made on the screen: what the dialog is told, and whether the list reads again.
 
 import { describe, expect, spyOn, test } from "bun:test";
 
@@ -14,8 +14,30 @@ const PASSED = { ok: false, code: "bad_argument", about: "expires", sentence: "P
 /** What the server says of a token that was revoked or ran out meanwhile. */
 const GONE = { ok: false, code: "token_gone", about: null, sentence: "That token is gone already." };
 
+/** What the server answers a token it made: the token itself, and its record. */
+const MADE = { ok: true, token: "example-token", record: { id: "00000000000000c3", scope: "publisher", note: "build server", created: 1_794_000_000_000, expires: "never" } };
+
+/** What the server refuses a name that is too long with. */
+const LONG = { ok: false, code: "bad_argument", about: "note", sentence: "Use one line of 200 characters at most." };
+
 /** What the dialog is told: nothing, which ends it, or a sentence, which it shows beside the choice it keeps. */
 type Told = "nothing" | "the server's sentence" | "a sentence of the client's own";
+
+/** Ask for a token, with every call of the client answered by `answer`; says what the dialog is told, and how often the list was read again. */
+async function added(answer: () => Response): Promise<readonly [told: unknown, reads: number]> {
+  let reads = 0;
+  const actions = accessActions(
+    () => (reads += 1),
+    () => undefined,
+  );
+  const server = spyOn(globalThis, "fetch").mockImplementation((async () => answer()) as unknown as typeof fetch);
+
+  try {
+    return [await actions.addToken({ note: "build server", scope: "publisher", expires: "never" }), reads];
+  } finally {
+    server.mockRestore();
+  }
+}
 
 /** Ask for a token to never expire, with every call of the client answered by `answer`; says what the dialog is told, and how often the list was read again. */
 async function changed(answer: () => Response): Promise<readonly [told: Told, reads: number]> {
@@ -52,5 +74,16 @@ describe("a change of a token's expiry", () => {
     ["a token that is gone ends the dialog, and the list reads again", () => Response.json(GONE, { status: 404 }), "nothing", 1],
   ] as const)("%s", async (_what, answer, told, reads) => {
     expect(await changed(answer)).toEqual([told, reads]);
+  });
+});
+
+describe("a token made on the screen", () => {
+  // Drift: a token the server made would be dropped on the way to the dialog, which alone shows it; or a refusal would lose the field it is about, and be said at the wrong one.
+  test.each([
+    ["one the server made is handed to the dialog with its record, and the list reads again", () => Response.json(MADE), { kind: "done", token: MADE.token, record: MADE.record }, 1],
+    ["a name that is too long is said with its field, and the list stays", () => Response.json(LONG, { status: 400 }), { kind: "refused", about: "note", sentence: LONG.sentence }, 0],
+    ["a failure of the server's own is said about no field", () => new Response("", { status: 500 }), { kind: "refused", about: null, sentence: expect.any(String) }, 0],
+  ] as const)("%s", async (_what, answer, told, reads) => {
+    expect(await added(answer)).toEqual([told, reads]);
   });
 });

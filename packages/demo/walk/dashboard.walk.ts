@@ -1172,6 +1172,27 @@ for (const viewport of SMALL_PHONES) {
   });
 }
 
+test.describe("on a phone lying on its side, in the dialog that adds a token", () => {
+  test.use({ viewport: SMALL_PHONES[0] });
+
+  // Drift: the dialog would stand taller than the screen again with no way to scroll it, and Add, its last control, would lie under the edge, out of reach.
+  test("Add, the last control of the dialog, can be reached and pressed, by scrolling where the dialog is too tall", async ({ page }) => {
+    await arrive(page);
+    await toSection(page, "Access");
+    await page.getByRole("tab", { name: "Tokens", exact: true }).click();
+    await page.getByRole("button", { name: "Add a token", exact: true }).click();
+    const adding = page.getByRole("dialog", { name: "Add a token", exact: true });
+    await adding.getByRole("textbox", { name: "Name", exact: true }).fill("build server");
+    const add = adding.getByRole("button", { name: "Add", exact: true });
+
+    await add.scrollIntoViewIfNeeded();
+    await expect(add).toBeInViewport({ ratio: 1 });
+    await add.click();
+    await expect(page.getByRole("dialog", { name: "Token added", exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Token", exact: true })).toHaveValue(/^poplin_/u);
+  });
+});
+
 test.describe("on a phone, in a question", () => {
   test.use({ viewport: PHONE });
 
@@ -1249,11 +1270,16 @@ test("after a change the focus is where the next key is of use: the panel's head
   await pressEscape(page);
   await expect(panel(page).getByRole("button", { name: "Public", exact: true })).toBeFocused();
 
-  // A dialog opened by a key puts the focus on its Copy button, whose hint then shows: one Escape still closes the dialog.
+  // A dialog opened by a key starts at its first field, and Tab walks its controls in the order they stand: the role, the expiry, the command's Copy, Cancel. Add is off until a name is typed, so Tab passes it. One Escape closes the dialog.
   await toSection(page, "Access");
   await page.getByRole("tab", { name: "Tokens", exact: true }).click();
   await page.getByRole("button", { name: "Add a token", exact: true }).press("Enter");
-  await expect(page.getByRole("button", { name: "Copy the command", exact: true })).toBeFocused();
+  const adding = page.getByRole("dialog", { name: "Add a token", exact: true });
+  await expect(adding.getByRole("textbox", { name: "Name", exact: true })).toBeFocused();
+  for (const control of ["Publisher", "Change when it expires", "Copy the command", "Cancel"]) {
+    await page.keyboard.press("Tab");
+    await expect(adding.getByRole("button", { name: control, exact: true })).toBeFocused();
+  }
   await pressEscape(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 

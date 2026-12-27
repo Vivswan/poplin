@@ -97,6 +97,7 @@ const ABOUT_REFUSALS: Readonly<Record<string, Readonly<Record<string, string>>>>
     cursor: "This list is out of date. Load the page again.",
     expires: "Pick a day that is still ahead.",
     title: "Use one line of 200 characters at most.",
+    note: "Use one line of 200 characters at most.",
     default_expires: SPAN_RANGE,
     default_search_engines: "Use on or off.",
     versions_kept: COUNT_RANGE,

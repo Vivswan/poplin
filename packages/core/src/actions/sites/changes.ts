@@ -33,8 +33,8 @@ export const MAX_PAGE_TITLE_LENGTH = 200;
 /** A high surrogate at the end of a text: a cut that leaves one has cut a surrogate pair in two. */
 const HIGH_SURROGATE_AT_END = /[\uD800-\uDBFF]$/;
 
-/** What every title holds to: one line. */
-const ONE_LINE = v.check((title: string) => !LINE_BREAKER.test(title), "a title holds no control character and no line break");
+/** What every title holds to, and a token's note: one line. */
+export const ONE_LINE = v.check((text: string) => !LINE_BREAKER.test(text), "a title holds no control character and no line break");
 
 /** A title as a caller types it. */
 export const TITLE_TEXT = v.pipe(v.string(), v.maxLength(MAX_TITLE_LENGTH), ONE_LINE);

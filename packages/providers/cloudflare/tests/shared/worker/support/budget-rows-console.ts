@@ -440,6 +440,19 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
   },
   {
     group,
+    name: "Access screen: add a token",
+    route: "POST /data/tokens/add",
+    // One token and one audit entry.
+    arrange: async (stage) => {
+      const session = await sessionOf(stage);
+
+      return (measured) => post(measured, "/data/tokens/add", { note: "build server", scope: "publisher", expires: "90d" }, session);
+    },
+    status: 200,
+    budget: { queries: 2, reads: 0, writes: 0 },
+  },
+  {
+    group,
     name: "Access screen: remove a token",
     route: "POST /data/tokens/:token/remove",
     // One token and one audit entry.

@@ -1,6 +1,7 @@
-// The Tokens tab: what a waiting row and an allowed row each let a person do, and where a waiting login is still listed with no token beside it.
+// The Tokens tab: what a waiting row and an allowed row each let a person do, where a waiting login is still listed with no token beside it, and what Add a token opens.
 
 import { clearPage, type Within } from "../../lib/support/page";
+import { drawAt } from "../../lib/support/router";
 
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
@@ -8,6 +9,7 @@ import type { ReactNode } from "react";
 
 import type { AccessActions } from "@/access/access-actions";
 import type { Ended, Token, Waiting, WaitingLogin } from "@/access/access-queries";
+import { TOKENS_PATH } from "@/access/access-values";
 import { TokensTab } from "@/access/tokens/tokens-tab";
 import { dayIn } from "@/lib/timezone";
 
@@ -23,15 +25,21 @@ const ENDED = { tokens: [{ id: "00000000000000a1", scope: "publisher", note: "ol
 /** The order of a list nobody sorted. */
 const UNSORTED = { key: "allowed", descending: true };
 
-/** What the tab asked for: the logins it opened the review of, and the tokens it removed. */
-const asked: { reviewed: string[]; removed: string[] } = { reviewed: [], removed: [] };
+/** What the tab asked for: the logins it opened the review of, the tokens it removed, and how many it made. */
+const asked: { reviewed: string[]; removed: string[]; added: number } = { reviewed: [], removed: [], added: 0 };
 
-/** The changes of the screen, of which the tab removes a token. */
+/** The changes of the screen, of which the tab removes a token, and its dialog makes one. */
 const ACTIONS = {
   removeToken: async (token: Token) => {
     asked.removed.push(token.id);
   },
+  addToken: async () => {
+    asked.added += 1;
+
+    return { kind: "done", token: "example-token", record: { ...TOKEN, note: "build server" } };
+  },
   copyCommand: async () => undefined,
+  copyToken: async () => undefined,
 } as unknown as AccessActions;
 
 /** Draw the tab over what the server listed. */
@@ -65,11 +73,14 @@ function row(name: string): Within {
 
 afterEach(() => {
   cleanup();
-  asked.reviewed = [];
-  asked.removed = [];
+  Object.assign(asked, { reviewed: [], removed: [], added: 0 });
 });
 
-afterAll(clearPage);
+afterAll(async () => {
+  // What the last test drew is taken down a moment after it ends: the page stays until then.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await clearPage();
+});
 
 describe("the rows of the tokens", () => {
   // Drift: a waiting login would be offered Remove, which names a token it does not have, or a token a review that no longer exists.
@@ -159,5 +170,44 @@ describe("the removed tokens under the list", () => {
     render(<Tab tokens={tokens} waits={waits} ended={ended} />);
 
     expect(within(document.body).queryAllByRole("button", { name: /^Revoked tokens/ }).length > 0).toBe(offered);
+  });
+});
+
+describe("the button that adds a token", () => {
+  // Drift: the button would open nothing, or the dialog would lack the command for a machine a person sits at, which stood behind the button before; and the command's Copy, which stands inside the form now, would submit it and make a token.
+  test("Add a token opens the dialog that makes one, with Add off until a name is typed and the login command at its foot, whose Copy makes no token", async () => {
+    // The dialog holds a move of the console's router while a token is on its way: it is drawn inside one.
+    await drawAt(TOKENS_PATH, <Tab />);
+    await act(async () => fireEvent.click(within(document.body).getByRole("button", { name: "Add a token" })));
+    const dialog = within(await within(document.body).findByRole("dialog", { name: "Add a token" }));
+    const off = dialog.getByRole("button", { name: "Add" }).hasAttribute("disabled");
+    fireEvent.change(dialog.getByRole("textbox", { name: "Name" }), { target: { value: "build server" } });
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: "Copy the command" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect([off, asked.added, within(document.body).queryAllByRole("dialog", { name: "Add a token" }).length]).toEqual([true, 0, 1]);
+  });
+
+  // Drift: a dialog opened again would show the token made in the opening before, which was shown once already: the first opening's key would be the second's too.
+  test("a token made, Done pressed, and Add a token pressed again opens a blank dialog, with no token of the opening before", async () => {
+    await drawAt(TOKENS_PATH, <Tab />);
+    const open = async (): Promise<Within> => {
+      await act(async () => fireEvent.click(within(document.body).getByRole("button", { name: "Add a token" })));
+
+      return within(await within(document.body).findByRole("dialog", { name: /^(Add a token|Token added)$/ }));
+    };
+    const first = await open();
+    fireEvent.change(first.getByRole("textbox", { name: "Name" }), { target: { value: "build server" } });
+    await act(async () => {
+      fireEvent.click(first.getByRole("button", { name: "Add" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const made = within(document.body).queryAllByRole("dialog", { name: "Token added" }).length;
+    await act(async () => fireEvent.click(within(document.body).getByRole("button", { name: "Done" })));
+    const second = await open();
+
+    expect([made, within(document.body).queryAllByRole("dialog", { name: "Token added" }).length, (second.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value]).toEqual([1, 0, ""]);
   });
 });

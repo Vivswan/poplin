@@ -153,3 +153,27 @@ describe("changeTokenExpiry", () => {
     expect((await world.audit()).filter((action) => action === "token_expiry_changed").length).toBe(3);
   });
 });
+
+describe("a token issued with an expiry", () => {
+  // Drift: a chosen expiry would be dropped for the role's default, a passed moment would be stored as the day a token ends, a token would be let to choose what a person alone may, or a long note, or one of two lines, would be stored whole.
+  test.each([
+    ["a moment ahead is kept", "person", { scope: "publisher", note: "ci", expires: new Date(NOW + 7 * DAY).toISOString() }, NOW + 7 * DAY],
+    ["a span is counted from now", "person", { scope: "publisher", note: "ci", expires: "90d" }, NOW + 90 * DAY],
+    ["never is kept for an admin token", "person", { scope: "admin", note: "laptop", expires: "never" }, "never"],
+    ["left out, an admin token lasts its 30 days", "person", { scope: "admin", note: "laptop" }, NOW + 30 * DAY],
+    ["left out, a publisher token lasts until it is revoked", "person", { scope: "publisher", note: "ci" }, "never"],
+    ["an admin token shortens the life of the publisher token it issues", "token", { scope: "publisher", note: "ci", expires: "7d" }, NOW + 7 * DAY],
+    ["an admin token gets no admin token, an expiry or not", "token", { scope: "admin", note: "laptop", expires: "7d" }, { ok: false, code: "not_allowed" }],
+    ["a passed moment is refused about expires", "person", { scope: "publisher", note: "ci", expires: new Date(NOW).toISOString() }, { ok: false, code: "bad_argument", about: "expires" }],
+    ["a note over 200 characters is refused about note", "person", { scope: "publisher", note: "x".repeat(201) }, { ok: false, code: "bad_argument", about: "note" }],
+    ["a note of two lines is refused about note", "person", { scope: "publisher", note: "build\nserver" }, { ok: false, code: "bad_argument", about: "note" }],
+    ["a note with a line separator, U+2028, is refused about note", "person", { scope: "publisher", note: "build\u2028server" }, { ok: false, code: "bad_argument", about: "note" }],
+  ] as const)("%s", async (_case, who, request, expected) => {
+    const world = await makeWorld();
+    const own = await issueToken(world.install, ADMIN, { scope: "admin", note: "the API's token" });
+    const actor: Actor = who === "person" || !own.ok ? ADMIN : { scope: "admin", holder: own.record.id };
+    const issued = await issueToken(world.install, actor, request);
+
+    expect(issued.ok ? issued.record.expires : issued).toEqual(expected);
+  });
+});

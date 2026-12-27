@@ -352,3 +352,34 @@ describe("the tokens", () => {
     ]);
   });
 });
+
+describe("a token made on the screen", () => {
+  // Drift: the token's value would be listed, or answered without the record the list shows; a passed moment or a long name would be taken; or the token would leave no audit entry.
+  test("is answered once with its record and listed after without its value; a passed moment and a long name are refused at their field; it is one audit entry", async () => {
+    const opened = await openConsole();
+    const entries = async (): Promise<number> => {
+      const listed = await listAudit(opened.base.install, { scope: "admin", holder: opened.base.owner });
+
+      return listed.ok ? listed.entries.length : -1;
+    };
+    const before = await entries();
+    const now = opened.base.clock.now;
+    const made = await read(await opened.change("/data/tokens/add", { note: "build server", scope: "publisher", expires: new Date(now + 90 * DAY_MS).toISOString() }));
+    const listed = await read(await opened.get("/data/tokens"));
+    const passed = await read(await opened.change("/data/tokens/add", { note: "build server", scope: "publisher", expires: new Date(now).toISOString() }));
+    const long = await read(await opened.change("/data/tokens/add", { note: "x".repeat(201), scope: "publisher" }));
+    const record = made.record as Answer;
+
+    expect([typeof made.token, record, (listed.tokens as readonly Answer[]).map((token) => token.id), JSON.stringify(listed).includes(String(made.token))]).toEqual([
+      "string",
+      { id: expect.any(String), scope: "publisher", note: "build server", created: now, expires: now + 90 * DAY_MS },
+      [record.id],
+      false,
+    ]);
+    expect([[passed.about, passed.sentence], [long.about, long.sentence], (await entries()) - before]).toEqual([
+      ["expires", "Pick a day that is still ahead."],
+      ["note", "Use one line of 200 characters at most."],
+      1,
+    ]);
+  });
+});

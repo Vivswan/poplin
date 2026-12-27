@@ -15,7 +15,7 @@ const LEAVE = {
 } as const;
 
 /** Say whether a move leaves the screen. A move to another query of the same screen does not. */
-function leaves({ current, next }: { readonly current: { readonly pathname: string }; readonly next: { readonly pathname: string } }): boolean {
+export function leaves({ current, next }: { readonly current: { readonly pathname: string }; readonly next: { readonly pathname: string } }): boolean {
   return current.pathname !== next.pathname;
 }
 

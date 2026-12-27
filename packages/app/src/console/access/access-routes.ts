@@ -6,6 +6,7 @@
 //   GET  /people                   the emails that can log in, which one asks, and how many tokens that work each is behind
 //   POST /people/add, /remove      one email in, or out with every token that user allowed, in one step each; the users are then carried to the provider's list, and `note` is the sentence of a change that did not reach it
 //   GET  /tokens                   every token that works, never its value; ?sort= with ?dir=; and the newest that ended
+//   POST /tokens/add               a token made on the screen, with its name, its role, and when it expires; its value is answered this once, and its record is listed with the rest
 //   POST /tokens/<id>/remove       the token stops working, and is listed among the ended ones
 //   POST /tokens/<id>/expiry       a token that works expires later, sooner, or never
 
@@ -13,7 +14,7 @@ import { vValidator } from "@hono/valibot-validator";
 import { decideLogin, listLogins, showLogin } from "@poplin/core/src/actions/access/computer-logins";
 import { readConfig } from "@poplin/core/src/actions/install/config";
 import { addLogin, removeLogin } from "@poplin/core/src/actions/access/logins";
-import { changeTokenExpiry, countUserTokens, listTokenStates, revokeToken } from "@poplin/core/src/actions/access/manage-tokens";
+import { changeTokenExpiry, countUserTokens, issueToken, listTokenStates, revokeToken } from "@poplin/core/src/actions/access/manage-tokens";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import * as v from "valibot";
 
@@ -49,6 +50,9 @@ const DECISION = v.variant("allow", [
 
 /** When a token is to expire from now on: `never`, or a moment that is still ahead. */
 const EXPIRY = v.object({ expires: v.string() });
+
+/** What a token made on the screen carries: its name, its role, and `expires`, when it stops working, `never` or a moment; left out, the token lasts as long as one of that role does when nobody chose. */
+const NEW_TOKEN = v.object({ note: v.string(), scope: v.picklist(["publisher", "admin"]), expires: v.optional(v.string()) });
 
 /** What a change of the users says in a console that carries none of them to the provider and has a Domain screen: a repair there carries them. */
 const NEXT_REPAIR = "Next, open Domain and press Repair.";
@@ -151,6 +155,12 @@ export const accessRoutes = new Hono<Shared>()
     if (!listed.ok) return refused(context, listed);
 
     return context.json({ ok: true as const, tokens: sortedTokens(listed.tokens, sort, dir === "desc"), ended: listed.ended, more: listed.more });
+  })
+  .post("/tokens/add", vValidator("json", NEW_TOKEN, refuseInvalid), async (context) => {
+    const { install, actor } = context.get("asker");
+    const issued = await issueToken(install, actor, context.req.valid("json"));
+
+    return issued.ok ? context.json({ ok: true as const, token: issued.token, record: issued.record }) : refused(context, issued);
   })
   .post("/tokens/:token/remove", vValidator("param", ONE_TOKEN, refuseInvalid), vValidator("json", NOTHING, refuseInvalid), async (context) => {
     const { install, actor } = context.get("asker");
