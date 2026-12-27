@@ -10,7 +10,7 @@
 // A folder with an object named in a way no store of poplin's reads is refused: an install beside it would fail its every sweep. The look walks a folder that holds anything to its end for one; the probe reads its first key.
 // The bucket's own words are never passed on: an error of the S3 API quotes the request, the key's id among them. Each failure is told in fixed words, by its status.
 
-import { AFTER_STOP_MS, isCancel, type Reach } from "@poplin/core/src/install/installer";
+import { AFTER_STOP_MS, isStopError, type Reach } from "@poplin/core/src/install/installer";
 import type { UploadId } from "@poplin/core/src/records/upload";
 import { withPrefix } from "@poplin/core/src/storage/prefixed";
 import { S3Store } from "@poplin/core/src/storage/s3/store";
@@ -156,7 +156,7 @@ async function readBack(store: ObjectStore, object: ObjectKey): Promise<Probed |
   try {
     return (await store.head(object)).kind === "found" ? undefined : { ok: false, why: WORDS.other };
   } catch (error) {
-    if (isCancel(error)) throw error;
+    if (isStopError(error)) throw error;
 
     const why = wordsOf(error);
 
@@ -228,7 +228,7 @@ async function removed(store: ObjectStore, object: ObjectKey, wrote: "possible" 
  * Probe a bucket of the person's own.
  *
  * @param mode - `plan` reads whether the bucket answers and writes nothing; `apply` also tries the three signed writes, and removes what they wrote
- * @throws the run's stop, once what the probe wrote is removed, a stop during that removal included: a cancel ends the run as a cancel, not as a failure of the bucket. One whose cleanup failed ends on the
+ * @throws the run's stop, once what the probe wrote is removed, a stop during that removal included: a stop ends the run as a stop, not as a failure of the bucket. One whose cleanup failed ends on the
  *   bucket's failure instead, which names the object left, since that is what the person must learn
  */
 export async function probeOwnBucket(bucket: NamedBucket, key: StorageKey, reach: Reach, mode: Mode): Promise<Probed> {
@@ -238,7 +238,7 @@ export async function probeOwnBucket(bucket: NamedBucket, key: StorageKey, reach
   try {
     page = await store.list({ prefix: "", limit: 1 });
   } catch (error) {
-    if (isCancel(error)) throw error;
+    if (isStopError(error)) throw error;
 
     return { ok: false, why: wordsOf(error) };
   }
@@ -251,21 +251,21 @@ export async function probeOwnBucket(bucket: NamedBucket, key: StorageKey, reach
 
   const object = probeKey();
   const writes: Writes = { wrote: "none" };
-  let ended: Probed | { readonly cancelled: unknown };
+  let ended: Probed | { readonly stopped: unknown };
 
   try {
     ended = await triedDirect(bucket, key, reach, object, store, writes);
   } catch (error) {
-    ended = isCancel(error) ? { cancelled: error } : { ok: false, why: wordsOf(error) };
+    ended = isStopError(error) ? { stopped: error } : { ok: false, why: wordsOf(error) };
   }
 
-  // What the probe wrote is removed whatever ended its writes, a cancel included: the cleanup's request is its own, which the stop does not abort.
+  // What the probe wrote is removed whatever ended its writes, a stop included: the cleanup's request is its own, which the stop does not abort.
   const left = writes.wrote === "none" ? undefined : await removed(cleanupStoreOf(bucket, key, reach), object, writes.wrote);
   if (left !== undefined) return left;
 
-  if ("cancelled" in ended) throw ended.cancelled;
+  if ("stopped" in ended) throw ended.stopped;
 
-  // A stop during the cleanup itself is a stop all the same: the run ends as a cancel, not with a bucket that answered.
+  // A stop during the cleanup itself is a stop all the same: the run ends as a stop, not with a bucket that answered.
   reach.stopped.throwIfAborted();
 
   return ended;
@@ -276,7 +276,7 @@ export async function probeOwnBucket(bucket: NamedBucket, key: StorageKey, reach
  * A folder that holds anything is read to its end, since a person may say to take it: an object named in a way no store of poplin's reads refuses it wherever under it it stands.
  *
  * @returns the folder empty or held; foreign, with the key of the object no store of poplin's reads; or unread with why, which stops the look: an unread folder is not an empty one
- * @throws the run's stop: a cancel ends the run as a cancel, not as a folder unread
+ * @throws the run's stop: a stop ends the run as a stop, not as a folder unread
  */
 export async function folderOf(bucket: NamedBucket, key: StorageKey, reach: Reach): Promise<Folder> {
   const store = storeOf(bucket, key, reach);
@@ -292,7 +292,7 @@ export async function folderOf(bucket: NamedBucket, key: StorageKey, reach: Reac
 
     return foreign === undefined ? { kind: "held" } : { kind: "foreign", key: underFolder(bucket, foreign) };
   } catch (error) {
-    if (isCancel(error)) throw error;
+    if (isStopError(error)) throw error;
 
     return { kind: "unread", why: wordsOf(error) };
   }

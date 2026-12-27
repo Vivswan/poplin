@@ -4,7 +4,7 @@
 
 import { homepage } from "../../../../../../cli/package.json";
 import { textUpTo } from "@poplin/core/src/api/text-up-to";
-import { isCancel } from "@poplin/core/src/install/installer";
+import { isStopError } from "@poplin/core/src/install/installer";
 import { publishedPins, type ReleasePins } from "@poplin/core/src/records/release";
 
 /** The repository the releases are made in. */
@@ -46,7 +46,7 @@ async function readPins(reach: Reach): Promise<ReleasePins | undefined> {
 
     return text === undefined ? undefined : publishedPins(text);
   } catch (error) {
-    if (isCancel(error)) throw error;
+    if (isStopError(error)) throw error;
 
     return undefined;
   }

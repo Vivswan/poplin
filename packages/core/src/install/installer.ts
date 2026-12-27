@@ -147,7 +147,7 @@ export interface Reach {
 }
 
 /** Whether an error is the run's stop, which aborted the request: a person's, which no words of the server answer. */
-export function isCancel(error: unknown): boolean {
+export function isStopError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
