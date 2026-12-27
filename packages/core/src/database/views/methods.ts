@@ -6,11 +6,11 @@ import { alias } from "drizzle-orm/sqlite-core";
 import { type CountedViews, daysUpTo, MOST_SITES_COMPARED, type SiteViews, viewDays, weeksUpTo } from "../../records/views";
 import type { SiteId } from "../../sites/ids";
 import { AuditMethods } from "../audit/methods";
-import type { CountedRequests, DayUse, RequestCounts, RowsUsed } from "../database";
 import { readBatch, type Statement } from "../driver";
 import { MOST_SITES_ASKED, requireCount, requireDay } from "../methods";
 import { requestCounts } from "../schema";
 import { BUILD, bare, built, written } from "../statements";
+import type { CountedRequests, DayUse, RequestCounts, RowsUsed, ViewDatabase } from "./database";
 import { ALL_SITES, dailyViewsAsked, dailyViewsIn, requestsIn, requestsOf, weeklyViewsAsked, weeklyViewsIn } from "./statements";
 
 /** The `request_counts` table as `c`, joined to the days and the sites a read of views names. */
@@ -35,7 +35,7 @@ function addRequests(counted: { readonly day: string; readonly site: string; rea
 }
 
 /** The methods over the day's request counts and the views of sites. */
-export class ViewMethods extends AuditMethods {
+export class ViewMethods extends AuditMethods implements ViewDatabase {
   async addRequests(counted: CountedRequests): Promise<RequestCounts> {
     requireDay(counted.day);
     if (!Number.isSafeInteger(counted.requests) || counted.requests < 1) throw new RangeError(`requests are counted in whole numbers from 1, not ${counted.requests}`);

@@ -3,7 +3,8 @@
 // A new visitor key therefore restarts every visitor's minute.
 
 import { type Logins, parseLogins } from "@poplin/core/src/auth/logins";
-import type { Database, SettingsAndKey } from "@poplin/core/src/database/database";
+import type { Database } from "@poplin/core/src/database/database";
+import type { SettingsAndKey } from "@poplin/core/src/database/logins/database";
 import type { SettingValues } from "@poplin/core/src/records/settings";
 
 /** How long a site request trusts the settings and the users an instance read. */

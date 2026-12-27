@@ -2,7 +2,8 @@
 
 import { describe, expect, test } from "bun:test";
 
-import type { Database, NewSite, Signed, SitesPage, SitesQuery } from "../../../src/database/database";
+import type { Database, Signed } from "../../../src/database/database";
+import type { NewSite, SitesPage, SitesQuery } from "../../../src/database/sites/database";
 import type { PublicName, SiteName } from "../../../src/names/names";
 import { mintSiteFolder, type Site } from "../../../src/records/site";
 import type { SiteId } from "../../../src/sites/ids";

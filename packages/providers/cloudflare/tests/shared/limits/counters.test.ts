@@ -1,6 +1,5 @@
 import { reset } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import type { CountedRequests, RequestCounts, RowsUsed } from "@poplin/core/src/database/database";
 import { openDatabase } from "@poplin/core/src/database/open";
 import type { SiteId } from "@poplin/core/src/sites/ids";
 import fc from "fast-check";
@@ -8,6 +7,7 @@ import { describe, expect, test } from "vitest";
 
 import { checkSiteLimits, countRequest, takeVisitorMinute } from "@poplin/app/src/limits/limits";
 import { type VisitorKey, visitorKey } from "@poplin/app/src/limits/visitor-key";
+import type { CountedRequests, RequestCounts, RowsUsed } from "@poplin/core/src/database/views/database";
 import type { R2Bindings } from "../worker/support/call-tally";
 import { clientAddress } from "../../../src/shared/limits/client-address";
 import { CloudflareCounters } from "../../../src/shared/limits/counters";

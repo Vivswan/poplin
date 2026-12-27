@@ -3,7 +3,7 @@
 import * as v from "valibot";
 
 import type { Actor } from "../../auth/scopes";
-import { AUDIT_WINDOW, type AuditFound, type AuditSearch, type NamedAuditEntry, type NamedAuditFound } from "../../database/database";
+import { AUDIT_WINDOW, type AuditFound, type AuditSearch, type NamedAuditEntry, type NamedAuditFound } from "../../database/audit/database";
 import { AUDIT_KINDS, type AuditEntry, actionsOf } from "../../records/audit";
 import { POSITIVE, SITE_ID } from "../../records/fields";
 import { type Install, type Refused, refuse } from "../records";

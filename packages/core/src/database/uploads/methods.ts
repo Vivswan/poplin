@@ -7,11 +7,12 @@ import type { PublicName } from "../../names/names";
 import { NEW_SITE, SITE_DETAILS, type Site, type SiteAccess, siteToRow } from "../../records/site";
 import { type ManifestFile, type Upload, type UploadId, uploadFromRow } from "../../records/upload";
 import type { VersionContents } from "../../records/version-contents";
-import type { Database, Done, MadeWith, NewSite, NewUpload, Published, Refused, Signed, SiteDetails, UploadedVersion, UploadRoom, UploadSize, UploadsPage } from "../database";
+import type { Done, Refused, Signed } from "../database";
 import { readBatch, type Statement, type StatementResult } from "../driver";
 import { settingsIn } from "../logins/statements";
 import { changed, MINT_ATTEMPTS, requireCount, requireDay, requirePage } from "../methods";
 import { audit, declaredFiles, settings, sites, uploads, versions } from "../schema";
+import type { NewSite, SiteDetails } from "../sites/database";
 import { SiteMethods } from "../sites/methods";
 import { contentsValues, versionsWithContents } from "../sites/served";
 import {
@@ -33,6 +34,7 @@ import {
   VERSION_COLUMNS,
 } from "../sites/statements";
 import { AUDIT_COLUMNS, BUILD, bare, built, CHANGED, insertFrom, ONE, written } from "../statements";
+import type { MadeWith, NewUpload, Published, UploadDatabase, UploadedVersion, UploadRoom, UploadSize, UploadsPage } from "./database";
 import { filesUnderKeys, fileUnderKey, MANIFEST_KEY, manifestFromText, manifestKey, manifestToText } from "./manifest";
 import {
   A_VERSION,
@@ -58,7 +60,7 @@ const KEYS_PER_LIST = 32;
 const NO_BOUND = Number.MAX_SAFE_INTEGER;
 
 /** The methods over uploads. */
-export class UploadMethods extends SiteMethods {
+export class UploadMethods extends SiteMethods implements UploadDatabase {
   async importUploadAsSite(id: UploadId, site: Site, signed: Signed, contents: ReadonlyMap<number, VersionContents> = new Map()): Promise<Done | Refused<"id_taken" | "folder_taken" | "name_taken" | "not_pending">> {
     const row = siteToRow(site);
     const nextVersion = Math.max(...row.versions.map((version) => version.number)) + 1;
@@ -115,7 +117,7 @@ export class UploadMethods extends SiteMethods {
     return { kind: "name_taken" };
   }
 
-  async addUpload(upload: NewUpload, room: UploadRoom): ReturnType<Database["addUpload"]> {
+  async addUpload(upload: NewUpload, room: UploadRoom): ReturnType<UploadDatabase["addUpload"]> {
     requireDay(room.day);
     const manifest = manifestToText(upload.manifest);
     const bytes = upload.manifest.reduce((sum, file) => sum + file.size, 0);
@@ -139,7 +141,7 @@ export class UploadMethods extends SiteMethods {
     return changed(inserted) ? { kind: "done" } : this.#firstFull(before, checked, room, "writes_full");
   }
 
-  async measureUpload(sized: UploadSize, room: UploadRoom): ReturnType<Database["addUpload"]> {
+  async measureUpload(sized: UploadSize, room: UploadRoom): ReturnType<UploadDatabase["addUpload"]> {
     requireDay(room.day);
     const [before] = await readBatch(this.driver, [written(fragment`SELECT ${roomOf(sized, room).reading}`)]);
 
@@ -330,7 +332,7 @@ export class UploadMethods extends SiteMethods {
   }
 
   /** The first bound of its room an upload does not fit, from the reading taken before it; the day's bounds are read last. One that fits them all comes to `otherwise`: `writes_full` when the database did not record it, `done` when it was only measured. */
-  async #firstFull(before: StatementResult | undefined, sized: UploadSize, room: UploadRoom, otherwise: "writes_full" | "done"): ReturnType<Database["addUpload"]> {
+  async #firstFull(before: StatementResult | undefined, sized: UploadSize, room: UploadRoom, otherwise: "writes_full" | "done"): ReturnType<UploadDatabase["addUpload"]> {
     const measured = before?.rows[0];
     if (Number(measured?.own) >= room.own) return { kind: "own_full" };
 

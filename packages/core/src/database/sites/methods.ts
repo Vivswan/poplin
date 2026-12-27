@@ -10,13 +10,18 @@ import { SITE_DETAILS, SITE_FOLDER, type Site, type SiteAccess, type SiteFolder,
 import { type Totals, totalsFromRow } from "../../records/sizes";
 import { dayOf, daysUpTo, KEPT_DAYS } from "../../records/views";
 import type { SiteId } from "../../sites/ids";
+import type { Done, Refused, Signed, Unchanged } from "../database";
+import { readBatch, type Statement, type StatementResult } from "../driver";
+import { READ_SETTINGS, READ_VISITOR_KEY, settingsIn, visitorKeyIn } from "../logins/statements";
+import { changed, MAX_PAGE, Methods, MINT_ATTEMPTS, MOST_SITES_ASKED, requireDay, requirePage } from "../methods";
+import { audit, earlierIds, leftovers, requestCounts, sites, totals } from "../schema";
+import { AUDIT_COLUMNS, BUILD, built, CHANGED, insertFrom, written } from "../statements";
+import { ALL_SITES, requestsIn, requestsOf, sumsMoved } from "../views/statements";
 import type {
   Address,
-  Done,
   DueSites,
   ExportPage,
   LeftoversPage,
-  Refused,
   Reserved,
   ServedAlso,
   ServedLookup,
@@ -24,7 +29,7 @@ import type {
   SettingsAndSite,
   ShownSite,
   ShownSitesPage,
-  Signed,
+  SiteDatabase,
   SiteDetails,
   SiteNamed,
   SiteNow,
@@ -32,14 +37,7 @@ import type {
   SitesQuery,
   SitesShown,
   Taken,
-  Unchanged,
-} from "../database";
-import { readBatch, type Statement, type StatementResult } from "../driver";
-import { READ_SETTINGS, READ_VISITOR_KEY, settingsIn, visitorKeyIn } from "../logins/statements";
-import { changed, MAX_PAGE, Methods, MINT_ATTEMPTS, MOST_SITES_ASKED, requireDay, requirePage } from "../methods";
-import { audit, earlierIds, leftovers, requestCounts, sites, totals } from "../schema";
-import { AUDIT_COLUMNS, BUILD, built, CHANGED, insertFrom, written } from "../statements";
-import { ALL_SITES, requestsIn, requestsOf, sumsMoved } from "../views/statements";
+} from "./database";
 import { servedIn } from "./served";
 import {
   auditOfSite,
@@ -112,7 +110,7 @@ function accessLeft(after: StatementResult | undefined, access: SiteAccess): Unc
 }
 
 /** The methods over sites. */
-export class SiteMethods extends Methods {
+export class SiteMethods extends Methods implements SiteDatabase {
   async getSite(id: SiteId): Promise<Site | undefined> {
     const [found] = await this.driver.batch([siteById(id)]);
 

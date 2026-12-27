@@ -12,8 +12,8 @@
 // A refused request is still a request the install answered: the limits keep visitors and sites fair to each other, they do not save the host's own daily quota.
 // A counter that cannot answer lets the request through: a site keeps working when its counters do not.
 
-import type { RequestCounts } from "@poplin/core/src/database/database";
 import { secondsToNextDay } from "@poplin/core/src/database/driver";
+import type { RequestCounts } from "@poplin/core/src/database/views/database";
 import type { SettingValues } from "@poplin/core/src/records/settings";
 import { dayOf } from "@poplin/core/src/records/views";
 import type { SiteId } from "@poplin/core/src/sites/ids";

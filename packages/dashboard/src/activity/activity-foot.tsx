@@ -1,7 +1,6 @@
 // The foot of the Activity list: the ways to the pages around the one shown, how many entries a page holds, and which entries the page shows of how many. Under them, where a narrowed page stopped looking, the way to look further.
 // The words of which entries are shown stand a second time over the list, where they are in sight before the last row is.
 
-import { AUDIT_WINDOW } from "@poplin/core/src/database/database";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 
@@ -13,6 +12,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { showCount } from "@/lib/sites";
 import { PAGE_WAY, useShownPlace } from "@/shared/pages";
+import { AUDIT_WINDOW } from "@poplin/core/src/database/audit/database";
 
 /** The sizes of a page, as the select names them. */
 const SIZES = PAGE_SIZES.map((value) => ({ value, label: `${value} per page` }));

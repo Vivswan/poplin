@@ -2,7 +2,8 @@
 
 import * as v from "valibot";
 
-import type { Database, Signed, SiteDetails } from "../../database/database";
+import type { Database, Signed } from "../../database/database";
+import type { SiteDetails } from "../../database/sites/database";
 import { parsePublicName, parseSiteName, type ReservedNames, type SiteName } from "../../names/names";
 import { MOST_DAYS, type SettingValues, spanSeconds } from "../../records/settings";
 import type { Site, SiteAccess } from "../../records/site";

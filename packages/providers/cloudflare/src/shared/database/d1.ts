@@ -5,8 +5,8 @@
 // D1 also says with every answer how large the database is after the statement, in bytes: the driver keeps the last size it was told.
 // Only the day that is running is held: what is left of a day when the next one begins is dropped, and so are the rows of a batch that was sent on one day and answered on the next. No day is given the rows of another.
 
-import type { RowsUsed } from "@poplin/core/src/database/database";
 import type { SqlDriver, Statement, StatementResult } from "@poplin/core/src/database/driver";
+import type { RowsUsed } from "@poplin/core/src/database/views/database";
 import { HOST_QUERY_BUDGET } from "@poplin/core/src/records/call-budget";
 import { dayOf } from "@poplin/core/src/records/views";
 import { allowanceSpent } from "./allowance";

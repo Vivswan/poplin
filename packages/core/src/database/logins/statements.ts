@@ -11,10 +11,11 @@ import { computerLoginFromRow } from "../../records/computer-login";
 import { TOKEN_ID } from "../../records/fields";
 import { visitorKeyFromRow } from "../../records/secret";
 import { SETTING_VALUES, type SettingValues } from "../../records/settings";
-import type { LoginDecision, Signed, SignedByPerson } from "../database";
+import type { Signed } from "../database";
 import type { Statement, StatementResult } from "../driver";
 import { audit, logins, secrets, settings, tokens } from "../schema";
 import { BUILD, built, CHANGED, insertFrom, PLAIN_AUDIT_COLUMNS } from "../statements";
+import type { LoginDecision, SignedByPerson } from "./database";
 
 /** The settings, as JSON text. */
 export const READ_SETTINGS = built(BUILD.select({ value: settings.value }).from(settings).where(eq(settings.id, 1)));

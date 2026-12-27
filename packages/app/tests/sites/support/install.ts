@@ -3,8 +3,9 @@
 
 import { signedBy } from "@poplin/core/src/actions/access/reach";
 import { type Login, parseLogins } from "@poplin/core/src/auth/logins";
-import type { Database, NewSite } from "@poplin/core/src/database/database";
+import type { Database } from "@poplin/core/src/database/database";
 import { openDatabase } from "@poplin/core/src/database/open";
+import type { NewSite } from "@poplin/core/src/database/sites/database";
 import type { AccessLetter } from "@poplin/core/src/names/marker";
 import { parsePublicName, parseSiteName } from "@poplin/core/src/names/names";
 import { defaultSettings } from "@poplin/core/src/records/settings";

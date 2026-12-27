@@ -11,10 +11,11 @@ import { type NEW_SITE, type Site, type SiteAccess, type SiteFolder, siteFromRow
 import type { UploadId } from "../../records/upload";
 import { SITE_VIEWS, viewDays } from "../../records/views";
 import type { SiteId } from "../../sites/ids";
-import type { Done, Refused, Signed, SiteDetails, SitesPage, SitesQuery, SitesShown } from "../database";
+import type { Done, Refused, Signed } from "../database";
 import type { Statement, StatementResult } from "../driver";
 import { audit, earlierIds, requestCounts, sites, tokens, uploads, versions } from "../schema";
 import { AUDIT_COLUMNS, BUILD, built, CHANGED, insertFrom, ONE, qualified, written } from "../statements";
+import type { SiteDetails, SitesPage, SitesQuery, SitesShown } from "./database";
 
 /** The columns a version is written with. */
 export const VERSION_COLUMNS = [versions.folder, versions.number, versions.published_at, versions.published_by, versions.bytes, versions.files, versions.missing_page, versions.bare_files];

@@ -5,10 +5,11 @@ import { alias } from "drizzle-orm/sqlite-core";
 
 import type { AuditAction } from "../../records/audit";
 import { type Upload, type UploadId, uploadFromRow } from "../../records/upload";
-import type { Signed, UploadRoom, UploadSize } from "../database";
+import type { Signed } from "../database";
 import type { Statement, StatementResult } from "../driver";
 import { audit, declaredFiles, sites, totals, uploads, versions } from "../schema";
 import { AUDIT_COLUMNS, BUILD, bare, built, CHANGED, insertFrom } from "../statements";
+import type { UploadRoom, UploadSize } from "./database";
 
 /** Every column of an upload but its manifest. */
 export const UPLOAD_FIELDS = {

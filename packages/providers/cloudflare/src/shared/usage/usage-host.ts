@@ -14,7 +14,7 @@
 
 import type { Keyed } from "@poplin/app/src/console/key/records";
 import type { HostFigures, UsageHost } from "@poplin/app/src/console/usage/records";
-import type { RowsUsed } from "@poplin/core/src/database/database";
+import type { RowsUsed } from "@poplin/core/src/database/views/database";
 import { dayOf } from "@poplin/core/src/records/views";
 
 import type { KeptKey } from "../install/key/kept-key";
