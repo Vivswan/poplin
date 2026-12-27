@@ -3,7 +3,7 @@
 
 import { expect } from "@playwright/test";
 
-import { arrive, domainLine, ownClipboard, said, screenHeading, test, toSection } from "../../visit";
+import { arrive, domainLine, ownClipboard, said, test, toSection } from "../../visit";
 
 /** How far the reader's clock is moved on between two openings of the screen: past the 10 minutes a check is gone by. */
 const PAST_FRESH = "11:00";
@@ -22,8 +22,8 @@ test("Domain opens on its pieces with no press and no token; opened again once t
   await expect(asked).toHaveCount(0);
 
   await toSection(page, "Settings");
-  // Domain stays drawn until the code of Settings has loaded. A press on Domain before that opens nothing again.
-  await expect(screenHeading(page, "Settings")).toBeVisible();
+  // Domain stays drawn, hidden, until the code of Settings has loaded. A press on Domain before that shows it again as it was, with no check. The rows that stand in for Settings meanwhile carry its heading: the form is the loaded screen's alone.
+  await expect(page.getByRole("form", { name: "Settings", exact: true })).toBeVisible();
   await page.clock.fastForward(PAST_FRESH);
   await toSection(page, "Domain");
   await expect(domainLine(page, "3 to repair")).toBeVisible();

@@ -111,7 +111,7 @@ export function onPage(within: Page | Locator, role: Parameters<Page["getByRole"
   return within.getByRole(role, { ...named, includeHidden: true }).filter({ visible: true });
 }
 
-/** The heading of the screen a page shows. */
+/** The heading of the screen a page shows. The rows that stand in while a screen's code loads carry the same heading, so it says nothing of whether the screen itself is drawn. */
 export function screenHeading(page: Page, name: string): Locator {
   return onPage(page, "heading", { level: 1, name, exact: true });
 }
