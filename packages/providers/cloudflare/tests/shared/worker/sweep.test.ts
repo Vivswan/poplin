@@ -1523,7 +1523,7 @@ describe("the scheduled run", () => {
     const { outside, asking } = behindFetch(install.store);
     const { database } = await behindFetchDatabase(w);
     const answered: string[] = [];
-    // The account's alerts answered busy twice and then as an account with none, and the first alert's making answered busy: the one sent again is the keeping's fourth, and the second alert is past its count.
+    // The account's alerts answered busy twice and then as an account with none, and the first alert's making answered busy: four requests, the keeping's count, so the making sent again and the second alert are past it.
     const cloudflare = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const request = new Request(input, init);
       if (!new URL(request.url).pathname.endsWith("/alerting/v3/policies")) return refusal(404, 7003, "no route");

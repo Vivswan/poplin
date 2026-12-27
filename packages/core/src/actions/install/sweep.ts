@@ -1,7 +1,9 @@
 // The sweep a scheduled job runs: expired sites go to the trash, sites whose time in the trash has passed go for good, uploads past their time go with their files, and the files removed sites left behind go.
 // What ran out goes last: the logins of computers, the problems noted over 30 days ago, and the audit entries and ended tokens of over 90 days ago.
 // Before its steps a run does the pieces a start brings, a UTC day's beginning or an update, as the host declares them: each once for the start that wants it, in their order, as far as the run has room.
-// A piece that came through is kept as done for its start; one the provider did not answer, or that stopped at its count of requests, is kept as nothing, and the next run tries it again.
+// A piece that came through is kept as done for its start. One the provider did not answer is kept as nothing, and the next run tries it again.
+// A try that stopped at its count of requests is the host's to end: a repair that stopped is done for the day and noted, while a side that stopped is kept stopped for the day.
+// A side is the login's alerts, the users, the logs, or the guard rules: the host's `since` holds one stopped until the next UTC day's first run with room, or a person's repair sooner.
 
 import * as v from "valibot";
 
@@ -50,7 +52,10 @@ interface Swept {
   readonly next?: SweepPlace;
 }
 
-/** What a piece came to: `done` is kept for its start; `waits`, a carry that stopped at its count, and `failed`, a provider that did not answer, leave the piece due, so the next run tries it again. */
+/**
+ * What a piece came to: `done` is kept for its start, a repair that stopped at its count among it; `waits`, a side's try that stopped, and `failed`, a provider that did not answer, leave the piece due, and the host's `since` says when it is tried again:
+ * the next run, or, for a side stopped for the day at its count of requests, the next UTC day's first run with room, or a person's repair sooner.
+ */
 export type PieceOutcome = "done" | "waits" | "failed";
 
 /** One piece a scheduled run does once for each start that wants it, as the host declares it. */
@@ -71,7 +76,7 @@ export interface StartPiece {
 /**
  * Do the pieces a start brings, in their order: each that is due, the start it last ran for being older than the one that wants it, and that the run takes the calls of.
  * One the run has no room for waits for a later run, and the ones after it still run where they fit: so a few runs do them all, and none is skipped. A piece that came through is kept as done for its start;
- * one that stopped at its count or got no answer is kept as nothing, so the next run tries it again, and the pieces after it still run in this one.
+ * one that got no answer is kept as nothing, and the pieces after it still run in this one. A try stopped at its count is the host's to end: a repair is done and noted; a side is kept stopped until the next UTC day's first run with room.
  *
  * @param kept - the start each piece last ran for, by name, as the run's start read it
  * @param take - admit a piece's calls and count them against the run in one step: `true` where the run has room for them, which the piece then runs under, whatever it makes of it

@@ -5,6 +5,12 @@ order: 22
 
 # Every answer as an option
 
+The page has three parts:
+
+- **Every answer as an option:** the first table, a row for each answer of [step 2 of Install](install.md#2-run-the-command). The storage key and the database token have variables alone.
+- **The options of a run:** where an option may stand, the options no answer has, and the `next` a run names.
+- **[The exit codes](#exit-codes)**, and **[the commands of the install](#the-commands-of-the-install)**.
+
 Each answer in the table of [step 2 of Install](install.md#2-run-the-command) has an option and a variable, but the storage key and the database token, which have their variables alone, so a run can ask nothing. An agent and a script run it this way.
 
 An option may stand anywhere on the line, before the provider's name too. `--help` or `--version` as a word of its own, where a value is expected, is the help or the version; written into an option with an equals sign, it is a missing value.

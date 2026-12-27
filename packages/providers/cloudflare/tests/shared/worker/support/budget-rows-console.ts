@@ -729,7 +729,7 @@ export const CONSOLE_ROWS: readonly BudgetRow[] = [
     },
     status: 200,
     budget: { queries: 4, reads: 0, writes: 0, web: 44 },
-    known: "a repair puts the whole login back in one request, up to 44 requests to Cloudflare, past the outside's 40: a request is not sized as a scheduled run's pieces are, tracked as task 48",
+    known: "a repair puts the whole login back in one request, up to 44 requests to Cloudflare, past the outside's 40: a request is not sized as a scheduled run's pieces are",
   },
   {
     group,
