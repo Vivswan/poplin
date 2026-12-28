@@ -21,4 +21,4 @@ npx poplin set report--k3f9x2ab71qz --unlisted         # anyone who has the link
 
 ## License
 
-[Individual and Small Organization License 1.1.0](https://github.com/Vivswan/poplin/blob/main/LICENSE.md). Its summary table says who may use poplin, and how.
+[Individual and Small Organization License 1.2.0](https://github.com/Vivswan/poplin/blob/main/LICENSE.md). Its summary table says who may use poplin, and how.
