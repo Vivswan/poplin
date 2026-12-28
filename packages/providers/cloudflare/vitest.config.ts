@@ -14,7 +14,7 @@ const FULL_LOAD = process.env.POPLIN_LOAD === "full";
 /** The Worker's tests, and the load's. */
 const TESTS = { worker: "tests/shared/{worker,storage,database,limits,jobs}/**/*.test.ts", load: "tests/load/**/*.test.ts" } as const;
 
-/** How long one test may take, in milliseconds. A hang detector rather than a budget: a test gets two minutes, so a copy of 1,001 files finishes on a disk slow to sync a write. A scenario of the full load gets thirty, since it fills an install of thousands of sites at each of its sizes. */
+/** How long one test may take, in milliseconds: a hang detector, not a budget. Two minutes lets a copy of 1,001 files finish on a disk slow to sync a write. The full load gets thirty, since it fills an install of thousands of sites. */
 const TEST_TIMEOUT_MS = { tests: 120_000, fullLoad: 1_800_000 } as const;
 
 /** The CPUs of CI's runner: GitHub's standard Linux runner for a public repository. */
