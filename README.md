@@ -139,4 +139,4 @@ In your own Cloudflare account, on the Free plan. Cloudflare asks for a payment 
 
 ## License
 
-[Individual and Small Organization License 1.1.0](LICENSE.md). Its summary table says who may use poplin, and how.
+[Individual and Small Organization License 1.2.0](LICENSE.md). Its summary table says who may use poplin, and how.
