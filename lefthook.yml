@@ -7,9 +7,12 @@
 #   packages/demo/...                 -> its tests and the layout guard
 #   packages/dashboard/..., packages/app/src/console/...
 #                                     -> also the dashboard client's tests, which run in a process of their own: the client reads the console's route types
+#   a page (*.md), wherever it is     -> the tests that read the repository's pages, and none of the Worker's: the budget's is the one Worker test that reads a page
+#   docs/upkeep/cost/...              -> also the Worker's request budget, which reads the cost page
 #   anything else                     -> every test, the Worker's included: the other packages depend on core
 #
 # A job runs when a staged file is left after its `glob` and `exclude`. The jobs run in order, and the first that fails stops the rest.
+# lefthook's matcher reads `**/` as at least one folder, so `*.md` stands beside each `**/*.md` for the root's pages.
 
 # The hook runs the copy in node_modules ahead of one found on the PATH.
 lefthook: bun node_modules/.bin/lefthook
@@ -30,7 +33,13 @@ pre-commit:
       exclude:
         - "packages/cli/**"
         - "packages/demo/**"
+        - "*.md"
+        - "**/*.md"
       run: bun run test:worker
+
+    - name: worker budget
+      glob: "docs/upkeep/cost/**"
+      run: bun run --cwd packages/providers/cloudflare budget
 
     - name: every test
       exclude:
@@ -38,7 +47,16 @@ pre-commit:
         - "packages/cli/**"
         - "packages/providers/cloudflare/**"
         - "packages/demo/**"
+        - "*.md"
+        - "**/*.md"
       run: bun run test
+
+    # The tests that read a page of the repository (README.md, docs/, skills/, CHANGELOG.md, the packages' READMEs); the census is `grep -rl '\.md' --include='*.test.ts'`, fixtures aside.
+    - name: page tests
+      glob:
+        - "*.md"
+        - "**/*.md"
+      run: bun run test ./tests/docs.test.ts ./tests/website.test.ts ./tests/skill.test.ts ./tests/no-old-shapes.test.ts ./packages/core/tests/records/call-budget.test.ts ./packages/providers/cloudflare/tests/with-domain/zone-plug.test.ts ./packages/providers/cloudflare/tests/live/compare-backups.test.ts
 
     - name: app tests
       glob: "packages/app/**"
