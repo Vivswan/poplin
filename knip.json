@@ -12,6 +12,7 @@
     },
     "packages/providers/cloudflare": {
       "entry": ["src/shared/install/first/installer.ts", "tests/**/*.test.ts"],
+      "bun": { "entry": ["live/live.test.ts"] },
       "wrangler": { "config": ["../../../wrangler.jsonc"] }
     },
     "packages/dashboard": {
