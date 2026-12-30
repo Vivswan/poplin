@@ -2,7 +2,7 @@
 // Every key the rules accept comes back the same from each step, by path and by host, bare and under a folder; every key they refuse is refused by its kind, and before any request where a folder takes it past the limit.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import type { ManifestFile, UploadId } from "../../packages/core/src/records/upload";
 import { withPrefix } from "../../packages/core/src/storage/prefixed";

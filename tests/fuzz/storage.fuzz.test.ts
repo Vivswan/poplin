@@ -2,7 +2,7 @@
 
 import { expect } from "bun:test";
 import { posix } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { type ByteRange, parseObjectKey, resolveRange } from "../../packages/core/src/storage/storage";
 import { fuzzTarget } from "./config";

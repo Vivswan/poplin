@@ -9,7 +9,7 @@
 // A published answer is a page, the refusal of a request that is not admitted, or a refusal under a status the console's own table gives: never a failure of the server, 500 and up.
 
 import { expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { CONSOLE_REFUSAL_STATUSES } from "../../packages/app/src/console/data";
 import { openConsole } from "../../packages/app/tests/console/support/console";

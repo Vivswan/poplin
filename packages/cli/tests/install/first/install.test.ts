@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import type { Login } from "../../../../core/src/auth/logins";
 import type { Blocked, Found, Installer, Question, Read, Row, Token } from "../../../../core/src/install/installer";

@@ -3,7 +3,7 @@
 // No secret or token may show up anywhere else, and no half of a code may show up in anything the dashboard answers.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { createConsole } from "../../packages/app/src/console/console";
 import { type ApiInstall, ORIGIN, openApi, VISITOR_HEADER } from "../../packages/app/tests/api/support/install";

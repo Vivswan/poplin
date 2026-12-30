@@ -2,7 +2,7 @@
 // The two routes a computer logs in through answer such a caller, and still change nothing it can use.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { hc } from "hono/client";
 import type { ExtractSchema } from "hono/types";
 

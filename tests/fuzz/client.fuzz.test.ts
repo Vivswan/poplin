@@ -4,7 +4,7 @@ import { afterAll, expect } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { type Called, type Client, createClient } from "../../packages/cli/src/client/client";
 import { thrownBy } from "../../packages/cli/tests/client/support/thrown-by";

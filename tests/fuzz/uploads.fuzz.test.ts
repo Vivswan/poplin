@@ -1,7 +1,7 @@
 // A file request names its file by a path the publisher wrote: whatever characters a storable path holds, the database must answer that file and no other, alone or among the files a call for tickets names, and hand the manifest back as it was declared.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { checkFilePath } from "../../packages/core/src/actions/sites/files";
 import type { TokenId } from "../../packages/core/src/auth/tokens";

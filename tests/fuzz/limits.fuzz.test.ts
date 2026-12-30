@@ -2,7 +2,7 @@
 // The arrivals span twenty minutes around a midnight UTC and bunch at the edges of a minute, so minutes and the day both roll over.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { checkSiteLimits, countRequest, takeVisitorMinute } from "../../packages/app/src/limits/limits";
 import { MemoryCounters } from "../../packages/app/src/limits/memory-counters";
