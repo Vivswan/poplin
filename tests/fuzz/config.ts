@@ -8,13 +8,13 @@
 //   FUZZ_PATH     with FUZZ_SEED, jumps straight to the counterexample path a failure printed
 //   FUZZ_REPORTS  a directory that receives one `<target>-<n>/report.md` per failing property
 //
-// An async run that has not settled after five seconds is run once more, and fails its property when it is late again: an input that is slow fails, a moment the machine stood still does not.
+// A run that has not settled after five seconds is run once more, and fails its property when it is late again: an input that is slow fails, a moment the machine stood still does not.
 // A budget ends between two runs: a run that began goes to its end, so nothing of it lands in the test after it.
 
 import { test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { fuzzTargets, TARGET_SUFFIX } from "./plan";
 
@@ -35,7 +35,10 @@ const FLOOR_RUNS = 10;
 const TEST_TIMEOUT_SLACK_MS = 30_000;
 
 /** Registers one property of a target as a test. The name goes into a shell replay command, so it holds only letters, digits, spaces, and `_ , . -`. */
-type RegisterProperty = <Ts>(name: string, property: fc.IRawProperty<Ts>) => void;
+type RegisterProperty = <Ts>(name: string, property: fc.Property<Ts>) => void;
+
+/** What one run of a property answers once settled: held (`null`), skipped, or failed. */
+type Outcome<Ts> = Awaited<ReturnType<fc.Property<Ts>["run"]>>;
 
 function setting(variable: string): string | undefined {
   const value = process.env[variable];
@@ -67,17 +70,17 @@ function endsAfter<Ts>(budgetMs: number): fc.Plugin<Ts> {
   return () => {
     const end = Date.now() + budgetMs;
     let held = 0;
-    const count = (outcome: fc.PreconditionFailure | { error: unknown } | null): typeof outcome => {
+    const count = (outcome: Outcome<Ts>): Outcome<Ts> => {
       if (outcome === null) held += 1;
 
       return outcome;
     };
 
     return {
-      decorateRun: (run) => (value) => {
+      decorateRun: (run) => (value, context) => {
         if (held >= FLOOR_RUNS && Date.now() >= end) return new fc.PreconditionFailure(true);
 
-        const outcome = run(value);
+        const outcome = run(value, context);
 
         return outcome instanceof Promise ? outcome.then(count) : count(outcome);
       },
@@ -88,24 +91,29 @@ function endsAfter<Ts>(budgetMs: number): fc.Plugin<Ts> {
 /** Gives a run that failed at or past `limitMs` one more run, whose answer stands. `began` is read before the limit's timer starts, so a run the limit ended is never read as early. */
 function againWhenLate<Ts>(limitMs: number): fc.Plugin<Ts> {
   return () => ({
-    decorateRun: (run) => (value) => {
+    decorateRun: (run) => (value, context) => {
       const began = performance.now();
-      const outcome = run(value);
-      if (!(outcome instanceof Promise)) return outcome;
+      const outcome = run(value, context);
+      const settled = (first: Outcome<Ts>): ReturnType<typeof run> => (first !== null && "error" in first && performance.now() - began >= limitMs ? run(value, context) : first);
 
-      return outcome.then((first) => (first !== null && "error" in first && performance.now() - began >= limitMs ? run(value) : first));
+      return outcome instanceof Promise ? outcome.then(settled) : settled(outcome);
     },
   });
 }
 
+/** Writes a failing property's report under `FUZZ_REPORTS`, where one is asked for; a report that cannot be written is said, and never hides the failure. */
 function writeReport(folder: string, title: string, command: string, failure: string): void {
   if (REPORTS === undefined) return;
 
   const directory = join(REPORTS, folder);
   const report = [`# ${title}`, "", "```sh", command, "```", "", "```text", failure, "```", "", "Pin the counterexample as a case in the unit tests of the code that gets fixed.", ""];
 
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(join(directory, "report.md"), report.join("\n"));
+  try {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "report.md"), report.join("\n"));
+  } catch (cause) {
+    console.error(`${title}: the report was not written: ${cause}`);
+  }
 }
 
 /**
@@ -118,33 +126,34 @@ export function fuzzTarget(file: string): RegisterProperty {
   const target = basename(file, TARGET_SUFFIX);
   let registered = 0;
 
-  return <Ts>(name: string, property: fc.IRawProperty<Ts>): void => {
+  return <Ts>(name: string, property: fc.Property<Ts>): void => {
     if (!REPLAYABLE_NAME.test(name)) throw new Error(`the property name cannot go into a replay command: ${name}`);
 
     registered += 1;
     const folder = `${target}-${registered}`;
 
-    const report = (details: fc.RunDetails<Ts>): void => {
-      if (details.interrupted) console.log(`${target}: ${name}: ${details.numRuns} runs in the time budget`);
-
-      const failure = fc.defaultReportMessage(details);
-      if (failure === undefined) return;
-
-      const command = `FUZZ_SEED=${details.seed} FUZZ_PATH=${details.counterexamplePath ?? ""} bun test tests/fuzz/${target}${TARGET_SUFFIX} -t '${name}'`;
-
-      try {
-        writeReport(folder, `${target}: ${name}`, command, failure);
-      } catch (cause) {
-        console.error(`${target}: ${name}: the report was not written: ${cause}`);
-      }
-
-      throw new Error(`${failure}\n\nReplay: ${command}`);
-    };
-
     const check = async (): Promise<void> => {
       const share = TARGET_BUDGET_MS / registered;
+      let details: fc.RunDetails<Ts> | undefined;
+      const noted: fc.Plugin<Ts> = () => ({
+        onAllRunsComplete: (read) => {
+          details = read;
+          if (read.interrupted) console.log(`${target}: ${name}: ${read.numRuns} runs in the time budget`);
+        },
+      });
 
-      await fc.assert(property, { numRuns: RUNS, plugins: [endsAfter(share), againWhenLate(HUNG_RUN_MS)], timeout: HUNG_RUN_MS, includeErrorInReport: true, reporter: report, ...replay() });
+      try {
+        // `noted` keeps what the replay command needs, and the default reporter after it throws fast-check's report: the seed, the path, and the shrunk counterexample.
+        await fc.assert<Ts>(property, { numRuns: RUNS, noDefaultPlugins: true, plugins: [endsAfter(share), againWhenLate(HUNG_RUN_MS), fc.timeout(HUNG_RUN_MS), noted, fc.defaultReporter({ includeErrorInReport: true })], ...replay() });
+      } catch (thrown) {
+        if (details === undefined) throw thrown;
+
+        const failure = thrown instanceof Error ? thrown.message : String(thrown);
+        const command = `FUZZ_SEED=${details.seed} FUZZ_PATH=${details.counterexamplePath ?? ""} bun test tests/fuzz/${target}${TARGET_SUFFIX} -t '${name}'`;
+        writeReport(folder, `${target}: ${name}`, command, failure);
+
+        throw new Error(`${failure}\n\nReplay: ${command}`);
+      }
     };
 
     test(name, check, TARGET_BUDGET_MS + TEST_TIMEOUT_SLACK_MS);

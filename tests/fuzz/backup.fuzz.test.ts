@@ -4,7 +4,7 @@ import { afterAll, expect } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { parseObjectKey } from "../../packages/core/src/storage/storage";
 import { openBackup } from "../../packages/cli/src/backup/read";

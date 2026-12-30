@@ -2,7 +2,7 @@
 // `SHAPES` names each such shape by what gives it away.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { problemDetail } from "../../packages/core/src/records/problem-detail";
 import { fuzzTarget } from "./config";

@@ -1,7 +1,7 @@
 // A caller chooses any run of changes, updates, and removals: a setting they leave out stays as it was, and a removed site leaves no file behind.
 
 import { expect, spyOn } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { MAX_PAGE_TITLE_LENGTH, MAX_TITLE_LENGTH } from "../../packages/core/src/actions/sites/changes";
 import { deleteSite } from "../../packages/core/src/actions/sites/delete";

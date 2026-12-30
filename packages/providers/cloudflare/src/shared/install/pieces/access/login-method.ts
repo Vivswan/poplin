@@ -102,7 +102,6 @@ export async function syncLoginMethods(connection: Connection, accountId: string
   const synced = await applySteps(
     steps,
     async ({ method }) => {
-      // @ts-expect-error The SDK's types lack the type of the passkeys' identity provider and its configuration.
       const body: IdentityProviderCreateParams = { account_id: accountId, name: method.name, type: method.type, config: method.config };
       const made = await callCloudflare(connection, (api) => new BaseIdentityProviders(api).create(body));
       if (made.ok && made.value.id !== undefined) held[method.name] = made.value.id;

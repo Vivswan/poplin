@@ -2,7 +2,7 @@
 // The counts are written as a clock would write them: the day only moves on, across a month's and a year's end.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { openDatabase } from "../../packages/core/src/database/open";
 import { dayOf, viewDays } from "../../packages/core/src/records/views";

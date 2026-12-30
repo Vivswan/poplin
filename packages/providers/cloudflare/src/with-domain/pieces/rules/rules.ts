@@ -195,7 +195,13 @@ export function planOwnRule(wanted: OwnRule, current: PhaseRules | undefined): R
  */
 export async function readPhase(connection: Connection, zoneId: string, phase: Phase): Promise<CloudflareResult<NamedPhaseRules | undefined>> {
   const ruleset = await callCloudflare(connection, (api) => new BasePhases(api).get(phase, { zone_id: zoneId }));
-  if (ruleset.ok) return { ok: true, value: { id: ruleset.value.id, name: ruleset.value.name, rules: (ruleset.value.rules ?? []).map((rule) => ({ ...rule, id: rule.id ?? "" })) } };
+  if (ruleset.ok) {
+    // The SDK types the answer as nullable and its id and name as optional: a null answer is a phase with no ruleset, and the rest is read as a rule's id is.
+    const read = ruleset.value;
+    if (read === null) return { ok: true, value: undefined };
+
+    return { ok: true, value: { id: read.id ?? "", name: read.name ?? "", rules: (read.rules ?? []).map((rule) => ({ ...rule, id: rule.id ?? "" })) } };
+  }
 
   // Cloudflare answers 404 for a phase that never had a rule.
   if (ruleset.failure === "refused" && ruleset.status === NOT_FOUND_STATUS) return { ok: true, value: undefined };

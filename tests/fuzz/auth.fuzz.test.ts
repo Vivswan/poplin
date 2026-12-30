@@ -3,7 +3,7 @@
 // HTML_STANDARD_EMAIL is the address grammar a browser's email field applies, copied from the HTML standard.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { parseLogin } from "../../packages/core/src/auth/logins";
 import { mintToken, parseToken, verifyToken } from "../../packages/core/src/auth/tokens";

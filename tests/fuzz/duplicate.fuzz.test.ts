@@ -1,7 +1,7 @@
 // A duplicate makes a new site from another's files over one or more calls: at no point may a copy share its source's id, folder, public name, or access, or be a site while a file of it is missing.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { duplicateSite } from "../../packages/core/src/actions/sites/duplicate";
 import { checkFilePath } from "../../packages/core/src/actions/sites/files";

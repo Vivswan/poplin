@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import fastCartesian from "fast-cartesian";
 import { type Login, parseLogin } from "@poplin/core/src/auth/logins";
 import { type Found, type Installer, LAST_WORDS_MS, type Reach, type Removable, type Removal, type Removed, type Token } from "@poplin/core/src/install/installer";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Place, Where } from "../../../../../src/shared/install/first/find";
 import { installer } from "../../../../../src/shared/install/first/installer";
 import { INSTALL_KEYS, INSTALL_OBJECTS, KEY_KINDS } from "../../../../../src/shared/install/install-objects";

@@ -1,7 +1,7 @@
 // The command line is typed by people and assembled by scripts and agents: the parser must refuse, never throw, and never turn a mistyped word into a request.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { COMMANDS } from "../../packages/cli/src/commands/command-table";
 import { parseCommand } from "../../packages/cli/src/commands/line/parse-command";

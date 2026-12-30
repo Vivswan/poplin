@@ -3,7 +3,7 @@
 // Every property runs under each address layout: what holds where a site has a hostname of its own must hold where it is a path.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { parseRange } from "../../packages/app/src/sites/range";
 import { MOST_STORE_CALLS, serveSite } from "../../packages/app/src/sites/serve";

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { DomUtils, parseDocument } from "htmlparser2";
 
 import { readSamples } from "../../scripts/samples";

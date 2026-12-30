@@ -2,7 +2,7 @@ import { reset } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { openDatabase } from "@poplin/core/src/database/open";
 import type { SiteId } from "@poplin/core/src/sites/ids";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import { checkSiteLimits, countRequest, takeVisitorMinute } from "@poplin/app/src/limits/limits";
@@ -187,8 +187,8 @@ function roomFor(counted: RequestCounts, room: { readonly all: number; readonly 
 }
 
 /** A repeatable list of evenly spread numbers from 0 up to 1. */
-function seeded(seed: number, count: number): () => number {
-  const drawn = fc.sample(fc.noBias(fc.integer({ min: 0, max: UINT32_VALUES - 1 })), { seed, numRuns: count });
+async function seeded(seed: number, count: number): Promise<() => number> {
+  const drawn = await fc.sample(fc.noBias(fc.integer({ min: 0, max: UINT32_VALUES - 1 })), { seed, numRuns: count });
 
   return () => (drawn.pop() ?? 0) / UINT32_VALUES;
 }
@@ -547,7 +547,7 @@ describe("CloudflareCounters, the day's sampling", () => {
   test("a day of 150,000 requests against a limit of 100,000 is cut off within three times the stated error, on under a quarter of D1's daily rows", async () => {
     const database = new FakeDatabase();
     const requests = FREE_PLAN_REQUESTS_A_DAY * 1.5;
-    const counters = new CloudflareCounters({ limiter: ALWAYS_ROOM, database, random: seeded(20_261_113, requests) });
+    const counters = new CloudflareCounters({ limiter: ALWAYS_ROOM, database, random: await seeded(20_261_113, requests) });
     let allowed = 0;
 
     for (let request = 0; request < requests; request += 1) {
@@ -565,7 +565,7 @@ describe("CloudflareCounters, the day's sampling", () => {
   // Drift: requests that arrive together all read the day before any of them is counted; if each then wrote its own rows, one burst would use up D1's writes and stop every site's lookups until midnight.
   test("50,001 requests arriving at once under a day limit of 3,999 write under a quarter of D1's daily rows", async () => {
     const database = new FakeDatabase();
-    const counters = new CloudflareCounters({ limiter: ALWAYS_ROOM, database, random: seeded(20_261_114, 50_001) });
+    const counters = new CloudflareCounters({ limiter: ALWAYS_ROOM, database, random: await seeded(20_261_114, 50_001) });
     const settings = { ...FULL_DAY, requests_per_day: 3999 };
     const flood = Array.from({ length: 50_001 }, () => takeRequest({ settings, site: REPORT, visitor: "ada" as VisitorKey, now: NOON }, counters));
     await Promise.all(flood);

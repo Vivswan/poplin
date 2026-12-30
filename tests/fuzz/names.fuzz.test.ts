@@ -1,7 +1,7 @@
 // Hostname labels and entry names arrive from the internet: the name parsers must refuse, never throw, and never accept a name the published rule forbids.
 
 import { expect } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { type AccessLetter, keptPublicNames, letterOf, parsePublicWord, publicHostLabel, readHostLabel, siteHostLabel } from "../../packages/core/src/names/marker";
 import { nameFromEntry, parsePublicName, parseSiteName } from "../../packages/core/src/names/names";

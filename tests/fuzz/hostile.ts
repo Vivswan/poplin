@@ -3,7 +3,7 @@
 // The confusables read as an ASCII letter, digit, or separator, and the first two (the Kelvin sign, the long s) change case into one.
 // A twin is the confusable of one character: the edit that leaves a valid shape looking unchanged.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 const CONTROLS = ["\0", "\t", "\n", "\r", "\u001b", "\u007f", "\u0085"];
 const WHITESPACE = [" ", "  ", "\u00a0", "\u2003", "\u2028", "\u3000", "\ufeff"];
