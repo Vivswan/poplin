@@ -10,7 +10,7 @@
   "dependencies": {
     "@astrojs/react": "7.1.11",
     "@base-ui/react": "1.10.0",
-    "@fontsource/libre-franklin": "5.3.1",
+    "@fontsource/libre-franklin": "6.0.0",
     "@lucide/astro": "1.96.0",
     "@tailwindcss/vite": "4.3.5",
     "astro": "7.5.3",
